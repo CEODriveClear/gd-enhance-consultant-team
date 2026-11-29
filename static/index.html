@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>GD Enhance Consultant Team</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/desk.js"></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="#overview"><span class="monogram" aria-hidden="true">GD</span><span><strong>GD Enhance</strong><small>Consultant Team</small></span></a>
+    <nav aria-label="Workspace">
+      <a href="#overview" data-page="overview">Overview</a>
+      <a href="#planner" data-page="planner">Campaign planner</a>
+      <a href="#lists" data-page="lists">Customer lists</a>
+      <a href="#discovery" data-page="discovery">Email finder</a>
+      <a href="#inbox" data-page="inbox">Inbox</a>
+      <a href="#appointments" data-page="appointments">Appointments</a>
+    </nav>
+    <div class="connection"><strong id="mode">Connecting…</strong><small id="connection"></small></div>
+  </aside>
+  <main class="workspace">
+    <p id="notice" class="notice" role="status" hidden></p>
+    <section data-view="overview">
+      <div class="hero">
+        <div><p class="eyebrow">GD Enhance Consultant Team</p><h1>Campaign overview</h1><p>Track outreach from first contact to booked calls.</p></div>
+        <a href="#planner" class="button primary">Plan a campaign <span aria-hidden="true">↗</span></a>
+      </div>
+      <div id="metrics" class="metrics" aria-label="Campaign totals"></div>
+      <section class="panel">
+        <div class="section-head"><div><h2>Campaigns</h2><p>Next sends, replies and booked appointments.</p></div><button id="refresh" class="secondary" type="button">Refresh</button></div>
+        <div class="table-wrap"><table><thead><tr><th>Campaign</th><th>Channel</th><th>Next send</th><th>Accepted</th><th>Replies</th><th>Booked</th><th>Issues</th><th>Next batch ID</th><th>Action</th></tr></thead><tbody id="campaigns"></tbody></table></div>
+      </section>
+    </section>
+    <section data-view="planner" hidden>
+      <header class="page-head"><p class="eyebrow">Outreach</p><h1>Campaign planner</h1><p>Build an offer, review the messages, and choose when to send.</p></header>
+      <form id="planner" class="stack">
+        <section class="panel">
+          <div class="section-head"><div><h2>Audience and offer</h2><p>Use these details to draft outreach and answer customer questions.</p></div><button type="button" id="demo-offer" class="secondary" hidden>Use sample offer</button></div>
+          <div class="grid">
+            <label>Campaign name<input name="name" required maxlength="100" placeholder="Past estimates follow-up"></label>
+            <label>Customer list<select name="list_id" required></select></label>
+            <label>Channel<select name="channel"><option value="email">Email</option><option value="sms">Text message</option></select></label>
+            <div class="eligibility"><strong id="eligible">0 eligible</strong><span>Opted-in contacts on this channel</span></div>
+            <label>Recipients per batch<input name="recipient_limit" type="number" min="1" max="1000" value="1000"></label>
+            <label>Continue after contact ID<input name="after_contact_id" type="number" min="0" max="9007199254740991" value="0"><small>Use 0 for the first batch. After queuing, use the next batch ID shown on the overview.</small></label>
+            <div class="wide"><button id="preview-batch" type="button" class="secondary">Preview recipients</button> <span id="batch-result" class="hint" aria-live="polite"></span></div>
+            <label>Customer outcome<input name="outcome" maxlength="160" required placeholder="book more appointments from existing leads"></label>
+            <label>Small first step<input name="first_step" maxlength="180" required placeholder="a 15-minute review of your follow-up process"></label>
+            <label class="wide">Useful tip<textarea name="quick_win" rows="2" maxlength="250" required placeholder="One thing the customer can try today"></textarea></label>
+            <label>Turnaround, if confirmed<input name="turnaround" maxlength="90" placeholder="A written summary within two business days"></label>
+            <label>What the customer needs to do<input name="effort" maxlength="120" placeholder="bring one recent inquiry"></label>
+            <label class="wide">Verified proof, optional<textarea name="proof" rows="2" maxlength="240" placeholder="An approved customer result or example"></textarea></label>
+          </div>
+          <label class="check"><input name="confirm_proof" type="checkbox"> Any proof I entered is verified and approved to share.</label>
+          <button id="draft" type="button" class="secondary">Draft sequence</button>
+        </section>
+        <section class="panel" id="copy-panel">
+          <div class="section-head"><div><h2>Messages and schedule</h2><p>Follow-up delays start when the initial message is accepted by the sender. A customer reply stops the sequence.</p></div></div>
+          <div class="grid">
+            <label id="subject-label">Email subject<input name="subject" maxlength="130"></label>
+            <label>Initial send time<input name="starts" type="datetime-local"><small>Blank queues the next available send. Enter dates in your device’s local time.</small></label>
+            <label class="wide">Initial message<textarea name="body" rows="5" required maxlength="12000"></textarea><small>Sender identification and opt-out instructions are added automatically.</small></label>
+          </div>
+          <div id="followup-editor">
+            <fieldset class="followup" data-step="1"><legend>First follow-up</legend><div class="grid"><label>Hours after initial message<input name="hours1" type="number" min="1" max="720" value="72"></label><label class="wide">Message<textarea name="step1" rows="3" maxlength="12000"></textarea><small>Leave blank to skip.</small></label></div></fieldset>
+            <fieldset class="followup" data-step="2"><legend>Second email follow-up</legend><div class="grid"><label>Hours after initial message<input name="hours2" type="number" min="1" max="720" value="168"></label><label class="wide">Message<textarea name="step2" rows="3" maxlength="12000"></textarea><small>Leave blank to skip.</small></label></div></fieldset>
+          </div>
+          <p id="outreach-window" class="hint"></p>
+          <div class="schedule-preview">
+            <button id="preview-plan" type="button" class="secondary">Preview send times</button>
+            <ol id="send-times" aria-live="polite" hidden></ol>
+          </div>
+          <label class="check"><input name="auto_reply" type="checkbox" checked> Automatically reply using the approved offer and booking availability.</label>
+          <label class="check" id="pay-switch"><input name="auto_payment" type="checkbox"> Send the configured payment link when a customer explicitly requests it.</label>
+          <label class="check"><input name="confirm_send" type="checkbox" required> I reviewed these messages, the schedule, and the recipient list.</label>
+          <button type="submit" class="primary">Queue campaign</button>
+        </section>
+      </form>
+    </section>
+    <section data-view="lists" hidden>
+      <header class="page-head"><p class="eyebrow">Contacts</p><h1>Customer lists</h1><p>Import customer records and their email or text consent.</p></header>
+      <form id="import" class="panel stack compact">
+        <div class="section-head"><h2>Import a list</h2><a href="/sample.csv">Download CSV template</a></div>
+        <label>List name<input name="list_name" required maxlength="80" placeholder="Past inquiries"></label>
+        <label>Customer CSV<input name="file" type="file" accept=".csv,text/csv" required><small>UTF-8 CSV up to 250 MB per file. Keep this window open until the upload finishes. Processing continues in the background.</small></label>
+        <label class="check"><input name="confirm_consent" type="checkbox" required> Contacts marked opted-in have documented permission for that channel.</label>
+        <div class="actions"><button type="submit" class="primary">Import customers</button><button type="button" class="secondary" id="demo-import" hidden>Import sample list</button></div>
+      </form>
+      <section class="panel spaced">
+        <h2>Import activity</h2>
+        <div class="table-wrap"><table><thead><tr><th>List</th><th>Status</th><th>Records checked</th><th>Contact channels processed</th><th>Row issues</th></tr></thead><tbody id="imports"></tbody></table></div>
+      </section>
+      <section class="panel spaced">
+        <h2>Imported lists</h2>
+        <div class="table-wrap"><table><thead><tr><th>List</th><th>Contact channels</th><th>Eligible email</th><th>Eligible text</th></tr></thead><tbody id="lists"></tbody></table></div>
+      </section>
+    </section>
+    <section data-view="discovery" hidden>
+      <header class="page-head"><p class="eyebrow">Prospecting</p><h1>Email finder</h1><p>Find public company emails and compare them with your customer lists.</p></header>
+      <form id="discover" class="panel stack compact">
+        <label>Company websites<textarea name="websites" rows="5" required maxlength="3000" placeholder="One public company website per line, up to five"></textarea></label>
+        <label class="check"><input name="include_named" type="checkbox"> Include named business email addresses published on the company site.</label>
+        <div><button type="submit" class="primary">Find business emails</button></div>
+      </form>
+      <section class="panel spaced">
+        <div class="section-head"><div><h2>Findings</h2><p>MX indicates the domain is set up for email. Individual inbox activity is unverified.</p></div><button type="button" id="download-discovery" class="secondary" hidden>Export review CSV</button></div>
+        <ul id="scan-status" class="hint" hidden></ul>
+        <div class="table-wrap"><table><thead><tr><th>Email</th><th>Domain check</th><th>List status</th><th>Source</th></tr></thead><tbody id="discovered"></tbody></table></div>
+      </section>
+    </section>
+    <section data-view="inbox" hidden>
+      <header class="page-head"><p class="eyebrow">Conversations</p><h1>Inbox</h1><p>Read responses and take over conversations that need a person.</p></header>
+      <div class="inbox-layout">
+        <section id="conversations" class="panel conversations" aria-label="Conversations"></section>
+        <section class="panel thread" aria-label="Selected conversation">
+          <div id="thread-head" class="section-head"><h2>Choose a conversation</h2></div>
+          <div id="messages" class="stack compact"></div>
+          <form id="reply" class="stack compact" hidden>
+            <label id="reply-subject">Subject<input name="subject" maxlength="130"></label>
+            <label>Your reply<textarea name="body" rows="3" maxlength="12000" required></textarea></label>
+            <div class="actions"><button type="submit" class="primary">Send reply</button><button type="button" id="suppress" class="secondary">Record opt-out</button></div>
+          </form>
+          <form id="simulate" class="stack compact" hidden>
+            <label>Simulate a customer reply<textarea name="body" rows="2" required maxlength="4000" placeholder="Send me the details"></textarea></label>
+            <button type="submit" class="secondary">Simulate reply</button>
+          </form>
+        </section>
+      </div>
+    </section>
+    <section data-view="appointments" hidden>
+      <header class="page-head"><p class="eyebrow">Availability</p><h1>Appointments</h1><p>Offer open times for customers to book from an automated reply.</p></header>
+      <form id="slot" class="panel compact stack">
+        <h2>Add an available time</h2>
+        <label>Date and time<input type="datetime-local" name="starts" required><small>Enter the time in your device’s local time.</small></label>
+        <button type="submit" class="primary">Add time</button>
+      </form>
+      <section class="panel spaced">
+        <h2>Upcoming and booked times</h2>
+        <div class="table-wrap"><table><thead><tr><th>Time</th><th>Status</th><th>Customer</th><th>Action</th></tr></thead><tbody id="slots"></tbody></table></div>
+      </section>
+    </section>
+  </main>
+</body>
+</html>
