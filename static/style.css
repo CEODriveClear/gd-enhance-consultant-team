@@ -77,6 +77,11 @@ nav a[aria-current="page"] .nav-icon { color: var(--lime); }
 .connection strong { display: flex; align-items: center; gap: 7px; }
 .connection strong::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--lime); }
 [data-mode="locked"] .connection strong::before { background: #e3bf82; }
+.connection button {
+  margin-top: 9px; padding: .34rem .65rem; min-height: 33px; border-color: #496455;
+  background: transparent; color: inherit; font-size: .8rem;
+}
+.connection button:hover { background: #29483a; }
 .workspace {
   margin-left: var(--rail); max-width: 1820px; min-width: 0;
   padding: 34px clamp(20px, 3vw, 47px) 50px;
@@ -293,6 +298,11 @@ legend { font-size: .89rem; font-weight: 690; padding: 0 .22rem; }
 .public-page { margin: clamp(25px,8vh,90px) auto; max-width: 630px; padding: 24px; }
 .public-page p, .public-page form { margin: .85rem 0; }
 .public-page button { background: var(--lime); color: var(--forest); }
+.login-page { max-width: 420px; width: calc(100% - 32px); padding: clamp(22px, 5vw, 34px); }
+.login-page h1 { font-size: clamp(2.2rem, 6vw, 3.3rem); }
+.login-page > p:not([class]) { color: var(--muted); }
+.login-page .notice { position: static; font-size: .9rem; }
+.login-page a { font-size: .86rem; }
 .schedule-preview { margin: 9px 0 16px; }
 .schedule-preview ol { margin: 9px 0; padding-left: 1.3rem; font-size: .86rem; color: var(--muted); }
 .schedule-preview li { margin-top: 4px; }
