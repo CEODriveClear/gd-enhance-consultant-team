@@ -4,9 +4,11 @@ import hashlib
 import hmac
 import html
 from pathlib import Path
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import re
+import secrets
 import threading
 import time
 import tempfile
@@ -28,10 +30,42 @@ STATIC = {
 }
 UPLOAD_LIMIT = 250 * 1024 * 1024
 LINK = re.compile(r"/(book|pay)/([a-zA-Z0-9_-]{32})")
+ADMIN_COOKIE = "__Host-gd_admin"
+LOGIN_COOKIE = "__Host-gd_login"
+SESSION_SECONDS = 8 * 60 * 60
+LOGIN_SECONDS = 10 * 60
 
 
 def match_secret(supplied, expected):
     return hmac.compare_digest(supplied.encode(), expected.encode())
+
+
+def secure_cookie(name, value, seconds, same_site="Lax"):
+    return f"{name}={value}; Path=/; Max-Age={seconds}; Secure; HttpOnly; SameSite={same_site}"
+
+
+class AdminSessions:
+    def __init__(self):
+        self.expiry = {}
+        self.lock = threading.Lock()
+
+    def start(self):
+        token = secrets.token_urlsafe(32)
+        with self.lock:
+            timestamp = time.monotonic()
+            self.expiry = {key: end for key, end in self.expiry.items() if end > timestamp}
+            if len(self.expiry) >= 256:
+                del self.expiry[next(iter(self.expiry))]
+            self.expiry[token] = timestamp + SESSION_SECONDS
+        return token
+
+    def active(self, token):
+        with self.lock:
+            return self.expiry.get(token, 0) > time.monotonic()
+
+    def end(self, token):
+        with self.lock:
+            self.expiry.pop(token, None)
 
 
 class Rejected(Exception):
@@ -81,14 +115,63 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
-    def authorize(self, expected, realm=None):
+    def authorize(self, expected):
         if not match_secret(self.headers.get("Authorization", ""), expected):
-            if realm:
-                self.output(401, {"error": "Sign in as admin."},
-                            extra={"WWW-Authenticate": 'Basic realm="GD Enhance Consultant Team", charset="UTF-8"'})
-                return False
             raise Rejected(403, "Webhook credentials did not match.")
-        return True
+
+    def cookie(self, name):
+        try:
+            cookies = SimpleCookie(self.headers.get("Cookie", ""))
+        except CookieError:
+            return ""
+        return cookies[name].value if name in cookies else ""
+
+    def login(self, post, session_active):
+        if not self.settings.admin_configured:
+            self.public_page("Sign-in unavailable",
+                             '<p>Set an admin password in Railway to open the workspace.</p><a href="/">Back to dashboard</a>',
+                             403)
+            return
+        if not post:
+            if session_active:
+                self.output(303, b"", "text/plain", {"Location": "/"})
+            else:
+                self.login_form()
+            return
+        if self.headers.get("Sec-Fetch-Site") == "cross-site":
+            raise Rejected(403, "Open the sign-in page to continue.")
+        data = parse_qs(self.read_body("application/x-www-form-urlencoded", 256 * 1024).decode(),
+                        max_num_fields=3)
+        token = data.get("token", [""])[0]
+        if not token or not match_secret(token, self.cookie(LOGIN_COOKIE)):
+            self.login_form(403, "Your sign-in form expired. Enter your password again.")
+            return
+        if data.get("username", [""])[0] != "admin" or not match_secret(
+            data.get("password", [""])[0], self.settings.admin_password
+        ):
+            self.login_form(401, "The username or password didn’t match. Try again.")
+            return
+        self.server.admin_sessions.end(self.cookie(ADMIN_COOKIE))
+        session = self.server.admin_sessions.start()
+        self.output(303, b"", "text/plain", {
+            "Location": "/", "Set-Cookie": secure_cookie(ADMIN_COOKIE, session, SESSION_SECONDS),
+        })
+
+    def login_form(self, status=200, error=""):
+        token = secrets.token_urlsafe(32)
+        feedback = f'<p class="notice error" role="alert">{html.escape(error)}</p>' if error else ""
+        self.public_page("Sign in", f"""
+            <p>Open your prospect map, contact lists, and call history.</p>
+            {feedback}
+            <form class="stack compact" action="/login" method="post">
+              <input type="hidden" name="token" value="{token}">
+              <label>Username<input name="username" value="admin" autocomplete="username" required></label>
+              <label>Password<input type="password" name="password" autocomplete="current-password" required></label>
+              <button class="primary" type="submit">Sign in</button>
+            </form>
+            <a href="/">Back to dashboard</a>""", status,
+            extra={"Set-Cookie": secure_cookie(LOGIN_COOKIE, token, LOGIN_SECONDS, "Strict")},
+            classes="public-page login-page panel")
 
     def read_body(self, mime, limit):
         try:
@@ -134,16 +217,25 @@ class Handler(BaseHTTPRequestHandler):
             if not post and path in STATIC and (path != "/" or not s.require_admin):
                 self.asset(path)
                 return
+            session_active = False
             if s.live:
+                session_active = s.admin_configured and self.server.admin_sessions.active(self.cookie(ADMIN_COOKIE))
+                if path == "/login":
+                    self.login(post, session_active)
+                    return
                 credential = basic("admin", s.admin_password)
-                signed_in = s.admin_configured and match_secret(self.headers.get("Authorization", ""), credential)
+                # Existing API clients may send an explicit Basic credential. Browser sessions use the form.
+                signed_in = session_active or (
+                    s.admin_configured and not self.headers.get("Sec-Fetch-Mode")
+                    and match_secret(self.headers.get("Authorization", ""), credential)
+                )
                 if not signed_in:
                     if path == "/api/state" and not post and not s.require_admin:
                         self.output(200, self.public_workspace())
                     elif not s.admin_configured:
                         raise Rejected(403, "Configure admin sign-in to access prospect records.")
-                    elif s.require_admin or path == "/login":
-                        self.authorize(credential, realm="admin")
+                    elif path == "/" and not post:
+                        self.output(303, b"", "text/plain", {"Location": "/login"})
                     else:
                         raise Rejected(401, "Sign in to access prospect records.")
                     return
@@ -156,7 +248,10 @@ class Handler(BaseHTTPRequestHandler):
                 elif path == "/api/import-jobs":
                     self.output(200, {"jobs": self.desk.import_jobs()})
                 elif path == "/api/state":
-                    self.output(200, {**self.desk.dashboard(), "demo_offer": DEMO_OFFER if not s.live else None})
+                    self.output(200, {
+                        **self.desk.dashboard(), "demo_offer": DEMO_OFFER if not s.live else None,
+                        "admin_session": session_active,
+                    })
                 elif re.fullmatch(r"/api/prospects/[0-9]{1,16}", path):
                     self.output(200, self.desk.prospect(int(path.rsplit("/", 1)[-1])))
                 elif re.fullmatch(r"/api/thread/[0-9]{1,12}", path):
@@ -166,7 +261,10 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.headers.get("X-GD-Request") != "1" or self.headers.get("Sec-Fetch-Site") == "cross-site":
                 raise Rejected(403, "Open the dashboard to perform this action.")
-            if path == "/api/import-upload":
+            if path == "/logout" and s.live:
+                self.server.admin_sessions.end(self.cookie(ADMIN_COOKIE))
+                self.output(200, {"signed_out": True}, extra={"Set-Cookie": secure_cookie(ADMIN_COOKIE, "", 0)})
+            elif path == "/api/import-upload":
                 self.output(202, self.upload_contacts())
             else:
                 self.admin_action(path, self.read_json())
@@ -323,13 +421,13 @@ class Handler(BaseHTTPRequestHandler):
             content = content or "<p>All available times are booked. Reply to your original message for help.</p>"
         self.public_page(title, content)
 
-    def public_page(self, title, content, status=200):
+    def public_page(self, title, content, status=200, *, extra=None, classes="public-page"):
         business = html.escape(self.settings.business)
         mode = " · Demo" if not self.settings.live else ""
         self.output(status, f"""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport"
             content="width=device-width,initial-scale=1"><title>{title}</title><link rel="stylesheet" href="/style.css">
-            <main class="public-page"><p class="eyebrow">{business}{mode}</p><h1>{title}</h1>{content}</main></html>""",
-            "text/html; charset=utf-8")
+            <main class="{classes}"><p class="eyebrow">{business}{mode}</p><h1>{title}</h1>{content}</main></html>""",
+            "text/html; charset=utf-8", extra)
 
     def webhook(self, path):
         s, desk = self.settings, self.desk
@@ -442,6 +540,7 @@ def main():
     stop = threading.Event()
     with ThreadingHTTPServer((settings.host, settings.port), Handler) as server:
         server.desk = desk
+        server.admin_sessions = AdminSessions()
         server.discovery_limit = threading.BoundedSemaphore(1)
         server.upload_limit = threading.BoundedSemaphore(1)
         threads = [threading.Thread(target=target, args=(desk, stop), daemon=True)

@@ -135,6 +135,7 @@ function render() {
   document.body.dataset.mode = state.mode;
   $("#access-gate").hidden = !locked;
   $("#admin-link").hidden = !state.admin_configured;
+  $("#sign-out").hidden = !state.admin_session;
   $("#access-message").textContent = state.admin_configured ?
     "Sign in to view contact details, import lists, and log calls." :
     "Set an admin password in your deployment to import lists or view records.";
@@ -506,6 +507,10 @@ $("#download-discovery").addEventListener("click", () => {
 });
 
 $("#refresh").addEventListener("click", event => run(event.currentTarget, refresh));
+$("#sign-out").addEventListener("click", event => run(event.currentTarget, async () => {
+  await api("/logout", {});
+  location.replace("/login");
+}));
 window.addEventListener("hashchange", navigate);
 navigate();
 void run(null, refresh);
