@@ -22,7 +22,7 @@ Open [http://127.0.0.1:8765](http://127.0.0.1:8765). Python 3.11 or later is req
 
 To import your own list, download the template. Upload UTF-8 CSV files up to 250 MB each. The dashboard shows records checked, contact channels processed, and up to 25 example issues. The app commits progress in batches and resumes a pending import after restart. If a malformed file stops partway through, completed batches stay in the list. Correct an import marked Needs review before using its partial results. Multiple files with the same list name merge into that list.
 
-For large lists, set the recipient batch size and preview the eligible count. A campaign can queue up to 1,000 opted-in recipients per batch. After launch, use the **Next batch ID** from the overview to continue from where that batch ended without restarting at the first contact.
+For large lists, set the recipient batch size and preview the eligible count. A campaign can queue up to 1,000 opted-in recipients per batch. After launch, use the **Next batch ID** from the **Campaigns** page to continue from where that batch ended without restarting at the first contact.
 
 Keep channel-specific opt-ins and retain dated consent records outside the app. A row requires a consent source and date if either channel is opted in. The app deduplicates normalized addresses by channel and preserves suppressions through re-import. The live database is separate from the demo database.
 
@@ -56,6 +56,12 @@ Then open a pull request on GitHub. Keep real customer exports, live databases, 
 provider credentials outside Git. Put live settings in your local `.env` or the
 host's secret manager.
 
+## Prospect map
+
+Imported lists appear on the home page automatically. Click a stage branch or search by name, company, email, or phone. Filter by list or call status, then open a prospect to log a call outcome and notes, check recent messages and bookings, or choose a manual stage. Automatic tracking reflects accepted outreach, customer replies, logged calls, and booked appointments. Choose **Automatic tracking** to clear a manual stage. The map counts every matching prospect and loads individual records in pages.
+
+CSV files can include optional `last_name` and `company` columns. New rows with both an email and a phone share a prospect record. Contacts from older imports lacked a shared identity and are kept as independent records during migration. Outreach history and consent remain tied to each channel.
+
 ## Email finder
 
 Paste up to five public company website URLs per scan. The finder reads allowed public home, contact, about, or related pages. It prefers addresses such as `sales@` or `info@`. You can include named business emails that the company publicly posts on its own website. Sites that require JavaScript to render addresses may yield fewer results.
@@ -70,7 +76,7 @@ Export a review CSV if useful. New findings enter the CSV with `email_opt_in=no`
 
 ## Connect live channels
 
-To make a live dashboard accessible without sign-in, set `ALLOW_PUBLIC_DASHBOARD=true`. Anyone who can reach it can view and edit CRM records. `ADMIN_PASSWORD` can be omitted in this mode.
+With `ALLOW_PUBLIC_DASHBOARD=true`, the homepage shell is visible to visitors. Contact lists, messages, prospect records, call notes, and all changes require admin sign-in. Set `ADMIN_PASSWORD` in Railway to a unique password at least 24 characters long, then choose **Sign in** with username `admin`. An unset password leaves records locked.
 
 Use provider accounts that you control. Copy `.env.example` to `.env`, set `APP_MODE=live`, add a strong unique `ADMIN_PASSWORD` of at least 24 characters, and set `PUBLIC_URL` to your HTTPS hostname. Sign in as `admin`. Keep the app listening on localhost behind an HTTPS reverse proxy, with request timeouts suitable for the website finder and a request body limit of at least 250 MB for large CSV uploads. Use persistent storage for the database and backups. The Python process must stay running to send scheduled messages and process replies.
 
