@@ -1,0 +1,433 @@
+"""Run with Python 3.11 or later. Demo mode sends no external messages."""
+
+import hashlib
+import hmac
+import html
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import re
+import threading
+import time
+import tempfile
+from datetime import datetime
+from urllib.parse import parse_qs, unquote, urlencode, urlsplit
+import uuid
+
+from discovery import DiscoveryError, discover, target
+from desk import Desk, Invalid, ROOT, address_for, field, load_settings, number, now, read_date
+from offers import DEMO_OFFER
+from providers import Providers, basic, twilio_signature
+
+STATIC = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/desk.js": ("desk.js", "text/javascript; charset=utf-8"),
+    "/sample.csv": ("sample.csv", "text/csv; charset=utf-8"),
+}
+UPLOAD_LIMIT = 250 * 1024 * 1024
+LINK = re.compile(r"/(book|pay)/([a-zA-Z0-9_-]{32})")
+
+
+def match_secret(supplied, expected):
+    return hmac.compare_digest(supplied.encode(), expected.encode())
+
+
+class Rejected(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "GDEnhance"
+    sys_version = ""
+
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(25)
+
+    def log_message(self, format_string, *args):
+        # Request URLs can contain appointment or payment tokens.
+        pass
+
+    @property
+    def desk(self):
+        return self.server.desk
+
+    @property
+    def settings(self):
+        return self.desk.s
+
+    def output(self, status, payload, mime="application/json", extra=None):
+        if mime == "application/json":
+            payload = json.dumps(payload, ensure_ascii=False).encode()
+        elif isinstance(payload, str):
+            payload = payload.encode()
+        self.send_response(status)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy",
+                         "default-src 'self'; script-src 'self'; style-src 'self'; form-action 'self'; "
+                         "frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
+        if extra:
+            for key, value in extra.items():
+                self.send_header(key, value)
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def authorize(self, expected, realm=None):
+        if not match_secret(self.headers.get("Authorization", ""), expected):
+            if realm:
+                self.output(401, {"error": "Sign in as admin."},
+                            extra={"WWW-Authenticate": 'Basic realm="GD Enhance Consultant Team", charset="UTF-8"'})
+                return False
+            raise Rejected(403, "Webhook credentials did not match.")
+        return True
+
+    def read_body(self, mime, limit):
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+        except ValueError as exc:
+            raise Rejected(400, "Invalid content length.") from exc
+        if self.headers.get_content_type() != mime:
+            raise Rejected(415, "Unexpected content type.")
+        if not 0 < size <= limit:
+            raise Rejected(413, "Request is empty or exceeds the size limit.")
+        return self.rfile.read(size)
+
+    def read_json(self, limit=9_000_000):
+        value = json.loads(self.read_body("application/json", limit))
+        if not isinstance(value, dict):
+            raise Invalid("Expected a JSON object.")
+        return value
+
+    def do_GET(self):
+        self.handle_api(False)
+
+    def do_POST(self):
+        self.handle_api(True)
+
+    def handle_api(self, post):
+        path = urlsplit(self.path).path
+        s = self.settings
+        try:
+            if not s.live and self.headers.get("Host") not in {
+                f"127.0.0.1:{s.port}", f"localhost:{s.port}"
+            }:
+                raise Rejected(403, "Open the app via its local address.")
+            if post and s.live and path.startswith("/webhooks/"):
+                self.webhook(path)
+                return
+            match = LINK.fullmatch(path)
+            if match:
+                self.public_link(match[1], match[2], post)
+                return
+            if path == "/health" and not post:
+                self.output(200, {"service": "ok"})
+                return
+            if path == "/style.css" and not post:
+                self.asset(path)
+                return
+            if s.live and not self.authorize(basic("admin", s.admin_password), realm="admin"):
+                return
+            if not post:
+                if path in STATIC:
+                    self.asset(path)
+                elif path == "/api/import-jobs":
+                    self.output(200, {"jobs": self.desk.import_jobs()})
+                elif path == "/api/state":
+                    self.output(200, {**self.desk.dashboard(), "demo_offer": DEMO_OFFER if not s.live else None})
+                elif re.fullmatch(r"/api/thread/[0-9]{1,12}", path):
+                    self.output(200, self.desk.thread(int(path.rsplit("/", 1)[-1])))
+                else:
+                    raise Rejected(404, "Page not found.")
+                return
+            if self.headers.get("X-GD-Request") != "1" or self.headers.get("Sec-Fetch-Site") == "cross-site":
+                raise Rejected(403, "Open the dashboard to perform this action.")
+            if path == "/api/import-upload":
+                self.output(202, self.upload_contacts())
+            else:
+                self.admin_action(path, self.read_json())
+        except Rejected as exc:
+            self.output(exc.status, {"error": str(exc)})
+        except (ValueError, UnicodeError) as exc:
+            message = str(exc) if isinstance(exc, (DiscoveryError, Invalid)) else "Request data is invalid."
+            self.output(400, {"error": message})
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            pass
+        except Exception as exc:
+            print(f"Request failed ({type(exc).__name__})", flush=True)
+            self.output(500, {"error": "The request could not be completed."})
+
+    def asset(self, path):
+        filename, mime = STATIC[path]
+        file = ROOT / "static" / filename
+        headers = {"Content-Disposition": 'attachment; filename="customer-list-template.csv"'} if path == "/sample.csv" else None
+        self.output(200, file.read_bytes(), mime, headers)
+
+    def admin_action(self, path, data):
+        desk = self.desk
+        result = {"ok": True}
+        if path == "/api/import":
+            result = desk.import_csv(data)
+        elif path == "/api/batch":
+            result = desk.recipient_batch(data)
+        elif path == "/api/discover":
+            urls = target(field(data, "websites", 3000))
+            if not self.server.discovery_limit.acquire(blocking=False):
+                raise Rejected(429, "A contact scan is already running. Try again after it finishes.")
+            try:
+                result = discover(urls, data.get("include_named") is True, desk.known_emails)
+            finally:
+                self.server.discovery_limit.release()
+        elif path == "/api/draft":
+            result = desk.draft(data)
+        elif path == "/api/plan":
+            result = desk.plan(data)
+        elif path == "/api/launch":
+            result = desk.launch(data)
+        elif path == "/api/pause":
+            desk.pause_campaign(data)
+        elif path == "/api/reply":
+            desk.manual(data)
+        elif path == "/api/suppress":
+            desk.suppress_contact(number(data, "contact_id"))
+        elif path == "/api/slot":
+            desk.add_slot(read_date(field(data, "starts", 40)))
+        elif path == "/api/remove-slot":
+            desk.remove_slot(number(data, "slot_id"))
+        elif path == "/api/demo/reply" and not self.settings.live:
+            contact = desk.thread(number(data, "contact_id"))["contact"]
+            desk.receive(contact["channel"], contact["address"], field(data, "body", 4000),
+                         "demo:" + uuid.uuid4().hex)
+        elif path == "/api/demo/open" and not self.settings.live:
+            desk.demo_open(number(data, "message_id"))
+        else:
+            raise Rejected(404, "Action not found.")
+        self.output(200, result)
+
+    def upload_contacts(self):
+        if self.headers.get_content_type() != "text/csv":
+            raise Rejected(415, "Choose a CSV file.")
+        size = int(self.headers.get("Content-Length", "0"))
+        if not 0 < size <= UPLOAD_LIMIT:
+            raise Rejected(413, "Choose a CSV up to 250 MB.")
+        if self.headers.get("X-GD-Consent") != "1":
+            raise Invalid("Confirm that opted-in rows have documented consent.")
+        name = field({"list_name": unquote(self.headers.get("X-GD-List", ""))}, "list_name", 80)
+        if any(c in name for c in "\r\n\x00"):
+            raise Invalid("Use a single line for the list name.")
+        if not self.server.upload_limit.acquire(blocking=False):
+            raise Rejected(429, "An upload is already in progress. Try again after it finishes.")
+        folder = self.desk.uploads
+        job_id = uuid.uuid4().hex
+        path = folder / (job_id + ".csv")
+        temporary = None
+        try:
+            folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+            with tempfile.NamedTemporaryFile(dir=folder, suffix=".part", delete=False) as output:
+                temporary = Path(output.name).resolve()
+                remaining = size
+                while remaining:
+                    block = self.rfile.read(min(remaining, 1024 * 1024))
+                    if not block:
+                        raise Rejected(400, "The upload ended before the whole file arrived.")
+                    output.write(block)
+                    remaining -= len(block)
+            temporary.replace(path)
+            self.desk.register_upload(job_id, name, size)
+        except Exception:
+            if temporary:
+                temporary.unlink(missing_ok=True)
+            path.unlink(missing_ok=True)
+            raise
+        finally:
+            self.server.upload_limit.release()
+        return {"job_id": job_id}
+
+    def public_link(self, kind, token, post):
+        s = self.settings
+        desk = self.desk
+        if kind == "pay":
+            if not s.payments_ready or not desk.payment_link(token):
+                raise Rejected(404, "This payment link is unavailable.")
+            if not post and s.live:
+                target = s.stripe_link + "?" + urlencode({"client_reference_id": token})
+                self.output(303, b"", "text/plain", {"Location": target})
+            elif post and not s.live:
+                desk.record_payment(token, "demo-" + token, 0, "usd")
+                self.public_page("Test payment recorded", "<p>The demo did not collect payment.</p>")
+            elif not post:
+                self.public_page("Test payment",
+                                 '<p>Record a simulated payment.</p><form method="post"><button>Simulate payment</button></form>')
+            else:
+                raise Rejected(405, "Open the payment link in your browser.")
+            return
+        try:
+            slot_id = None
+            if post:
+                form = parse_qs(self.read_body("application/x-www-form-urlencoded", 1024).decode(), max_num_fields=4)
+                slot_id = number({"slot": int(form.get("slot", ["0"])[0])}, "slot")
+            booked, slots = desk.booking_view(token, slot_id)
+        except Invalid as exc:
+            self.public_page("Appointment booking", f"<p>{html.escape(str(exc))}</p>"
+                             '<p><a href="">See available times</a></p>', status=400)
+            return
+        def local(stamp):
+            return datetime.fromtimestamp(stamp, s.timezone).strftime("%a, %b %d at %I:%M %p %Z")
+        if booked:
+            content = f"<p>{local(booked)}</p>"
+            title = "Appointment confirmed"
+        else:
+            title = "Choose a time"
+            content = "".join(f'<form method="post"><button name="slot" value="{x["id"]}">{local(x["starts"])}</button></form>'
+                              for x in slots)
+            content = content or "<p>All available times are booked. Reply to your original message for help.</p>"
+        self.public_page(title, content)
+
+    def public_page(self, title, content, status=200):
+        business = html.escape(self.settings.business)
+        mode = " · Demo" if not self.settings.live else ""
+        self.output(status, f"""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport"
+            content="width=device-width,initial-scale=1"><title>{title}</title><link rel="stylesheet" href="/style.css">
+            <main class="public-page"><p class="eyebrow">{business}{mode}</p><h1>{title}</h1>{content}</main></html>""",
+            "text/html; charset=utf-8")
+
+    def webhook(self, path):
+        s, desk = self.settings, self.desk
+        if path == "/webhooks/twilio" and s.sms_ready:
+            form = self.read_body("application/x-www-form-urlencoded", 65_536).decode()
+            data = parse_qs(form, keep_blank_values=True, max_num_fields=400)
+            signature = twilio_signature(s.base_url + path, data, s.twilio_token)
+            if not match_secret(self.headers.get("X-Twilio-Signature", ""), signature):
+                raise Rejected(403, "Twilio signature did not match.")
+            values = {key: items[0] for key, items in data.items()}
+            if field(values, "AccountSid", 50) != s.twilio_sid:
+                raise Rejected(403, "Twilio account did not match.")
+            reported_service = field(values, "MessagingServiceSid", 50, False)
+            if reported_service and reported_service != s.twilio_service:
+                raise Rejected(403, "Messaging service did not match.")
+            desk.receive("sms", address_for("sms", field(values, "From", 40)), values.get("Body", "")[:4000],
+                         "sms:" + field(values, "MessageSid", 80), values.get("OptOutType", ""))
+            self.output(200, "<Response/>", "application/xml")
+        elif path in ("/webhooks/postmark/inbound", "/webhooks/postmark/events") and s.email_ready:
+            self.authorize(basic("postmark", s.postmark_secret))
+            data = self.read_json(limit=12_000_000)
+            if path.endswith("/inbound"):
+                self.postmark_inbound(data)
+            elif data.get("MessageStream") == s.email_stream:
+                if data.get("RecordType") == "Open" and s.track_opens:
+                    desk.record_open(field(data, "MessageID", 80))
+                elif data.get("RecordType") == "SubscriptionChange" and data.get("SuppressSending") is True:
+                    address = address_for("email", field(data, "Recipient", 254))
+                    with desk.db(True) as db:
+                        desk.suppress(db, "email", address)
+            self.output(200, {"ok": True})
+        elif path == "/webhooks/stripe" and s.payments_ready:
+            self.stripe_event()
+            self.output(200, {"ok": True})
+        else:
+            raise Rejected(404, "Webhook is unavailable.")
+
+    def postmark_inbound(self, data):
+        sender = data.get("FromFull")
+        if not isinstance(sender, dict):
+            raise Invalid("Missing inbound sender.")
+        address = address_for("email", field(sender, "Email", 254))
+        headers = {str(x.get("Name", "")).lower(): str(x.get("Value", "")).lower()
+                   for x in data.get("Headers", []) if isinstance(x, dict)}
+        automated = (headers.get("auto-submitted", "no") != "no"
+                     or headers.get("precedence", "") in {"bulk", "junk", "list"}
+                     or "list-id" in headers
+                     or address.split("@")[0] in {"mailer-daemon", "postmaster", "no-reply", "noreply"})
+        body = data.get("StrippedTextReply") or data.get("TextBody") or ""
+        if not isinstance(body, str):
+            raise Invalid("Invalid inbound email text.")
+        # A plain-text blank or an attachment-only message is available for human review.
+        message_id = field(data, "MessageID", 80)
+        self.desk.receive("email", address, body[:8000].strip(), "email:" + message_id, automated=automated)
+
+    def stripe_event(self):
+        s = self.settings
+        raw = self.read_body("application/json", 1_000_000)
+        parts = self.headers.get("Stripe-Signature", "").split(",")
+        stamp = next((x[2:] for x in parts if x.startswith("t=")), "")
+        if not re.fullmatch(r"[0-9]{1,12}", stamp) or abs(now() - int(stamp)) > 300:
+            raise Rejected(403, "Stripe timestamp did not match.")
+        signed = hmac.new(s.stripe_secret.encode(), stamp.encode() + b"." + raw, hashlib.sha256).hexdigest()
+        if not any(match_secret(x[3:], signed) for x in parts if x.startswith("v1=")):
+            raise Rejected(403, "Stripe signature did not match.")
+        data = json.loads(raw)
+        if data.get("type") not in {"checkout.session.completed", "checkout.session.async_payment_succeeded"}:
+            return
+        session = data["data"]["object"]
+        if session.get("payment_link") != s.stripe_link_id or session.get("payment_status") != "paid":
+            return
+        ref = session.get("client_reference_id")
+        if isinstance(ref, str) and re.fullmatch(r"[a-zA-Z0-9_-]{32}", ref):
+            self.desk.record_payment(ref, field(session, "id", 128),
+                                     number(session, "amount_total", 0), field(session, "currency", 3))
+
+
+def worker(desk, stop):
+    recovered, next_send = 0, 0.0
+    while not stop.is_set():
+        try:
+            if time.monotonic() >= recovered:
+                desk.recover_stale()
+                recovered = time.monotonic() + 30
+            classified = desk.process_inbound()
+            dispatched = False
+            if time.monotonic() >= next_send:
+                dispatched = desk.dispatch()
+                if dispatched:
+                    next_send = time.monotonic() + (1.25 if desk.s.live else 0.1)
+            stop.wait(0.1 if classified or dispatched else 0.4)
+        except Exception as exc:
+            print(f"Worker failed ({type(exc).__name__}); will check queue again.", flush=True)
+            stop.wait(1)
+
+
+def import_worker(desk, stop):
+    while not stop.is_set():
+        try:
+            if not desk.process_import(stop):
+                stop.wait(0.65)
+        except Exception as exc:
+            print(f"Import worker failed ({type(exc).__name__}); will check again.", flush=True)
+            stop.wait(1)
+
+
+def main():
+    settings = load_settings()
+    desk = Desk(settings, Providers(settings))
+    stop = threading.Event()
+    with ThreadingHTTPServer((settings.host, settings.port), Handler) as server:
+        server.desk = desk
+        server.discovery_limit = threading.BoundedSemaphore(1)
+        server.upload_limit = threading.BoundedSemaphore(1)
+        threads = [threading.Thread(target=target, args=(desk, stop), daemon=True)
+                   for target in (worker, import_worker)]
+        for thread in threads:
+            thread.start()
+        print(f"GD Enhance Consultant Team · {'live' if settings.live else 'demo'} · {settings.base_url}", flush=True)
+        try:
+            server.serve_forever(poll_interval=0.25)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            stop.set()
+            for thread in threads:
+                thread.join(timeout=22)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Invalid as err:
+        raise SystemExit(str(err)) from err

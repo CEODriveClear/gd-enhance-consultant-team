@@ -1,0 +1,90 @@
+# GD Enhance Consultant Team
+
+A self-hosted workspace for public business email research, opt-in outreach, AI-assisted customer conversations, appointment booking, and optional payment attribution.
+
+## Run the demo on Windows
+
+Extract the ZIP. Open its folder in PowerShell and run:
+
+```powershell
+py -3 -m pip install -r requirements.txt
+py -3 app.py
+```
+
+Open [http://127.0.0.1:8765](http://127.0.0.1:8765). Python 3.11 or later is required. On macOS and Linux, use `python3`; systems without an IANA timezone database also need `tzdata`.
+
+1. Open **Customer lists** and select **Import sample list**.
+2. Under **Appointments**, add one or two future slots.
+3. Open **Campaign planner**, choose Email or Text, and select **Use sample offer**. Click **Preview send times**, then review and queue. Leave the initial send time blank if you want to see the demo appear immediately.
+4. Open a conversation in **Inbox** and simulate the response “Send me the details,” followed by “Can I book a time?” Refresh after each reply and open the booking link to reserve a slot.
+5. Try “Can you send proof?” on an offer without proof to see it go to team review. Try “STOP” to opt out of that channel. You can also simulate an email open or a payment.
+6. Open **Email finder** to scan the public HTTPS websites you enter. Website scans make real network requests. Demo email, SMS, replies, payments, and open events are simulated.
+
+To import your own list, download the template. Upload UTF-8 CSV files up to 250 MB each. The dashboard shows records checked, contact channels processed, and up to 25 example issues. The app commits progress in batches and resumes a pending import after restart. If a malformed file stops partway through, completed batches stay in the list. Correct an import marked Needs review before using its partial results. Multiple files with the same list name merge into that list.
+
+For large lists, set the recipient batch size and preview the eligible count. A campaign can queue up to 1,000 opted-in recipients per batch. After launch, use the **Next batch ID** from the overview to continue from where that batch ended without restarting at the first contact.
+
+Keep channel-specific opt-ins and retain dated consent records outside the app. A row requires a consent source and date if either channel is opted in. The app deduplicates normalized addresses by channel and preserves suppressions through re-import. The live database is separate from the demo database.
+
+## Run and edit on a Mac
+
+From the GitHub repository, select **Code**, copy the HTTPS clone URL, and run
+`git clone` with that URL in Terminal. Open the cloned folder and run:
+
+```sh
+python3 --version
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python app.py
+```
+
+Use Python 3.11 or newer. Open [http://127.0.0.1:8765](http://127.0.0.1:8765).
+The demo runs with sample contacts and simulated messages. Use **Import sample list**
+under **Customer lists** to try a campaign.
+
+To make changes, start a branch, commit your edits, and push the branch:
+
+```sh
+git switch -c my-change
+git add <changed-files>
+git commit -m "Describe the change"
+git push -u origin my-change
+```
+
+Then open a pull request on GitHub. Keep real customer exports, live databases, and
+provider credentials outside Git. Put live settings in your local `.env` or the
+host's secret manager.
+
+## Email finder
+
+Paste up to five public company website URLs per scan. The finder reads allowed public home, contact, about, or related pages. It prefers addresses such as `sales@` or `info@`. You can include named business emails that the company publicly posts on its own website. Sites that require JavaScript to render addresses may yield fewer results.
+
+Results include the published source, whether the address exists in the contact database, and the domain’s DNS mail status. A positive MX result means the domain advertises mail servers. Individual inbox activity is unverified. The finder uses public website pages and Google's public DNS resolver for MX checks, and does not probe mailboxes.
+
+Export a review CSV if useful. New findings enter the CSV with `email_opt_in=no`. Confirm permission for the intended outreach before adding a customer to an eligible campaign list.
+
+## Planned outreach and execution
+
+[Open the outreach plan](Outreach-Plan.md) for the send calendar, example copy, and the customer response rules.
+
+## Connect live channels
+
+Use provider accounts that you control. Copy `.env.example` to `.env`, set `APP_MODE=live`, add a strong unique `ADMIN_PASSWORD` of at least 24 characters, and set `PUBLIC_URL` to your HTTPS hostname. Sign in as `admin`. Keep the app listening on localhost behind an HTTPS reverse proxy, with request timeouts suitable for the website finder and a request body limit of at least 250 MB for large CSV uploads. Use persistent storage for the database and backups. The Python process must stay running to send scheduled messages and process replies.
+
+| Capability | Provider setup |
+| --- | --- |
+| SMS | Add a two-way number to your Twilio Messaging Service and complete the applicable sender registration. Enable **Advanced Opt-Out**. Set the inbound message integration to POST to `PUBLIC_URL/webhooks/twilio`. Use that exact public URL when configuring the service. |
+| Email | Verify your Postmark sender. Create a broadcast stream with Postmark-managed unsubscribes and an inbound stream or inbound email address for `EMAIL_REPLY_TO`. Configure JSON webhooks at `/webhooks/postmark/inbound` and `/webhooks/postmark/events` with Basic Auth username `postmark` and the password from `POSTMARK_WEBHOOK_PASSWORD`. Enable subscription changes on the broadcast stream. Optional open tracking also requires the open event webhook and `TRACK_EMAIL_OPENS=true`. |
+| AI classification | Set `OPENAI_API_KEY` and a Responses API model that supports Structured Outputs. The model classifies customer replies. The app builds answers from your approved offer, business information, and booking availability. Templates and manual replies still work without a model key. |
+| Payments | Use a fixed Stripe Payment Link for an agreed service and fill in its URL, `plink_…` identifier and signing secret. Subscribe the endpoint `/webhooks/stripe` to `checkout.session.completed` and `checkout.session.async_payment_succeeded`. Enable automatic payment links per campaign only if that specific link is appropriate. |
+
+Run live tests to addresses and numbers you control before using customer lists. Verify outbound acceptance, inbound replies, channel opt-outs, and payment attribution in the relevant provider consoles. The dashboard’s accepted count records provider acceptance. Email opens are approximate signals. Campaign pause holds unsent outreach. If provider acceptance is uncertain, check the provider log before deciding whether to resend.
+
+Customer lists, conversations, and campaign facts are stored in SQLite on the host. Back up the live database using SQLite’s backup function or while the app is stopped. A single team-admin workspace is included. Keep the database and `.env` private.
+
+## Source and usage
+
+This package contains the editable app, templates, data schema, and setup instructions. It uses an original interface and original campaign copy. The messaging approach is informed by [Alex Hormozi’s Value Equation](https://www.acquisition.com/training/offers4). The campaign workflow was informed by [LukeProof’s video](https://www.youtube.com/watch?v=aZOxxhUlnYY).
+
+As between you and OpenAI, you own the generated output to the extent permitted by applicable law and the [OpenAI Terms of Use](https://openai.com/policies/terms-of-use/). The provider APIs, third-party services and cited training materials remain subject to their own terms.
