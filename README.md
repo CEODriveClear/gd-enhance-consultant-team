@@ -70,6 +70,8 @@ Export a review CSV if useful. New findings enter the CSV with `email_opt_in=no`
 
 ## Connect live channels
 
+To make a live dashboard accessible without sign-in, set `ALLOW_PUBLIC_DASHBOARD=true`. Anyone who can reach it can view and edit CRM records. `ADMIN_PASSWORD` can be omitted in this mode.
+
 Use provider accounts that you control. Copy `.env.example` to `.env`, set `APP_MODE=live`, add a strong unique `ADMIN_PASSWORD` of at least 24 characters, and set `PUBLIC_URL` to your HTTPS hostname. Sign in as `admin`. Keep the app listening on localhost behind an HTTPS reverse proxy, with request timeouts suitable for the website finder and a request body limit of at least 250 MB for large CSV uploads. Use persistent storage for the database and backups. The Python process must stay running to send scheduled messages and process replies.
 
 | Capability | Provider setup |

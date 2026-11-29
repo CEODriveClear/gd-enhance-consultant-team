@@ -110,6 +110,7 @@ class Settings:
     def __init__(self, env):
         get = env.get
         self.live = get("APP_MODE", "demo") == "live"
+        self.require_admin = self.live and get("ALLOW_PUBLIC_DASHBOARD", "false").lower() not in YES
         try:
             self.timezone = ZoneInfo(get("CAMPAIGN_TIMEZONE", "America/Chicago"))
         except ZoneInfoNotFoundError as exc:
@@ -149,8 +150,10 @@ class Settings:
         if self.live:
             url = urlsplit(self.base_url)
             if (url.scheme != "https" or not url.hostname or url.path or url.username
-                    or url.query or url.fragment or len(self.admin_password) < 24):
-                raise Invalid("Live mode requires an HTTPS PUBLIC_URL and an ADMIN_PASSWORD at least 24 characters long.")
+                    or url.query or url.fragment):
+                raise Invalid("Live mode requires an HTTPS PUBLIC_URL.")
+            if self.require_admin and len(self.admin_password) < 24:
+                raise Invalid("Admin sign-in requires an ADMIN_PASSWORD at least 24 characters long.")
             if self.stripe_link:
                 url = urlsplit(self.stripe_link)
                 if (url.scheme != "https" or url.netloc != "buy.stripe.com"

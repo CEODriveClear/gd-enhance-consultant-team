@@ -133,7 +133,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/style.css" and not post:
                 self.asset(path)
                 return
-            if s.live and not self.authorize(basic("admin", s.admin_password), realm="admin"):
+            if s.require_admin and not self.authorize(basic("admin", s.admin_password), realm="admin"):
                 return
             if not post:
                 if path in STATIC:
