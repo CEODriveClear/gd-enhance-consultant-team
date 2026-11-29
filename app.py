@@ -23,6 +23,7 @@ STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/desk.js": ("desk.js", "text/javascript; charset=utf-8"),
+    "/prospect-map.js": ("prospect-map.js", "text/javascript; charset=utf-8"),
     "/sample.csv": ("sample.csv", "text/csv; charset=utf-8"),
 }
 UPLOAD_LIMIT = 250 * 1024 * 1024
@@ -128,12 +129,26 @@ class Handler(BaseHTTPRequestHandler):
                 self.public_link(match[1], match[2], post)
                 return
             if path == "/health" and not post:
-                self.output(200, {"service": "ok"})
+                self.output(200, {"service": "ok", "prospect_map": True})
                 return
-            if path == "/style.css" and not post:
+            if not post and path in STATIC and (path != "/" or not s.require_admin):
                 self.asset(path)
                 return
-            if s.require_admin and not self.authorize(basic("admin", s.admin_password), realm="admin"):
+            if s.live:
+                credential = basic("admin", s.admin_password)
+                signed_in = s.admin_configured and match_secret(self.headers.get("Authorization", ""), credential)
+                if not signed_in:
+                    if path == "/api/state" and not post and not s.require_admin:
+                        self.output(200, self.public_workspace())
+                    elif not s.admin_configured:
+                        raise Rejected(403, "Configure admin sign-in to access prospect records.")
+                    elif s.require_admin or path == "/login":
+                        self.authorize(credential, realm="admin")
+                    else:
+                        raise Rejected(401, "Sign in to access prospect records.")
+                    return
+            if path == "/login" and not post:
+                self.output(303, b"", "text/plain", {"Location": "/"})
                 return
             if not post:
                 if path in STATIC:
@@ -142,6 +157,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.output(200, {"jobs": self.desk.import_jobs()})
                 elif path == "/api/state":
                     self.output(200, {**self.desk.dashboard(), "demo_offer": DEMO_OFFER if not s.live else None})
+                elif re.fullmatch(r"/api/prospects/[0-9]{1,16}", path):
+                    self.output(200, self.desk.prospect(int(path.rsplit("/", 1)[-1])))
                 elif re.fullmatch(r"/api/thread/[0-9]{1,12}", path):
                     self.output(200, self.desk.thread(int(path.rsplit("/", 1)[-1])))
                 else:
@@ -164,6 +181,16 @@ class Handler(BaseHTTPRequestHandler):
             print(f"Request failed ({type(exc).__name__})", flush=True)
             self.output(500, {"error": "The request could not be completed."})
 
+    def public_workspace(self):
+        return {
+            "mode": "locked", "business": self.settings.business, "timezone": self.settings.timezone.key,
+            "admin_configured": self.settings.admin_configured,
+            "channels": {"email": False, "sms": False}, "ai_ready": False,
+            "payments_ready": False, "open_tracking": False,
+            "totals": dict.fromkeys(("sent", "opened", "replies", "booked", "paid", "review"), 0),
+            "lists": [], "campaigns": [], "inbox": [], "slots": [],
+        }
+
     def asset(self, path):
         filename, mime = STATIC[path]
         file = ROOT / "static" / filename
@@ -173,7 +200,13 @@ class Handler(BaseHTTPRequestHandler):
     def admin_action(self, path, data):
         desk = self.desk
         result = {"ok": True}
-        if path == "/api/import":
+        if path == "/api/prospects":
+            result = desk.prospect_map(data)
+        elif path == "/api/prospects/stage":
+            result = desk.prospect_stage(data)
+        elif path == "/api/prospects/call":
+            result = desk.prospect_call(data)
+        elif path == "/api/import":
             result = desk.import_csv(data)
         elif path == "/api/batch":
             result = desk.recipient_batch(data)

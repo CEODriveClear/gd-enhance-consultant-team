@@ -6,30 +6,83 @@
   <title>GD Enhance Consultant Team</title>
   <link rel="stylesheet" href="/style.css">
   <script defer src="/desk.js"></script>
+  <script defer src="/prospect-map.js"></script>
 </head>
 <body>
+  <a class="skip-link" href="#main-content">Skip to content</a>
   <aside class="sidebar">
     <a class="brand" href="#overview"><span class="monogram" aria-hidden="true">GD</span><span><strong>GD Enhance</strong><small>Consultant Team</small></span></a>
     <nav aria-label="Workspace">
-      <a href="#overview" data-page="overview">Overview</a>
-      <a href="#planner" data-page="planner">Campaign planner</a>
-      <a href="#lists" data-page="lists">Customer lists</a>
-      <a href="#discovery" data-page="discovery">Email finder</a>
-      <a href="#inbox" data-page="inbox">Inbox</a>
-      <a href="#appointments" data-page="appointments">Appointments</a>
+      <a href="#overview" data-page="overview"><span class="nav-icon" aria-hidden="true">⌘</span>Prospect map</a>
+      <a href="#lists" data-page="lists" data-private><span class="nav-icon" aria-hidden="true">◫</span>Customer lists</a>
+      <a href="#inbox" data-page="inbox" data-private><span class="nav-icon" aria-hidden="true">▤</span>Inbox</a>
+      <a href="#campaigns" data-page="campaigns" data-private><span class="nav-icon" aria-hidden="true">↗</span>Campaigns</a>
+      <a href="#planner" data-page="planner" data-private><span class="nav-icon" aria-hidden="true">▣</span>Campaign planner</a>
+      <a href="#discovery" data-page="discovery" data-private><span class="nav-icon" aria-hidden="true">◎</span>Email finder</a>
+      <a href="#appointments" data-page="appointments" data-private><span class="nav-icon" aria-hidden="true">▫</span>Appointments</a>
     </nav>
     <div class="connection"><strong id="mode">Connecting…</strong><small id="connection"></small></div>
   </aside>
-  <main class="workspace">
+  <main class="workspace" id="main-content" tabindex="-1">
     <p id="notice" class="notice" role="status" hidden></p>
     <section data-view="overview">
-      <div class="hero">
-        <div><p class="eyebrow">GD Enhance Consultant Team</p><h1>Campaign overview</h1><p>Track outreach from first contact to booked calls.</p></div>
-        <a href="#planner" class="button primary">Plan a campaign <span aria-hidden="true">↗</span></a>
+      <header class="page-head map-page-head">
+        <div><p class="eyebrow">Pipeline</p><h1>Prospect map</h1><p>See who you’ve called and where each prospect stands.</p></div>
+        <div class="actions" data-private><a class="button secondary" href="#planner">New campaign</a><a class="button primary" href="#lists"><span aria-hidden="true">+</span> Import list</a></div>
+      </header>
+      <div class="access-gate panel" id="access-gate" hidden>
+        <div><h2>Prospect records are private</h2><p id="access-message"></p></div>
+        <a class="button primary" id="admin-link" href="/login" hidden>Sign in</a>
       </div>
+      <div class="metrics map-stats" id="map-stats" aria-label="Prospect totals">
+        <div class="metric"><span>Prospects</span><strong id="count-prospects">—</strong></div>
+        <div class="metric"><span>Called</span><strong id="count-called">—</strong></div>
+        <div class="metric"><span>Engaged or further</span><strong id="count-engaged">—</strong></div>
+        <div class="metric"><span>Booked</span><strong id="count-booked">—</strong></div>
+      </div>
+      <div class="map-filters" data-private>
+        <label class="prospect-search"><span class="sr-only">Search prospects</span><span class="search-mark" aria-hidden="true">⌕</span><input id="prospect-search" type="search" placeholder="Search name, company, email, or phone" maxlength="120"></label>
+        <label><span class="sr-only">Customer list</span><select id="prospect-list"><option value="0">All lists</option></select></label>
+        <label><span class="sr-only">Call status</span><select id="prospect-called"><option value="">Any call status</option><option value="called">Called</option><option value="uncalled">Not called</option></select></label>
+        <button type="button" class="secondary" id="map-refresh">Refresh</button>
+      </div>
+      <div class="map-layout">
+        <section class="map-panel" aria-label="Prospect stage map">
+          <header class="map-panel-head">
+            <div><h2 id="graph-title">Engagement stages</h2><p id="graph-hint">Choose a branch to open its prospects.</p></div>
+            <div class="map-tools" aria-label="Map view controls">
+              <button class="map-back" type="button" id="map-back" hidden>All stages</button>
+              <button type="button" id="map-zoom-out" aria-label="Zoom out">−</button>
+              <button type="button" id="map-zoom-in" aria-label="Zoom in">+</button>
+              <button type="button" id="map-reset" aria-label="Reset map view">↺</button>
+            </div>
+          </header>
+          <div class="map-viewport" id="map-viewport">
+            <div class="map-world" id="map-world">
+              <canvas id="map-wires" aria-hidden="true"></canvas>
+              <button type="button" class="map-hub" id="map-hub" title="Show all stages"><strong id="map-hub-count">—</strong><span>Prospects</span></button>
+              <div id="map-branches"></div>
+              <div id="cluster-prospects" class="cluster-prospects" hidden></div>
+            </div>
+          </div>
+          <footer class="map-footer"><span id="map-selection">All stages</span><span>Drag to pan <span aria-hidden="true">·</span> + / − to zoom</span></footer>
+        </section>
+        <section class="panel prospect-panel" aria-labelledby="prospect-heading">
+          <header class="prospect-panel-head"><h2 id="prospect-heading">All prospects</h2><p id="prospect-summary" aria-live="polite">Loading prospects…</p></header>
+          <div id="prospect-results" class="prospect-results"></div>
+          <div class="pager" id="prospect-pager" hidden>
+            <button type="button" class="secondary" id="prospect-previous">Previous</button>
+            <span id="prospect-page"></span>
+            <button type="button" class="secondary" id="prospect-next">Next</button>
+          </div>
+        </section>
+      </div>
+    </section>
+    <section data-view="campaigns" hidden>
+      <header class="page-head map-page-head"><div><p class="eyebrow">Outreach</p><h1>Campaigns</h1><p>Review your sends, replies, and booked appointments.</p></div><a href="#planner" class="button primary">New campaign</a></header>
       <div id="metrics" class="metrics" aria-label="Campaign totals"></div>
       <section class="panel">
-        <div class="section-head"><div><h2>Campaigns</h2><p>Next sends, replies and booked appointments.</p></div><button id="refresh" class="secondary" type="button">Refresh</button></div>
+        <div class="section-head"><h2>Campaign activity</h2><button id="refresh" class="secondary" type="button">Refresh</button></div>
         <div class="table-wrap"><table><thead><tr><th>Campaign</th><th>Channel</th><th>Next send</th><th>Accepted</th><th>Replies</th><th>Booked</th><th>Issues</th><th>Next batch ID</th><th>Action</th></tr></thead><tbody id="campaigns"></tbody></table></div>
       </section>
     </section>
@@ -44,7 +97,7 @@
             <label>Channel<select name="channel"><option value="email">Email</option><option value="sms">Text message</option></select></label>
             <div class="eligibility"><strong id="eligible">0 eligible</strong><span>Opted-in contacts on this channel</span></div>
             <label>Recipients per batch<input name="recipient_limit" type="number" min="1" max="1000" value="1000"></label>
-            <label>Continue after contact ID<input name="after_contact_id" type="number" min="0" max="9007199254740991" value="0"><small>Use 0 for the first batch. After queuing, use the next batch ID shown on the overview.</small></label>
+            <label>Continue after contact ID<input name="after_contact_id" type="number" min="0" max="9007199254740991" value="0"><small>Use 0 for the first batch. After queuing, use the next batch ID shown on the Campaigns page.</small></label>
             <div class="wide"><button id="preview-batch" type="button" class="secondary">Preview recipients</button> <span id="batch-result" class="hint" aria-live="polite"></span></div>
             <label>Customer outcome<input name="outcome" maxlength="160" required placeholder="book more appointments from existing leads"></label>
             <label>Small first step<input name="first_step" maxlength="180" required placeholder="a 15-minute review of your follow-up process"></label>
@@ -80,11 +133,11 @@
       </form>
     </section>
     <section data-view="lists" hidden>
-      <header class="page-head"><p class="eyebrow">Contacts</p><h1>Customer lists</h1><p>Import customer records and their email or text consent.</p></header>
+      <header class="page-head"><p class="eyebrow">Contacts</p><h1>Customer lists</h1><p>Imported records appear on the prospect map as they’re processed.</p></header>
       <form id="import" class="panel stack compact">
         <div class="section-head"><h2>Import a list</h2><a href="/sample.csv">Download CSV template</a></div>
         <label>List name<input name="list_name" required maxlength="80" placeholder="Past inquiries"></label>
-        <label>Customer CSV<input name="file" type="file" accept=".csv,text/csv" required><small>UTF-8 CSV up to 250 MB per file. Keep this window open until the upload finishes. Processing continues in the background.</small></label>
+        <label>Customer CSV<input name="file" type="file" accept=".csv,text/csv" required><small>UTF-8 CSV up to 250 MB. Include an email or phone column. Keep this window open until the upload finishes.</small></label>
         <label class="check"><input name="confirm_consent" type="checkbox" required> Contacts marked opted-in have documented permission for that channel.</label>
         <div class="actions"><button type="submit" class="primary">Import customers</button><button type="button" class="secondary" id="demo-import" hidden>Import sample list</button></div>
       </form>
@@ -142,5 +195,27 @@
       </section>
     </section>
   </main>
+  <dialog class="prospect-drawer" id="prospect-detail" aria-labelledby="detail-name">
+    <header class="drawer-head">
+      <div><p class="eyebrow">Prospect record</p><h2 id="detail-name"></h2><p id="detail-company"></p></div>
+      <form method="dialog"><button class="secondary" type="submit" aria-label="Close prospect record" autofocus>×</button></form>
+    </header>
+    <div class="drawer-body">
+      <p id="detail-feedback" class="detail-feedback" role="status" hidden></p>
+      <div id="detail-status" class="detail-status"></div>
+      <div id="detail-channels" class="detail-channels"></div>
+      <form class="stage-form" id="detail-stage">
+        <label>Pipeline stage<select name="stage"></select></label>
+        <button class="secondary" type="submit">Save stage</button>
+      </form>
+      <form class="call-form" id="detail-call">
+        <h3>Log a call</h3>
+        <label>Outcome<select name="outcome" required><option value="">Choose outcome</option><option value="connected">Connected</option><option value="voicemail">Left voicemail</option><option value="no_answer">No answer</option><option value="callback">Callback requested</option><option value="wrong_number">Wrong number</option></select></label>
+        <label>Notes<textarea name="note" rows="3" maxlength="1000" placeholder="What happened on this call?"></textarea></label>
+        <button class="primary" type="submit">Save call</button>
+      </form>
+      <section class="detail-history" aria-labelledby="history-title"><h3 id="history-title">Activity</h3><ol id="detail-activity"></ol></section>
+    </div>
+  </dialog>
 </body>
 </html>

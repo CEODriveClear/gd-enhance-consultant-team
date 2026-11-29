@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from contacts_csv import contact_rows, mark_import, write_contacts
+import prospects
 from providers import ProviderError
 from offers import OFFER_FIELDS, offer_reply, write_sequence
 
@@ -125,6 +126,7 @@ class Settings:
         self.location = get("BUSINESS_VISIT_ADDRESS", "" if self.live else "123 Demo Avenue, Tulsa, OK")
         self.hours = get("BUSINESS_HOURS", "" if self.live else "Monday through Friday, 9 a.m. to 5 p.m. Central")
         self.admin_password = get("ADMIN_PASSWORD", "")
+        self.admin_configured = len(self.admin_password) >= 24
         self.twilio_sid = get("TWILIO_ACCOUNT_SID", "")
         self.twilio_token = get("TWILIO_AUTH_TOKEN", "")
         self.twilio_service = get("TWILIO_MESSAGING_SERVICE_SID", "")
@@ -152,7 +154,7 @@ class Settings:
             if (url.scheme != "https" or not url.hostname or url.path or url.username
                     or url.query or url.fragment):
                 raise Invalid("Live mode requires an HTTPS PUBLIC_URL.")
-            if self.require_admin and len(self.admin_password) < 24:
+            if self.require_admin and not self.admin_configured:
                 raise Invalid("Admin sign-in requires an ADMIN_PASSWORD at least 24 characters long.")
             if self.stripe_link:
                 url = urlsplit(self.stripe_link)
@@ -201,6 +203,7 @@ class Desk:
             db.execute("DROP INDEX IF EXISTS one_followup")
             db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS one_followup_per_step
                           ON messages(replied_to,step) WHERE kind='followup'""")
+            prospects.backfill(db, now())
 
     def outreach_time(self, stamp):
         if not self.s.live:
@@ -258,14 +261,15 @@ class Desk:
         if data.get("confirm_consent") is not True:
             raise Invalid("Confirm that opted-in rows have documented consent.")
         rows, errors = [], []
-        for contacts, problems in self.csv_entries(io.StringIO(csv_text, newline="")):
-            rows.extend(contacts)
+        for record, problems in self.csv_entries(io.StringIO(csv_text, newline="")):
+            if record:
+                rows.append(record)
             errors.extend(problems)
         if not rows:
             raise Invalid("No valid contact addresses were found. " + " ".join(errors[:4]))
         with self.db(True) as db:
             write_contacts(db, name, rows)
-        return {"valid": len({item[:2] for item in rows}), "errors": errors[:25], "error_count": len(errors)}
+        return {"valid": len({item[:2] for record in rows for item in record.channels}), "errors": errors[:25], "error_count": len(errors)}
 
     def register_upload(self, job_id, list_name, size):
         with self.db(True) as db:
@@ -288,7 +292,7 @@ class Desk:
             db.execute(
                 """UPDATE imports SET records=?, contact_channels=contact_channels+?,
                    error_count=error_count+?,errors=?,updated=? WHERE id=?""",
-                (processed, len(contacts), error_count, json.dumps(sample), now(), job["id"]),
+                (processed, sum(len(record.channels) for record in contacts), error_count, json.dumps(sample), now(), job["id"]),
             )
 
     def process_import(self, stop):
@@ -305,12 +309,13 @@ class Desk:
         completed, count = job["records"], 0
         try:
             with path.open(encoding="utf-8-sig", newline="") as stream:
-                for count, (contacts, issues) in enumerate(self.csv_entries(stream), 1):
+                for count, (record, issues) in enumerate(self.csv_entries(stream), 1):
                     if stop.is_set():
                         return True
                     if count <= completed:
                         continue
-                    batch.extend(contacts)
+                    if record:
+                        batch.append(record)
                     error_count += len(issues)
                     sample.extend(issues[:max(0, 25 - len(sample))])
                     if count % 1000 == 0:
@@ -692,6 +697,62 @@ class Desk:
                           WHERE status='sending' AND updated<?""", (now() - 120,))
             db.execute("""UPDATE messages SET status='review',detail='Interrupted AI classification'
                           WHERE status='classifying' AND updated<?""", (now() - 120,))
+
+    def prospect_map(self, data):
+        search = field(data, "q", 120, False)
+        requested = field(data, "stage", 20, False)
+        call_filter = field(data, "called", 10, False)
+        if requested and requested not in prospects.STAGES:
+            raise Invalid("Choose a valid prospect stage.")
+        if call_filter not in ("", "called", "uncalled"):
+            raise Invalid("Choose a valid call filter.")
+        list_id = number(data, "list_id", 0)
+        after = number(data, "after", 0)
+        with self.db() as db:
+            db.execute("BEGIN")
+            return prospects.snapshot(db, list_id, search, call_filter, requested, after)
+
+    def prospect(self, prospect_id):
+        with self.db() as db:
+            db.execute("BEGIN")
+            detail = prospects.detail(db, prospect_id)
+        if detail is None:
+            raise Invalid("This prospect was not found.")
+        return detail
+
+    def prospect_stage(self, data):
+        prospect_id = number(data, "prospect_id")
+        stage = field(data, "stage", 20, False)
+        if stage and stage not in prospects.STAGES:
+            raise Invalid("Choose a valid prospect stage.")
+        with self.db(True) as db:
+            previous = db.execute("SELECT stage FROM prospects WHERE id=?", (prospect_id,)).fetchone()
+            if previous is None:
+                raise Invalid("This prospect was not found.")
+            if previous["stage"] != (stage or None):
+                db.execute("UPDATE prospects SET stage=? WHERE id=?", (stage or None, prospect_id))
+                db.execute(
+                    "INSERT INTO prospect_events(prospect_id,kind,value,created) VALUES (?,'stage',?,?)",
+                    (prospect_id, stage or "auto", now()),
+                )
+        return self.prospect(prospect_id)
+
+    def prospect_call(self, data):
+        prospect_id = number(data, "prospect_id")
+        outcome = field(data, "outcome", 24)
+        note = field(data, "note", 1000, False)
+        request_id = field(data, "request_id", 50)
+        if outcome not in prospects.CALL_OUTCOMES or not re.fullmatch(r"[A-Za-z0-9-]{16,50}", request_id):
+            raise Invalid("Choose a valid call outcome.")
+        with self.db(True) as db:
+            if db.execute("SELECT 1 FROM prospects WHERE id=?", (prospect_id,)).fetchone() is None:
+                raise Invalid("This prospect was not found.")
+            db.execute(
+                """INSERT INTO prospect_events(prospect_id,kind,value,note,created,request_id)
+                   VALUES (?,'call',?,?,?,?) ON CONFLICT(request_id) DO NOTHING""",
+                (prospect_id, outcome, note, now(), request_id),
+            )
+        return self.prospect(prospect_id)
 
     def dashboard(self):
         with self.db() as db:

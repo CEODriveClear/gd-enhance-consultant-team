@@ -101,3 +101,29 @@ CREATE TABLE IF NOT EXISTS imports (
 );
 CREATE INDEX IF NOT EXISTS import_queue ON imports(status,created);
 CREATE INDEX IF NOT EXISTS imports_by_list ON imports(list_name,status);
+
+CREATE INDEX IF NOT EXISTS list_members_contact ON list_members(contact_id, list_id);
+CREATE INDEX IF NOT EXISTS slot_contact_booked ON slots(contact_id) WHERE booked IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS prospects (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL DEFAULT '',
+    company TEXT NOT NULL DEFAULT '',
+    stage TEXT CHECK(stage IN ('new','attempted','engaged','qualified','booked','won','lost')),
+    created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS prospect_channels (
+    contact_id INTEGER PRIMARY KEY REFERENCES contacts(id),
+    prospect_id INTEGER NOT NULL REFERENCES prospects(id)
+);
+CREATE INDEX IF NOT EXISTS prospect_channels_owner ON prospect_channels(prospect_id, contact_id);
+CREATE TABLE IF NOT EXISTS prospect_events (
+    id INTEGER PRIMARY KEY,
+    prospect_id INTEGER NOT NULL REFERENCES prospects(id),
+    kind TEXT NOT NULL CHECK(kind IN ('call','stage')),
+    value TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    created INTEGER NOT NULL,
+    request_id TEXT UNIQUE
+);
+CREATE INDEX IF NOT EXISTS prospect_events_recent ON prospect_events(prospect_id, kind, created DESC, id DESC);
