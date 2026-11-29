@@ -5,7 +5,7 @@ const $$ = (selector, parent = document) => [...parent.querySelectorAll(selector
 const planner = $("#planner");
 const notice = $("#notice");
 const offerKeys = ["outcome", "first_step", "quick_win", "proof", "turnaround", "effort"];
-const pageNames = ["overview", "planner", "lists", "discovery", "inbox", "appointments"];
+const pageNames = ["overview", "campaigns", "planner", "lists", "discovery", "inbox", "appointments"];
 let state;
 let discovered = [];
 let importPoll;
@@ -100,14 +100,16 @@ function channelName(value) {
 }
 
 function navigate() {
-  const page = pageNames.includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview";
+  const target = location.hash.slice(1);
+  const page = state?.mode !== "locked" && pageNames.includes(target) ? target : "overview";
   for (const view of $$("[data-view]")) view.hidden = page !== view.dataset.view;
   for (const tab of $$("[data-page]")) {
     if (tab.dataset.page === page) tab.setAttribute("aria-current", "page");
     else tab.removeAttribute("aria-current");
   }
   if (page === "inbox" && contactId) void run(null, () => openThread(contactId));
-  if (page === "lists") void run(null, refreshImports);
+  if (page === "lists" && state) void run(null, refreshImports);
+  document.dispatchEvent(new CustomEvent("gd:navigate", {detail:page}));
 }
 
 function selectedList() {
@@ -129,8 +131,16 @@ function showChannel() {
 }
 
 function render() {
-  $("#mode").textContent = state.mode === "demo" ? "Demo mode" : "Live workspace";
-  $("#connection").textContent = state.mode === "demo" ? "Simulated email, SMS and replies" :
+  const locked = state.mode === "locked";
+  document.body.dataset.mode = state.mode;
+  $("#access-gate").hidden = !locked;
+  $("#admin-link").hidden = !state.admin_configured;
+  $("#access-message").textContent = state.admin_configured ?
+    "Sign in to view contact details, import lists, and log calls." :
+    "Set an admin password in your deployment to import lists or view records.";
+  for (const item of $$("[data-private]")) item.hidden = locked;
+  $("#mode").textContent = locked ? "Sign-in required" : state.mode === "demo" ? "Demo mode" : "Live workspace";
+  $("#connection").textContent = locked ? "Contact and call records protected" : state.mode === "demo" ? "Simulated email, SMS and replies" :
     [state.channels.email ? "Email connected" : "Email offline", state.channels.sms ? "SMS connected" : "SMS offline",
       state.ai_ready ? "AI enabled" : "AI offline"].join(" · ");
   $("#demo-offer").hidden = !state.demo_offer;
@@ -261,8 +271,11 @@ async function openThread(id) {
 }
 
 async function refresh() {
+  const first = !state;
   state = await api("/api/state");
   render();
+  if (first || state.mode === "locked") navigate();
+  document.dispatchEvent(new CustomEvent("gd:refresh"));
 }
 
 function offerData() {
@@ -361,7 +374,7 @@ listen(planner, async e => {
   e.confirm_send.checked = false;
   if (result.next_batch) e.after_contact_id.value = result.next_batch;
   await refresh();
-  location.hash = "overview";
+  location.hash = "campaigns";
   flash(result.duplicate ? "This campaign had already been queued." :
     `${result.queued} initial messages queued. Scheduled start ${campaignDate(result.starts)}.`);
 });
