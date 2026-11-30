@@ -1,0 +1,247 @@
+"""Integration checks for the prospect graph and Lead Finder."""
+
+from collections import Counter
+import json
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+import time
+import unittest
+
+from desk import Desk, Invalid, Settings
+from lead_catalog import build_catalog
+from lead_finder import LeadFinder
+from lead_sources import LeadSources
+from prospects import STAGES
+from providers import Providers
+
+ROOT = Path(__file__).resolve().parent
+
+
+def make_test_desk(path, live=False):
+    settings = Settings({"APP_MODE": "live" if live else "demo", "APP_DB": str(path),
+                         "PUBLIC_URL": "https://crm.example.test", "ADMIN_PASSWORD": "synthetic-credential-for-tests"})
+    return Desk(settings, Providers(settings))
+
+
+def old_database(path, count):
+    schema = (ROOT / "schema.sql").read_text().split("CREATE TABLE IF NOT EXISTS prospect_profiles", 1)[0]
+    stamps = int(time.time())
+    stages = tuple(STAGES)
+    with sqlite3.connect(path) as db:
+        db.executescript(schema)
+        db.executemany("INSERT INTO lists(id,name) VALUES (?,?)",
+                       [(1, "Home Services"), (2, "Field Services"), (3, "Trade Partners"), (4, "Local Business")])
+        db.executemany("INSERT INTO prospects(id,name,company,stage,created) VALUES (?,?,?,?,?)", (
+            (i, f"Sample Prospect {i:05}", f"Company {i:05}", stages[(i-1) % 7], stamps)
+            for i in range(1, count + 1)
+        ))
+        db.executemany("""INSERT INTO contacts(id,channel,address,name,opted_in,consent_source,consent_at,suppressed)
+            VALUES (?,'email',?,?,1,'fixture','2025-01-01',?)""", (
+            (i, f"sample{i:05}@example.test", f"Sample Prospect {i:05}", int(i == count))
+            for i in range(1, count + 1)
+        ))
+        db.executemany("INSERT INTO prospect_channels VALUES (?,?)", ((i,i) for i in range(1,count+1)))
+        db.executemany("INSERT INTO list_members VALUES (?,?)", ((1 + i % 4,i) for i in range(1,count+1)))
+        db.executemany("""INSERT INTO prospect_events(prospect_id,kind,value,note,created)
+                       VALUES (?,'call','voicemail','Left a follow-up note.',?)""",
+                       ((i,stamps) for i in range(1,count+1,7)))
+        db.execute("""INSERT INTO prospect_events(prospect_id,kind,value,note,created)
+                    VALUES (?,'call','connected','Asked for a Tuesday callback.',?)""", (count,stamps))
+        db.commit()
+
+
+def snapshot(desk, **changes):
+    return desk.prospect_map({"list_id":0,"q":"","called":"","stage":"","after":0,**changes})
+
+
+def graph(desk):
+    result, through, after = [], 0, 0
+    while after is not None:
+        page = desk.prospect_graph({"after":after,"through":through})
+        result.extend(page["points"])
+        through, after = page["through"], page["next"]
+    return result
+
+
+def source_query(**extra):
+    return {"source":"local", "niche":"roofing contractors","location":"Dallas–Fort Worth, TX",
+            "radius":0,"keywords":"","size":"",**extra}
+
+
+def drain(finder):
+    for _ in range(100):
+        if not finder.step():
+            return
+    raise AssertionError("Lead Finder work did not settle")
+
+
+class FeatureTests(unittest.TestCase):
+    def test_full_map_on_copy_of_legacy_database(self):
+        with TemporaryDirectory() as temp:
+            old, copy = Path(temp) / "old.sqlite3", Path(temp) / "copy.sqlite3"
+            old_database(old, 12_000)
+            with sqlite3.connect(old) as initial, sqlite3.connect(copy) as target:
+                initial.backup(target)
+                expected = dict(initial.execute("SELECT stage,COUNT(*) FROM prospects GROUP BY stage"))
+            desk = make_test_desk(copy)
+            before = time.perf_counter()
+            rows = graph(desk)
+            graph_ms = (time.perf_counter()-before)*1000
+            self.assertEqual(len(rows),12_000)
+            self.assertEqual(len({row[0] for row in rows}),12_000)
+            self.assertEqual(Counter(row[1] for row in rows),expected)
+            self.assertEqual({row["id"]:row["total"] for row in snapshot(desk)["stages"]},expected)
+            self.assertEqual(desk.prospect_graph({"q":"sample12000@example.test"})["ids"],[12_000])
+            self.assertEqual(sum(1 for row in rows if 2 in row[7]),snapshot(desk,list_id=2)["matched"])
+            record = desk.prospect(12_000)
+            before_stage = record["stage"]
+            self.assertIn("callback",record["activity"][0]["note"])
+            self.assertTrue(record["channels"][0]["suppressed"])
+            self.assertTrue(record["channels"][0]["opted_in"])
+            self.assertEqual(record["last_call"]["value"],"connected")
+            changed = desk.prospect_stage({"prospect_id":12_000,"stage":"won"})
+            self.assertEqual(changed["stage"],"won")
+            reopened = make_test_desk(copy)
+            self.assertEqual(reopened.prospect(12_000)["stage"],"won")
+            expected[before_stage] -= 1
+            expected["won"] += 1
+            self.assertEqual(Counter(row[1] for row in graph(reopened)),expected)
+            self.assertEqual({row["id"]:row["total"] for row in snapshot(reopened)["stages"]},expected)
+            with sqlite3.connect(old) as initial:
+                self.assertEqual(initial.execute("SELECT stage FROM prospects WHERE id=12000").fetchone()[0],before_stage)
+            print(f"12,000 SQLite graph rows in {graph_ms:.1f} ms. Seven stages: {expected}.")
+
+    def test_larger_graph_reaches_every_record(self):
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "large.sqlite3"
+            old_database(path,40_000)
+            desk = make_test_desk(path)
+            start = time.perf_counter()
+            rows = graph(desk)
+            self.assertEqual((len(rows),rows[0][0],rows[-1][0]),(40_000,1,40_000))
+            print(f"40,000 SQLite graph rows in {(time.perf_counter()-start)*1000:.1f} ms.")
+
+    def test_search_enrich_save_rerun_and_cancel(self):
+        with TemporaryDirectory() as temp:
+            desk = make_test_desk(Path(temp) / "workflow.sqlite3")
+            finder = LeadFinder(desk)
+            run_id = finder.start(source_query())["id"]
+            self.assertTrue(finder.step())
+            self.assertEqual(len(finder.report(run_id)["results"]),4)
+            finder.cancel({"run_id":run_id})
+            self.assertFalse(finder.step())
+            self.assertEqual(finder.report(run_id)["status"],"cancelled")
+            LeadFinder(desk).recover()
+            finder.resume({"run_id":run_id})
+            drain(finder)
+            report = finder.report(run_id)
+            self.assertEqual((len(report["results"]),report["status"]),(8,"complete"))
+            selected = [x["id"] for x in report["results"][:3]] + [report["results"][-1]["id"]]
+            finder.enrich({"run_id":run_id,"ids":selected})
+            drain(finder)
+            report = finder.report(run_id)
+            self.assertEqual([x["email_status"] for x in report["results"][:3]],["verified","catch_all","invalid"])
+            self.assertFalse(report["results"][-1]["email"])
+            saved = finder.save({"run_id":run_id,"ids":selected,"list_id":0,"list_name":"Dallas Trades"})
+            self.assertEqual(saved["created"],4)
+            self.assertEqual(snapshot(desk,list_id=saved["list_id"])["total"],4)
+            self.assertTrue(any(row[4] == "Limestone Workshop" for row in graph(desk)))
+            duplicate = finder.save({"run_id":run_id,"ids":selected,"list_id":saved["list_id"]})
+            self.assertEqual((duplicate["created"],duplicate["existing"]),(0,4))
+            with desk.db(True) as db:
+                prospect = db.execute("SELECT prospect_id FROM prospect_business_keys WHERE identity='sample:1'").fetchone()[0]
+                db.execute("UPDATE prospects SET stage='qualified' WHERE id=?", (prospect,))
+                db.execute("UPDATE contacts SET opted_in=1,suppressed=1")
+            repeated = finder.start(source_query())["id"]
+            drain(finder)
+            repeated_items = finder.report(repeated)["results"]
+            self.assertEqual(sum(x["known"] for x in repeated_items),4)
+            finder.save({"run_id":repeated,"ids":[repeated_items[0]["id"]],"list_id":saved["list_id"]})
+            self.assertEqual(desk.prospect(prospect)["stage"],"qualified")
+            with desk.db() as db:
+                self.assertEqual(db.execute("SELECT MIN(opted_in),MIN(suppressed) FROM contacts").fetchone()[:],(1,1))
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM messages").fetchone()[0],0)
+            self.assertIn("email_status",finder.export(run_id))
+
+    def test_timeout_coverage_and_missing_key(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            finder = LeadFinder(make_test_desk(root/"demo.sqlite3"))
+            cover = finder.start(source_query(location="No coverage"))["id"]
+            timeout = finder.start(source_query(location="Timeout test"))["id"]
+            drain(finder)
+            self.assertTrue(finder.report(cover)["partial"])
+            self.assertFalse(finder.report(cover)["results"])
+            self.assertEqual(finder.report(timeout)["status"],"failed")
+            self.assertIn("timed out",finder.report(timeout)["detail"])
+            finder.resume({"run_id":timeout})
+            self.assertEqual(finder.report(timeout)["status"],"queued")
+            live = LeadFinder(make_test_desk(root/"live.sqlite3",True))
+            self.assertFalse(live.configuration()["hunter"])
+            self.assertFalse(live.configuration()["local"])
+            with self.assertRaisesRegex(Invalid,"HUNTER_API_KEY"):
+                live.start(source_query(source="hunter"))
+
+    def test_local_catalog_radius_and_export_attribution(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            data = root / "fixture.jsonl"
+            geojson = []
+            for i,lon in enumerate((-96.8,-96.81,-97.41),1):
+                geojson.append({"type":"Feature","id":f"sample-{i}","geometry":{"type":"Point","coordinates":[lon,32.8]},
+                    "properties":{"names":{"primary":f"Sample Roofing {i}"},"taxonomy":{"primary":"roofing"},
+                    "addresses":[{"locality":"Dallas" if i<3 else "Fort Worth","region":"US-TX","freeform":f"{i} Sample Street"}],
+                    "websites":[f"https://roofing-{i}.example"],"sources":[{"dataset":"Fixture dataset","license":"CDLA-Permissive-2.0"}]}})
+            data.write_text("\n".join(map(json.dumps,geojson)))
+            catalog = root/"catalog.sqlite3"
+            self.assertEqual(build_catalog(data,catalog,"Dallas–Fort Worth, TX",(-98,32,-96,34)),3)
+            finder = LeadFinder(make_test_desk(root/"live.sqlite3",True),LeadSources(live=True,catalog=str(catalog)))
+            run_id = finder.start(source_query(location="Dallas, Texas",radius=4))["id"]
+            drain(finder)
+            report = finder.report(run_id)
+            self.assertEqual(len(report["results"]),2)
+            self.assertIn("4 mi",report["detail"])
+            exported = finder.export(run_id)
+            self.assertIn("Fixture dataset",exported)
+            self.assertIn("CDLA-Permissive-2.0",exported)
+            self.assertIn("Business location",exported)
+
+    def test_paid_enrichment_requires_an_estimate_and_recovers_safely(self):
+        class PaidFixture(LeadSources):
+            def available(self):
+                return {**super().available(),"hunter":True}
+
+            def published_email(self,business):
+                return {}
+
+            def domain_email(self,business,department):
+                return {"email":"sales@example.test","email_status":"unverified","email_source":"Fixture","email_source_url":""}
+
+            def verify_email(self,email,published):
+                return "catch_all"
+
+        with TemporaryDirectory() as temp:
+            finder = LeadFinder(make_test_desk(Path(temp)/"workflow.sqlite3"),PaidFixture(live=False))
+            run_id = finder.start(source_query())["id"]
+            drain(finder)
+            result_id = finder.report(run_id)["results"][0]["id"]
+            payload = {"run_id":run_id,"ids":[result_id],"use_hunter":True,"verify":True}
+            self.assertEqual(finder.enrich(payload,quote_only=True),{"searches":1,"verifications":1})
+            with self.assertRaisesRegex(Invalid,"Review"):
+                finder.enrich(payload)
+            payload.update(confirm_credits=True,max_searches=1,max_verifications=1)
+            finder.enrich(payload)
+            finder.step()
+            with finder.desk.db(True) as db:
+                db.execute("UPDATE lead_enrichments SET status='running' WHERE result_id=?", (result_id,))
+            finder.recover()
+            self.assertEqual(finder.report(run_id)["results"][0]["enrichment"],"review")
+            self.assertFalse(finder.step())
+            finder.enrich(payload)
+            drain(finder)
+            self.assertEqual(finder.report(run_id)["results"][0]["email_status"],"catch_all")
+
+
+if __name__ == "__main__":
+    unittest.main()

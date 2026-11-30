@@ -18,6 +18,7 @@ import uuid
 
 from discovery import DiscoveryError, discover, target
 from desk import Desk, Invalid, ROOT, address_for, field, load_settings, number, now, read_date
+from lead_finder import LeadFinder
 from offers import DEMO_OFFER
 from providers import Providers, basic, twilio_signature
 
@@ -27,6 +28,9 @@ STATIC = {
     "/desk.js": ("desk.js", "text/javascript; charset=utf-8"),
     "/login.js": ("login.js", "text/javascript; charset=utf-8"),
     "/prospect-map.js": ("prospect-map.js", "text/javascript; charset=utf-8"),
+    "/atlas.js": ("atlas.js", "text/javascript; charset=utf-8"),
+    "/atlas-layout.js": ("atlas-layout.js", "text/javascript; charset=utf-8"),
+    "/lead-finder.js": ("lead-finder.js", "text/javascript; charset=utf-8"),
     "/sample.csv": ("sample.csv", "text/csv; charset=utf-8"),
 }
 UPLOAD_LIMIT = 250 * 1024 * 1024
@@ -257,6 +261,15 @@ class Handler(BaseHTTPRequestHandler):
                     self.asset(path)
                 elif path == "/api/import-jobs":
                     self.output(200, {"jobs": self.desk.import_jobs()})
+                elif path == "/api/lead-finder":
+                    self.output(200, self.server.leads.configuration())
+                elif (lead_path := re.fullmatch(r"/api/lead-finder/([0-9]{1,16})(/export)?", path)):
+                    run_id = int(lead_path[1])
+                    if lead_path[2]:
+                        self.output(200, self.server.leads.export(run_id), "text/csv; charset=utf-8",
+                                    {"Content-Disposition": 'attachment; filename="business-search.csv"'})
+                    else:
+                        self.output(200, self.server.leads.report(run_id))
                 elif path == "/api/state":
                     self.output(200, {
                         **self.desk.dashboard(), "demo_offer": DEMO_OFFER if not s.live else None,
@@ -310,6 +323,18 @@ class Handler(BaseHTTPRequestHandler):
         result = {"ok": True}
         if path == "/api/prospects":
             result = desk.prospect_map(data)
+        elif path == "/api/prospect-graph":
+            result = desk.prospect_graph(data)
+        elif path.startswith("/api/lead-finder/"):
+            leads = self.server.leads
+            tasks = {
+                "search": leads.start, "enrich": leads.enrich, "quote": lambda data: leads.enrich(data, quote_only=True),
+                "cancel": leads.cancel, "resume": leads.resume, "save": leads.save,
+            }
+            action = tasks.get(path.rsplit("/", 1)[-1])
+            if action is None:
+                raise Rejected(404, "Page not found.")
+            result = action(data)
         elif path == "/api/prospects/stage":
             result = desk.prospect_stage(data)
         elif path == "/api/prospects/call":
@@ -544,17 +569,29 @@ def import_worker(desk, stop):
             stop.wait(1)
 
 
+def lead_worker(leads, stop):
+    while not stop.is_set():
+        try:
+            stop.wait(0.18 if leads.step() else 0.7)
+        except Exception as exc:
+            print(f"Lead Finder worker failed ({type(exc).__name__}); will check again.", flush=True)
+            stop.wait(1)
+
+
 def main():
     settings = load_settings()
     desk = Desk(settings, Providers(settings))
     stop = threading.Event()
     with ThreadingHTTPServer((settings.host, settings.port), Handler) as server:
         server.desk = desk
+        server.leads = LeadFinder(desk)
+        server.leads.recover()
         server.admin_sessions = AdminSessions()
         server.discovery_limit = threading.BoundedSemaphore(1)
         server.upload_limit = threading.BoundedSemaphore(1)
         threads = [threading.Thread(target=target, args=(desk, stop), daemon=True)
                    for target in (worker, import_worker)]
+        threads.append(threading.Thread(target=lead_worker, args=(server.leads, stop), daemon=True))
         for thread in threads:
             thread.start()
         print(f"GD Enhance Consultant Team · {'live' if settings.live else 'demo'} · {settings.base_url}", flush=True)

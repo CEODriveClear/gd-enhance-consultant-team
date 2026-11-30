@@ -96,3 +96,29 @@ Customer lists, conversations, and campaign facts are stored in SQLite on the ho
 This package contains the editable app, templates, data schema, and setup instructions. It uses an original interface and original campaign copy. The messaging approach is informed by [Alex Hormozi’s Value Equation](https://www.acquisition.com/training/offers4). The campaign workflow was informed by [LukeProof’s video](https://www.youtube.com/watch?v=aZOxxhUlnYY).
 
 As between you and OpenAI, you own the generated output to the extent permitted by applicable law and the [OpenAI Terms of Use](https://openai.com/policies/terms-of-use/). The provider APIs, third-party services and cited training materials remain subject to their own terms.
+
+## Prospect Map and Lead Finder
+
+- Use **Expand map** to keep the entire pipeline, search, and stage legend in view. Select a stage or cluster to zoom in, or search for a name, company, email, or phone to focus a prospect. **List view** uses the same filters and opens automatically on narrow screens or when WebGL is unavailable.
+- Map positions load in pages of 2,500 without a total cap. The application calculates stages using the existing CRM records. The layout runs in a worker and uses WebGL for clusters and individual points. Call logging and stage changes continue to use SQLite. Optional CSV columns **niche** (or **industry**) and **location** enable additional grouping.
+- **Lead Finder** uses an installed [Overture Places extract](https://docs.overturemaps.org/guides/places/) for business locations. Search by city, state, or the region or metro label assigned to the extract. The optional radius measures distance from the catalog center for the chosen area. Results depend on the extract’s coverage. Rows show their source and retain attribution in exports. [Overture licensing](https://docs.overturemaps.org/attribution/)
+- Hunter Discover searches companies by headquarters. The first page can return up to 25 matches. The interface marks partial results. Website enrichment uses public role inboxes. Hunter Domain Search and Email Verifier are optional. Review the credit estimate in the app before starting paid enrichment. [Hunter API](https://hunter.io/api-documentation/v2/)
+- Saving matches by directory ID, domain and location, or normalized contact channel. Existing stage and consent entries are preserved. Newly discovered addresses and phone numbers are saved with no outreach opt-in. Review or resume interrupted jobs from **Recent searches**. An interrupted paid request is marked for review before another attempt.
+
+### Live setup on Railway
+
+| Variable | Set it to |
+|---|---|
+| LEAD_PLACES_FILE | Absolute path to an indexed Overture extract, such as /data/dfw-places.sqlite3. Use a separate file from the CRM database. |
+| HUNTER_API_KEY | Your Hunter API key for headquarters search and optional paid email lookup and verification. |
+
+To prepare a Dallas–Fort Worth catalog, install the official Overture CLI on the machine preparing the extract and run these commands. [Overture download guide](https://docs.overturemaps.org/getting-data/)
+
+```sh
+overturemaps download --bbox=-97.45,32.52,-96.65,33.12 --type place -f geojsonseq -o dfw-places.geojsonl
+python -m lead_catalog dfw-places.geojsonl dfw-places.sqlite3 --area "Dallas–Fort Worth, TX" --bounds -97.45 32.52 -96.65 33.12
+```
+
+Place the indexed catalog on the Railway volume and set its path in **Variables**. The CRM applies additive tables when it opens its existing SQLite database. Demo mode uses synthetic lead results.
+
+Run the backend checks with `python -m unittest -v test_crm_features`. They use temporary databases, reconcile seven stages with 12,000 sample records, load a 40,000-record graph, and exercise directory loading, timeout, cancellation, retry, missing configuration, deduplication, and credit approval.
