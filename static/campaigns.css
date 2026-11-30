@@ -119,6 +119,20 @@
 .campaign-days label { font-size: .8rem; padding: 7px 9px; min-height: 36px; }
 .campaign-hint { color: #bbb2cf; font-size: .8rem; line-height: 1.5; }
 .campaign-hint a, .campaign-side a, .campaign-connection a { color: #d4c2ff; }
+.campaign-roster { display: grid; gap: 8px; min-width: 0; padding: 12px; border: 1px solid #413858; border-radius: 10px; background: #121427; }
+.campaign-roster h3 { font-size: .91rem; }
+.campaign-roster-list { max-height: 244px; overflow: auto; border: 1px solid #39334e; border-radius: 8px; }
+.campaign-roster-list table { width: 100%; min-width: 0; table-layout: fixed; }
+.campaign-roster-list :is(th, td) { text-align: left; white-space: normal; padding: 8px 10px !important; }
+.campaign-roster-list th { position: sticky; top: 0; background: #21203b; font-size: .73rem; }
+.campaign-roster-list th:last-child { width: min(42%, 155px); }
+.campaign-roster-list td { background: #141629; overflow-wrap: anywhere; }
+.campaign-roster-list td :is(strong, small, .campaign-roster-address) { display: block; }
+.campaign-roster-list td :is(small, .campaign-roster-address) { font-size: .76rem; }
+.campaign-roster-list .campaign-badge { max-width: 100%; white-space: normal; }
+.campaign-roster-address { color: #badee1; }
+.campaign-roster-pager { display: flex; justify-content: space-between; align-items: center; gap: 6px; color: #c5bad7; font-size: .78rem; }
+.campaign-roster-pager button { min-height: 34px; padding: 5px 9px; font-size: .77rem; }
 .campaign-options, .campaign-ai {
   padding: 11px 13px;
   border: 1px solid #3d3655;
@@ -206,7 +220,7 @@
   color: #f1ebfb;
   box-shadow: 0 16px 56px #050410ad;
 }
-.campaign-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; }
+.campaign-dialog[open] { display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); overflow: hidden; }
 .campaign-test-dialog { width: min(465px, calc(100% - 26px)); }
 .campaign-test-dialog[open] { grid-template-rows: auto minmax(0, 1fr); }
 .campaign-test-dialog > form { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; }
@@ -215,9 +229,9 @@
 .campaign-dialog-head { border-bottom: 1px solid #493e60; }
 .campaign-dialog-head h2 { font-size: 1.15rem; }
 .campaign-dialog-head p { font-size: .8rem; overflow-wrap: anywhere; }
-.campaign-dialog-footer { border-top: 1px solid #493e60; justify-content: flex-end; }
+.campaign-dialog-footer { border-top: 1px solid #493e60; justify-content: flex-end; flex-wrap: wrap; }
 .campaign-dialog input:not([type=checkbox]), .campaign-dialog select { background: #101326; border-color: #554770; }
-.campaign-dialog-body { padding: 15px 18px; min-height: 0; overflow-y: auto; display: grid; gap: 13px; }
+.campaign-dialog-body { padding: 15px 18px; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 13px; }
 .campaign-dialog-body label { min-width: 0; }
 .campaign-review-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
 .campaign-review-facts div { display: grid; gap: 4px; padding: 9px 11px; border: 1px solid #42395c; border-radius: 9px; background: #1e2038; }
@@ -241,4 +255,6 @@
   .campaign-table-tools input { flex: 1 1 126px; min-width: 0; }
   .campaign-table-tools select { max-width: 100%; }
   .campaign-dialog-head, .campaign-dialog-footer, .campaign-dialog-body { padding-inline: 12px; }
+  .campaign-roster { padding: 9px; }
+  .campaign-roster-list .campaign-badge { font-size: .68rem; padding: 3px 6px; }
 }

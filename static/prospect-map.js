@@ -296,10 +296,11 @@
     const title = node("strong",name);
     title.title = name;
     label.append(title);
-    if (record.display_company && record.display_kind !== "company") {
-      const company = node("small",record.display_company);
-      company.title = record.display_company;
-      label.append(company);
+    const subtitle = [record.title, record.display_kind !== "company" && record.display_company].filter(Boolean).join(" · ");
+    if (subtitle) {
+      const secondary = node("small", subtitle);
+      secondary.title = subtitle;
+      label.append(secondary);
     }
     identity.append(monogram,label);
 
@@ -405,9 +406,12 @@
     detail = record;
     permissionForm.hidden = true;
     $("#detail-name").textContent = record.display_name;
-    const place = [record.city, record.region_name].filter(Boolean).join(", ");
+    const country = {US: "United States", CA: "Canada"}[record.country] || record.country;
+    const place = [record.city, record.region_name, country].filter(Boolean).join(", ");
     const company = record.display_kind === "company" ? "" : record.display_company;
-    $("#detail-company").textContent = [...new Set([company,record.niche,place || record.location,...record.lists].filter(Boolean))].join(" · ");
+    const location = record.region_name ? place : record.location || place;
+    $("#detail-company").textContent = [...new Set([company,record.niche,location,...record.lists].filter(Boolean))].join(" · ");
+    displayProfile(record);
     $("#detail-status").replaceChildren(stageTag(record.stage),node("span",record.called ? "Called" : "Not called",record.called ? "call-tag called" : "call-tag"));
     $("#detail-last-call").textContent = record.last_call ?
       "Last call · " + (outcomes[record.last_call.value] || "Call logged") + " · " + campaignDate(record.last_call.created) : "No calls logged";
@@ -450,6 +454,37 @@
       return line;
     }));
     if (!record.activity.length) history.append(node("li","No calls, messages, or bookings recorded yet.","hint"));
+  }
+
+  function displayProfile(record) {
+    const fields = [
+      ["Title", record.title], ["Owner", record.owner], ["Website", record.website, true],
+      ["LinkedIn", record.linkedin, true], ["Email verification", record.email_verification],
+      ["Outreach status", record.outreach_status], ["Source", record.source], ["Notes", record.notes],
+    ].filter(([, value]) => value);
+    $("#detail-profile").hidden = !fields.length;
+    $("#detail-profile-fields").replaceChildren(...fields.map(([label, value, url]) => {
+      const row = node("div", undefined, label === "Notes" ? "detail-profile-notes" : "");
+      const description = node("dd");
+      description.append(url ? profileLink(value) : document.createTextNode(value));
+      row.append(node("dt", label), description);
+      return row;
+    }));
+  }
+
+  function profileLink(value) {
+    const website = /^(?:[\w-]+\.)+[\w-]+(?=[:/?#]|$)/.test(value) ? "https://" + value : value;
+    try {
+      const url = new URL(website);
+      if (["https:", "http:"].includes(url.protocol) && !url.username && !url.password) {
+        const link = node("a", value);
+        link.href = url.href;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        return link;
+      }
+    } catch {}
+    return document.createTextNode(value);
   }
 
   $("#detail-permission-cancel").addEventListener("click", () => {

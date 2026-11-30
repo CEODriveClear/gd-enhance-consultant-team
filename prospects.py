@@ -22,6 +22,7 @@ CALL_OUTCOMES = {
 }
 PAGE_SIZE = 32
 GRAPH_PAGE_SIZE = 2500
+PROFILE_FIELDS = ("title", "website", "linkedin", "email_verification", "source", "notes", "outreach_status", "owner")
 MISSING_NAMES = {
     "", "-", "–", "—", "n/a", "none", "no name", "not available",
     "unknown", "unknown prospect", "unnamed", "unnamed prospect",
@@ -224,7 +225,7 @@ def snapshot(db, list_id, search, call_filter, stage, after):
     rows = [dict(row) for row in db.execute(
         sql + f"""
         SELECT page.*, COALESCE(pp.city,'') AS city, COALESCE(pp.region,'') AS region,
-          COALESCE(pp.location,'') AS location, COALESCE(pp.niche,'') AS niche,
+          COALESCE(pp.location,'') AS location, COALESCE(pp.niche,'') AS niche, COALESCE(pp.title,'') AS title,
           (SELECT e.value FROM prospect_events e WHERE e.prospect_id=page.id AND e.kind='call'
            ORDER BY e.created DESC,e.id DESC LIMIT 1) AS last_outcome
         FROM (
@@ -268,8 +269,9 @@ def detail(db, prospect_id):
         ORDER BY 1 LIMIT 25
         """, (prospect_id, prospect_id),
     )
+    columns = ("niche", "location", "city", "region", "country", *PROFILE_FIELDS)
     profile = db.execute(
-        "SELECT niche,location,city,region,country FROM prospect_profiles WHERE prospect_id=?", (prospect_id,),
+        f"SELECT {','.join(columns)} FROM prospect_profiles WHERE prospect_id=?", (prospect_id,),
     ).fetchone()
     last_call = db.execute("""SELECT value,created FROM prospect_events WHERE prospect_id=? AND kind='call'
                               ORDER BY created DESC,id DESC LIMIT 1""", (prospect_id,)).fetchone()
@@ -285,7 +287,7 @@ def detail(db, prospect_id):
            WHERE pc.prospect_id=? AND s.booked IS NOT NULL
            ORDER BY created DESC,id DESC LIMIT 24""", (prospect_id,) * 3,
     )
-    place = dict(profile) if profile else {"niche": "", "location": "", "city": "", "region": "", "country": ""}
+    place = dict(profile) if profile else dict.fromkeys(columns, "")
     return {
         **record,
         **place,

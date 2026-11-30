@@ -25,6 +25,8 @@
   let report;
   let reviewState;
   let testState;
+  const plannerRoster = recipientRoster($("#campaign-planner-roster"));
+  const reviewRoster = recipientRoster($("#campaign-review-roster"));
 
   function routeForPage() {
     return location.hash.slice(1).split("/");
@@ -38,6 +40,105 @@
 
   function badge(label, tone = "") {
     return node("span", label, "campaign-badge" + (tone ? " campaign-badge-" + tone : ""));
+  }
+
+  function recipientRoster(container) {
+    container.append($("#campaign-roster-template").content.cloneNode(true));
+    const summary = $("[data-roster-summary]", container);
+    const list = $("[data-roster-list]", container);
+    const body = $("tbody", list);
+    const pager = $(".campaign-roster-pager", container);
+    const previous = $("[data-roster-previous]", pager);
+    const next = $("[data-roster-next]", pager);
+    const statuses = {eligible: ["Eligible", "teal"], needs_consent: ["Needs consent", "warn"],
+      suppressed: ["Opted out / suppressed", "muted"]};
+    let selection, request, cursor, position;
+    let pages;
+
+    function controls() {
+      pager.hidden = !cursor && position === 0;
+      previous.disabled = Boolean(request) || position === 0;
+      next.disabled = Boolean(request) || !cursor;
+      $("[data-roster-page]", pager).textContent = "Page " + (position + 1);
+    }
+
+    function renderPage(data, index) {
+      const {excludes: counts} = data;
+      const channel = selection.channel === "sms" ? "phone numbers" : "email addresses";
+      summary.textContent = [formatCount(counts.channel_total) + " " + channel,
+        formatCount(counts.eligible) + " eligible", formatCount(counts.needs_consent) + " without consent",
+        formatCount(counts.opted_out) + " suppressed"].join(" · ");
+      body.replaceChildren(...data.contacts.map(contact => {
+        const row = node("tr");
+        const identity = node("td");
+        const status = node("td");
+        const name = contact.name || contact.company;
+        if (name) identity.append(node("strong", name));
+        if (contact.company && contact.company !== name) identity.append(node("small", contact.company));
+        identity.append(node("span", contact.address, "campaign-roster-address"));
+        status.append(badge(...statuses[contact.status]));
+        row.append(identity, status);
+        return row;
+      }));
+      list.hidden = data.contacts.length === 0;
+      list.scrollTop = 0;
+      cursor = data.next_contact;
+      position = index;
+      controls();
+    }
+
+    async function loadPage(index) {
+      if (!selection || request) return;
+      request = new AbortController();
+      const {signal} = request;
+      if (!body.childElementCount) summary.textContent = "Loading list contacts…";
+      controls();
+      try {
+        const data = await api("/api/campaigns/contacts", {...selection, after: pages[index]}, {signal});
+        if (!signal.aborted) renderPage(data, index);
+      } catch (error) {
+        if (!signal.aborted) summary.textContent = error.message;
+      } finally {
+        if (!signal.aborted) {
+          request = null;
+          controls();
+        }
+      }
+    }
+
+    function clear() {
+      request?.abort();
+      request = null;
+      selection = null;
+      position = 0;
+      cursor = null;
+      pages = [0];
+      body.replaceChildren();
+      list.hidden = true;
+      container.hidden = true;
+    }
+
+    previous.addEventListener("click", () => void loadPage(position - 1));
+    next.addEventListener("click", () => {
+      pages[position + 1] = cursor;
+      void loadPage(position + 1);
+    });
+    return {
+      clear,
+      show(listId, channel, initial) {
+        clear();
+        if (!listId) return;
+        selection = {list_id: listId, channel};
+        container.hidden = false;
+        if (initial) renderPage(initial, 0);
+        else void loadPage(0);
+      },
+    };
+  }
+
+  function showPlannerRoster() {
+    if (!route.startsWith("planner") || $("#campaign-audience-pane").hidden) plannerRoster.clear();
+    else plannerRoster.show(Number(fields.list_id.value), fields.channel.value);
   }
 
   function metricCards(container, data) {
@@ -226,6 +327,7 @@
       $("#" + button.getAttribute("aria-controls")).hidden = !selected;
       if (selected && focus) button.focus();
     }
+    showPlannerRoster();
   }
 
   function steps() {
@@ -302,8 +404,9 @@
   function populateLists() {
     const selection = fields.list_id.value;
     const channel = fields.channel.value;
-    const options = state.lists.map(list => new Option(
-      list.name + " · " + formatCount(list[channel]) + " eligible", String(list.id)));
+    const options = state.lists.map(list => new Option(list.name + " · " +
+      formatCount(list[channel + "_total"]) + (channel === "sms" ? " phones" : " emails") +
+      " · " + formatCount(list[channel]) + " eligible", String(list.id)));
     fields.list_id.replaceChildren(new Option("Choose a list", ""), ...options);
     if (options.some(option => option.value === selection)) fields.list_id.value = selection;
   }
@@ -385,7 +488,8 @@
     $("#campaign-side-channel").textContent = channelLabel(channel);
     const list = state.lists.find(entry => entry.id === Number(fields.list_id.value));
     $("#campaign-side-audience").textContent = list ?
-      (fields.stage.value ? "Stage filter applied" : formatCount(list[channel]) + " eligible in list") : "Choose a list";
+      (fields.stage.value ? "Stage filter applied" : formatCount(list[channel]) + " eligible of " +
+        formatCount(list[channel + "_total"])) : "Choose a list";
     $("#campaign-side-steps").textContent = (count + 1) + (count ? " messages" : " message") +
       (fields.ab.checked ? " · A/B" : "");
     const sender = $("#campaign-side-sender");
@@ -448,12 +552,8 @@
       (state.mode === "demo" ? " · Demo" : "");
     $("#campaign-review-time").textContent = campaignDate(preview.times[0], content.window.timezone);
     $("#campaign-review-count").textContent = formatCount(preview.count) + " eligible";
-    const omitted = preview.excludes;
-    $("#campaign-review-excludes").textContent = [
-      omitted.needs_consent ? formatCount(omitted.needs_consent) + " without consent in the list" : "",
-      omitted.opted_out ? formatCount(omitted.opted_out) + " suppressed in the list" : "",
-      preview.has_more ? "More eligible contacts available after this batch" : "",
-    ].filter(Boolean).join(" · ");
+    $("#campaign-review-excludes").textContent = preview.has_more ? "More eligible contacts are available after this batch." : "";
+    reviewRoster.show(content.list_id, content.channel, preview);
     const people = $("#campaign-review-person");
     people.replaceChildren(...(preview.samples.length ? preview.samples.map(person => new Option(
       [person.name || person.prospect_name || person.company, person.address].filter(Boolean).join(" · "), person.id
@@ -493,6 +593,7 @@
     if (nextRoute === route) return;
     const previously = route;
     route = nextRoute;
+    plannerRoster.clear();
     loadController?.abort();
     loadController = new AbortController();
     const {signal} = loadController;
@@ -521,6 +622,7 @@
     } else if (page === "planner") {
       if (!id || !/^\d+$/.test(id)) {
         if (previously !== "planner/prepared") initializeEditor();
+        else showPlannerRoster();
         return;
       }
       form.inert = true;
@@ -618,6 +720,7 @@
       populateLists();
     }
     if (["list_id", "stage"].includes(event.target.name)) fields.after_contact_id.value = 0;
+    if (["list_id", "channel"].includes(event.target.name)) showPlannerRoster();
     changed();
   });
   $("#campaign-add-step").addEventListener("click", () => {
@@ -703,6 +806,7 @@
     if (versionAtClick === revision && route.startsWith("planner")) displayReview(preview, content);
   });
   $("#campaign-review-step").addEventListener("change", renderReviewMessage);
+  review.addEventListener("close", () => { if (!review.open) reviewRoster.clear(); });
   $("#campaign-review-person").addEventListener("change", event => {
     run(event.currentTarget, async () => {
       const current = reviewState;

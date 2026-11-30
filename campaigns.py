@@ -5,6 +5,7 @@ import json
 
 from desk import STEP_LIMIT, Invalid, address_for, channel_of, field, now, number
 from offers import OFFER_FIELDS, write_sequence
+from prospects import known_name
 from providers import ProviderError
 
 GSM_BASIC = frozenset(
@@ -13,6 +14,7 @@ GSM_BASIC = frozenset(
 )
 GSM_EXTENDED = frozenset("\f^{}\\[~]|€")
 TONES = {"direct", "friendly", "professional"}
+CONTACT_PAGE_SIZE = 32
 
 
 def sms_segments(text):
@@ -211,6 +213,40 @@ class Campaigns:
                            "sms": sms_segments(row["body"]) if channel == "sms" else None})
         return result
 
+    def contact_page(self, data):
+        list_id = number(data, "list_id")
+        channel = channel_of(data)
+        after = number({"after": 0, **data}, "after", 0)
+        with self.desk.db() as db:
+            db.execute("BEGIN")
+            if not db.execute("SELECT 1 FROM lists WHERE id=?", (list_id,)).fetchone():
+                raise Invalid("Choose a customer list.")
+            return self.list_contacts(db, list_id, channel, after)
+
+    def list_contacts(self, db, list_id, channel, after=0):
+        excludes = dict(db.execute(
+            """SELECT COUNT(*) AS channel_total,
+                      COUNT(*) FILTER (WHERE c.suppressed=0 AND c.opted_in=1) AS eligible,
+                      COUNT(*) FILTER (WHERE c.suppressed!=0) AS opted_out,
+                      COUNT(*) FILTER (WHERE c.suppressed=0 AND c.opted_in!=1) AS needs_consent
+               FROM list_members lm JOIN contacts c ON c.id=lm.contact_id
+               WHERE lm.list_id=? AND c.channel=?""", (list_id, channel),
+        ).fetchone())
+        rows = db.execute(
+            """SELECT c.id,c.address,c.name AS contact_name,p.name AS prospect_name,COALESCE(p.company,'') AS company,
+                      CASE WHEN c.suppressed!=0 THEN 'suppressed' WHEN c.opted_in=1 THEN 'eligible'
+                           ELSE 'needs_consent' END AS status
+               FROM list_members lm JOIN contacts c ON c.id=lm.contact_id
+               LEFT JOIN prospect_channels pc ON pc.contact_id=c.id LEFT JOIN prospects p ON p.id=pc.prospect_id
+               WHERE lm.list_id=? AND c.channel=? AND c.id>? ORDER BY c.id LIMIT ?""",
+            (list_id, channel, after, CONTACT_PAGE_SIZE + 1),
+        ).fetchall()
+        contacts = [{"id": row["id"], "address": row["address"], "company": row["company"], "status": row["status"],
+                     "name": known_name(row["prospect_name"]) or known_name(row["contact_name"])}
+                    for row in rows[:CONTACT_PAGE_SIZE]]
+        return {"contacts": contacts, "excludes": excludes,
+                "next_contact": contacts[-1]["id"] if len(rows) > CONTACT_PAGE_SIZE else None}
+
     def preview(self, data):
         channel = channel_of(data)
         subject, body, steps, variant = self.desk.campaign_content(data)
@@ -219,20 +255,15 @@ class Campaigns:
         window = self.desk.campaign_window(data)
         first = self.desk.first_send(data, window)
         with self.desk.db() as db:
-            audience, contacts, more, fingerprint = self.desk.audience(db, data)
-            excludes = dict(db.execute(
-                """SELECT COUNT(*) AS channel_total,
-                          COUNT(*) FILTER (WHERE c.suppressed=1) AS opted_out,
-                          COUNT(*) FILTER (WHERE c.suppressed=0 AND c.opted_in=0) AS needs_consent
-                   FROM list_members lm JOIN contacts c ON c.id=lm.contact_id
-                   WHERE lm.list_id=? AND c.channel=?""", (audience["list_id"], channel),
-            ).fetchone())
-        candidates = contacts[:5]
+            db.execute("BEGIN")
+            audience, eligible, more, fingerprint = self.desk.audience(db, data)
+            roster = self.list_contacts(db, audience["list_id"], channel)
+        candidates = eligible[:5]
         chosen = next((row for row in candidates if row["id"] == data.get("sample_id")), None)
         if chosen is None:
             chosen = candidates[0] if candidates else {"name": "Jordan", "company": "Example Company"}
         return {
-            "count": len(contacts), "audience_key": fingerprint, "has_more": more, "excludes": excludes,
+            **roster, "count": len(eligible), "audience_key": fingerprint, "has_more": more,
             "samples": [{key: c[key] for key in ("id", "name", "company", "address", "prospect_name")} for c in candidates],
             "sample_id": chosen["id"] if candidates else None,
             "messages": self.messages(channel, subject, body, steps, variant, chosen),
