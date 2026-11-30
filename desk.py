@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
 from geography import backfill_places, local_today, mission_window
+import hashlib
 import html
 import io
 import json
@@ -22,7 +23,9 @@ from offers import OFFER_FIELDS, offer_reply, write_sequence
 
 ROOT = Path(__file__).resolve().parent
 YES = {"yes", "true", "1"}
-TOKEN_FIELDS = {"first_name", "business", "booking_link", "payment_link"}
+TOKEN_FIELDS = {"first_name", "company", "business", "booking_link", "payment_link"}
+SUBJECT_TOKENS = {"first_name", "company", "business"}
+STEP_LIMIT = {"email": 5, "sms": 3}
 STOP_WORDS = {"STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT", "REVOKE", "OPTOUT"}
 
 
@@ -105,7 +108,7 @@ def placeholders(template):
     names = set(re.findall(r"{([^{}]+)}", template))
     remaining = re.sub(r"{[^{}]+}", "", template)
     if names - TOKEN_FIELDS or "{" in remaining or "}" in remaining:
-        raise Invalid("Available variables are {first_name}, {business}, {booking_link} and {payment_link}.")
+        raise Invalid("Use {first_name}, {company}, {business}, {booking_link}, or {payment_link}.")
     return names
 
 
@@ -140,6 +143,7 @@ class Settings:
         self.email_reply_to = get("EMAIL_REPLY_TO", "")
         self.email_stream = get("EMAIL_BROADCAST_STREAM", "")
         self.track_opens = get("TRACK_EMAIL_OPENS", "false").lower() in YES
+        self.track_clicks = get("TRACK_EMAIL_CLICKS", "false").lower() in YES
         self.openai_key = get("OPENAI_API_KEY", "")
         self.openai_model = get("OPENAI_MODEL", "gpt-4.1-mini")
         self.stripe_link = get("STRIPE_PAYMENT_LINK", "")
@@ -197,8 +201,15 @@ class Desk:
             for table, columns in {
                 "campaigns": {"offer_json": "TEXT NOT NULL DEFAULT '{}'",
                               "sequence_json": "TEXT NOT NULL DEFAULT '[]'",
-                              "starts": "INTEGER NOT NULL DEFAULT 0", "next_batch": "INTEGER"},
-                "messages": {"step": "INTEGER NOT NULL DEFAULT 0"},
+                              "starts": "INTEGER NOT NULL DEFAULT 0", "next_batch": "INTEGER",
+                              "window_json": "TEXT NOT NULL DEFAULT '{}'",
+                              "audience_json": "TEXT NOT NULL DEFAULT '{}'",
+                              "variant_b_json": "TEXT NOT NULL DEFAULT '{}'",
+                              "cancelled": "INTEGER NOT NULL DEFAULT 0"},
+                "messages": {"step": "INTEGER NOT NULL DEFAULT 0", "variant": "TEXT NOT NULL DEFAULT 'A'",
+                             "delivery": "TEXT NOT NULL DEFAULT ''", "delivery_detail": "TEXT NOT NULL DEFAULT ''",
+                             "send_attempted": "INTEGER", "clicked": "INTEGER",
+                             "unsubscribe": "INTEGER NOT NULL DEFAULT 0"},
             }.items():
                 existing = {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
                 for column, definition in columns.items():
@@ -207,6 +218,8 @@ class Desk:
             db.execute("DROP INDEX IF EXISTS one_followup")
             db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS one_followup_per_step
                           ON messages(replied_to,step) WHERE kind='followup'""")
+            db.execute("""CREATE INDEX IF NOT EXISTS message_campaign_attempts ON messages(campaign_id,send_attempted)
+                          WHERE send_attempted IS NOT NULL AND kind IN ('initial','followup')""")
             profiles = {row["name"] for row in db.execute("PRAGMA table_info(prospect_profiles)")}
             for column, definition in {
                 "city": "TEXT NOT NULL DEFAULT ''",
@@ -232,17 +245,39 @@ class Desk:
             backfill_places(db)
             prospects.backfill(db, now())
 
-    def outreach_time(self, stamp):
+    def campaign_window(self, data):
+        window = data.get("window")
+        if window is None:
+            return {"days": [0, 1, 2, 3, 4], "start": 9, "end": 17,
+                    "timezone": self.s.timezone.key, "daily_limit": 0}
+        if not isinstance(window, dict):
+            raise Invalid("Enter a send window.")
+        start, end = number(window, "start", 0, 23), number(window, "end", 1, 24)
+        if start >= end:
+            raise Invalid("End the send window after it starts.")
+        days = window.get("days")
+        if not isinstance(days, list) or not 1 <= len(days) <= 7 or any(type(d) is not int or d not in range(7) for d in days):
+            raise Invalid("Choose at least one sending day.")
+        zone = field(window, "timezone", 64)
+        try:
+            ZoneInfo(zone)
+        except (ValueError, ZoneInfoNotFoundError) as exc:
+            raise Invalid("Choose a valid sending timezone.") from exc
+        return {"start": start, "end": end, "days": sorted(set(days)), "timezone": zone,
+                "daily_limit": number(window, "daily_limit", 0, 10000)}
+
+    def outreach_time(self, stamp, window=None):
         if not self.s.live:
             return stamp
-        local = datetime.fromtimestamp(stamp, self.s.timezone)
-        if local.weekday() < 5 and 9 <= local.hour < 17:
+        window = window or self.campaign_window({})
+        local = datetime.fromtimestamp(stamp, ZoneInfo(window["timezone"]))
+        if local.weekday() in window["days"] and window["start"] <= local.hour < window["end"]:
             return stamp
-        if local.hour >= 17:
+        if local.hour >= window["end"]:
             local += timedelta(days=1)
-        while local.weekday() >= 5:
+        while local.weekday() not in window["days"]:
             local += timedelta(days=1)
-        return int(local.replace(hour=9, minute=0, second=0, microsecond=0).timestamp())
+        return int(local.replace(hour=window["start"], minute=0, second=0, microsecond=0).timestamp())
 
     def offer_data(self, data):
         offer = data.get("offer")
@@ -364,139 +399,182 @@ class Desk:
         path.unlink(missing_ok=True)
         return True
 
-    def make_message(self, db, contact, campaign, kind, body, subject="", due=None, reply=None, step=0):
+    def make_message(self, db, contact, campaign, kind, body, subject="", due=None, reply=None, step=0, variant="A"):
         stamp = now()
         return db.execute(
-            """INSERT INTO messages(contact_id,campaign_id,kind,body,subject,status,due,created,updated,replied_to,step)
-               VALUES (?,?,?,?,?,'queued',?,?,?,?,?)""",
-            (contact, campaign, kind, body, subject, due or stamp, stamp, stamp, reply, step),
+            """INSERT INTO messages(contact_id,campaign_id,kind,body,subject,status,due,created,updated,replied_to,step,variant)
+               VALUES (?,?,?,?,?,'queued',?,?,?,?,?,?)""",
+            (contact, campaign, kind, body, subject, due or stamp, stamp, stamp, reply, step, variant),
         ).lastrowid
+
+    def subject(self, data, required=False):
+        subject = field(data, "subject", 130, required)
+        if "\n" in subject or "\r" in subject:
+            raise Invalid("The email subject must be a single line.")
+        if placeholders(subject) - SUBJECT_TOKENS:
+            raise Invalid("Subjects support {first_name}, {company}, and {business}.")
+        return subject
 
     def sequence_data(self, data, channel):
         limit = 1000 if channel == "sms" else 12000
         steps = data.get("steps", [])
-        if not isinstance(steps, list) or len(steps) > (1 if channel == "sms" else 2):
-            raise Invalid("Use up to two email follow-ups or one text follow-up.")
+        if not isinstance(steps, list) or len(steps) > STEP_LIMIT[channel]:
+            raise Invalid(f"Use up to {STEP_LIMIT[channel]} follow-ups on this channel.")
         sequence, previous = [], 0
         for step in steps:
             if not isinstance(step, dict):
                 raise Invalid("Each follow-up needs a delay and message.")
-            hours = number(step, "hours", 1, 720)
+            hours = number(step, "hours", 1, 1440)
             if hours <= previous:
                 raise Invalid("Follow-up delays must increase.")
             text = field(step, "body", limit)
-            sequence.append({"hours": hours, "body": text})
+            item = {"hours": hours, "body": text}
+            if channel == "email" and (subject := self.subject(step)):
+                item["subject"] = subject
+            sequence.append(item)
             previous = hours
         return sequence
 
-    def first_send(self, data):
+    def first_send(self, data, window=None):
         starts = field(data, "starts", 40, False)
-        starts = self.outreach_time(max(now(), read_date(starts) if starts else now()))
+        stamp = now()
+        starts = self.outreach_time(max(stamp, read_date(starts) if starts else stamp), window)
         if starts > now() + 90 * 86400:
             raise Invalid("Schedule the initial message within 90 days.")
         return starts
 
-    def followup_times(self, first, sequence):
+    def followup_times(self, first, sequence, window=None):
         last_hours, due = 0, first
         for step in sequence:
-            due = self.outreach_time(due + (step["hours"] - last_hours) * 3600)
+            due = self.outreach_time(due + (step["hours"] - last_hours) * 3600, window)
             last_hours = step["hours"]
             yield due, step
 
     def plan(self, data):
         channel = channel_of(data)
-        first = self.first_send(data)
+        window = self.campaign_window(data)
+        first = self.first_send(data, window)
         sequence = self.sequence_data(data, channel)
-        return {"times": [first, *(due for due, _ in self.followup_times(first, sequence))]}
+        return {"times": [first, *(due for due, _ in self.followup_times(first, sequence, window))]}
 
-    def launch(self, data):
+    def campaign_content(self, data):
         channel = channel_of(data)
-        if self.s.live and not (self.s.sms_ready if channel == "sms" else self.s.email_ready):
-            raise Invalid(f"Connect a live {channel} sender before launching.")
-        if data.get("confirm_send") is not True:
-            raise Invalid("Confirm the campaign send.")
-        if data.get("auto_reply") is True and self.s.live and not self.s.openai_key:
-            raise Invalid("Set OPENAI_API_KEY or turn off automatic replies.")
-        request_id = field(data, "request_id", 80)
-        name = field(data, "name", 100)
-        subject = field(data, "subject", 130, channel == "email") if channel == "email" else ""
-        if "\n" in subject or "\r" in subject:
-            raise Invalid("Subject must be a single line.")
+        subject = self.subject(data, required=True) if channel == "email" else ""
         limit = 1000 if channel == "sms" else 12000
         body = field(data, "body", limit)
-        offer = self.offer_data(data) if data.get("offer") is not None else {}
         sequence = self.sequence_data(data, channel)
         tokens = placeholders(body)
         for step in sequence:
             tokens |= placeholders(step["body"])
-        starts = self.first_send(data)
-        if set(placeholders(subject)) - {"first_name", "business"}:
-            raise Invalid("Only {first_name} and {business} are available in the subject.")
+        variant = data.get("variant_b")
+        if variant is not None and not isinstance(variant, dict):
+            raise Invalid("Enter a message for variant B.")
+        if variant is not None:
+            variant = {"body": field(variant, "body", limit, channel == "sms") or body,
+                       "subject": (self.subject(variant) or subject) if channel == "email" else ""}
+            tokens |= placeholders(variant["body"])
+            if variant == {"body": body, "subject": subject}:
+                raise Invalid("Change the subject or message for variant B.")
         if ("payment_link" in tokens or data.get("auto_payment") is True) and not self.s.payments_ready:
             raise Invalid("Configure a Stripe payment link and webhook to include a payment link.")
-        list_id = number(data, "list_id")
+        return subject, body, sequence, variant
+
+    def launch(self, data):
         with self.db(True) as db:
-            existing = db.execute("SELECT id,next_batch FROM campaigns WHERE request_id=?", (request_id,)).fetchone()
-            if existing:
-                return {"campaign_id": existing["id"], "duplicate": True, "next_batch": existing["next_batch"]}
-            fetching = db.execute(
-                """SELECT 1 FROM imports i JOIN lists l ON l.name=i.list_name
-                   WHERE l.id=? AND i.status IN ('queued','processing') LIMIT 1""", (list_id,),
-            ).fetchone()
-            if fetching:
-                raise Invalid("Wait for this list’s import to finish before queuing a campaign.")
-            after = data.get("after_contact_id", 0)
-            if type(after) is not int or not 0 <= after < 2**53:
-                raise Invalid("Enter a valid contact batch cursor.")
-            limit = data.get("recipient_limit", 1000)
-            if type(limit) is not int or not 1 <= limit <= 1000:
-                raise Invalid("Use a recipient batch from 1 to 1,000 contacts.")
-            contacts = db.execute(
-                """SELECT c.id FROM contacts c JOIN list_members l ON l.contact_id=c.id
-                   WHERE l.list_id=? AND c.channel=? AND c.opted_in=1 AND c.suppressed=0 AND c.id>?
-                   ORDER BY c.id LIMIT ?""", (list_id, channel, after, limit + 1),
-            ).fetchall()
-            has_more = len(contacts) > limit
-            contacts = contacts[:limit]
-            if len(contacts) != number(data, "expected_recipients", 0, 1000):
-                raise Invalid("Eligible recipient count changed. Preview this batch and review the list.")
-            if not contacts:
-                raise Invalid("There are no eligible recipients in this batch.")
-            campaign = db.execute(
-                """INSERT INTO campaigns(request_id,name,channel,subject,body,followup,delay_hours,auto_reply,auto_payment,created,offer_json,sequence_json,starts)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (request_id, name, channel, subject, body, "", 0, data.get("auto_reply") is True,
-                 data.get("auto_payment") is True, now(), json.dumps(offer), json.dumps(sequence), starts),
-            ).lastrowid
-            next_batch = contacts[-1]["id"] if has_more else None
-            db.execute("UPDATE campaigns SET next_batch=? WHERE id=?", (next_batch, campaign))
-            for c in contacts:
-                self.make_message(db, c["id"], campaign, "initial", body, subject, starts)
+            return self.queue_campaign(db, data)
+
+    def queue_campaign(self, db, data):
+        if data.get("confirm_send") is not True:
+            raise Invalid("Confirm the campaign send.")
+        request_id = field(data, "request_id", 80)
+        existing = db.execute("SELECT id,next_batch FROM campaigns WHERE request_id=?", (request_id,)).fetchone()
+        if existing:
+            return {"campaign_id": existing["id"], "duplicate": True, "next_batch": existing["next_batch"]}
+        channel = channel_of(data)
+        self.require_sender(channel)
+        if data.get("auto_reply") is True and self.s.live and not self.s.openai_key:
+            raise Invalid("Connect OpenAI or turn off automatic replies.")
+        name = field(data, "name", 100)
+        subject, body, sequence, variant = self.campaign_content(data)
+        offer = self.offer_data(data) if data.get("offer") is not None else {}
+        window = self.campaign_window(data)
+        starts = self.first_send(data, window)
+        audience, contacts, has_more, fingerprint = self.audience(db, data)
+        if len(contacts) != number(data, "expected_recipients", 0, 1000) or (
+            "audience_key" in data and data["audience_key"] != fingerprint
+        ):
+            raise Invalid("The audience changed. Review the recipient batch again.")
+        if not contacts:
+            raise Invalid("There are no eligible recipients in this batch.")
+        if variant and len(contacts) < 2:
+            raise Invalid("An A/B test needs at least two eligible recipients.")
+        next_batch = contacts[-1]["id"] if has_more else None
+        campaign = db.execute(
+            """INSERT INTO campaigns(request_id,name,channel,subject,body,followup,delay_hours,auto_reply,auto_payment,
+                      created,offer_json,sequence_json,starts,next_batch,window_json,audience_json,variant_b_json)
+               VALUES (?,?,?,?,?,'',0,?,?,?,?,?,?,?,?,?,?)""",
+            (request_id, name, channel, subject, body, data.get("auto_reply") is True,
+             data.get("auto_payment") is True, now(), json.dumps(offer), json.dumps(sequence), starts,
+             next_batch, json.dumps(window), json.dumps(audience), json.dumps(variant or {})),
+        ).lastrowid
+        variant_b_ids = set()
+        if variant:
+            shuffled = sorted(contacts, key=lambda c: hashlib.sha256(f"{request_id}:{c['id']}".encode()).digest())
+            variant_b_ids = {c["id"] for c in shuffled[(len(contacts) + 1) // 2:]}
+        for contact in contacts:
+            b = contact["id"] in variant_b_ids
+            self.make_message(db, contact["id"], campaign, "initial", variant["body"] if b else body,
+                              variant["subject"] if b else subject, starts, variant="B" if b else "A")
         return {"campaign_id": campaign, "queued": len(contacts), "starts": starts, "next_batch": next_batch}
 
-    def recipient_batch(self, data):
+    def require_sender(self, channel):
+        if self.s.live and not (self.s.sms_ready if channel == "sms" else self.s.email_ready):
+            raise Invalid(f"Connect a live {channel} sender first.")
+
+    def audience(self, db, data):
         list_id = number(data, "list_id")
         channel = channel_of(data)
-        limit = number(data, "recipient_limit", 1, 1000)
-        after = number(data, "after_contact_id", 0)
-        with self.db() as db:
-            rows = db.execute(
-                """SELECT c.id FROM list_members l JOIN contacts c ON c.id=l.contact_id
-                   WHERE l.list_id=? AND c.channel=? AND c.opted_in=1 AND c.suppressed=0 AND c.id>?
-                   ORDER BY c.id LIMIT ?""", (list_id, channel, after, limit + 1),
-            ).fetchall()
-        return {"count": min(limit, len(rows)), "has_more": len(rows) > limit}
+        limit = number({"recipient_limit": 1000, **data}, "recipient_limit", 1, 1000)
+        after = number({"after_contact_id": 0, **data}, "after_contact_id", 0)
+        stage = field(data, "stage", 20, False)
+        if stage and stage not in prospects.STAGES:
+            raise Invalid("Choose a valid pipeline stage.")
+        customer_list = db.execute("SELECT name FROM lists WHERE id=?", (list_id,)).fetchone()
+        if customer_list is None:
+            raise Invalid("Choose a customer list.")
+        if db.execute("SELECT 1 FROM imports WHERE list_name=? AND status IN ('queued','processing') LIMIT 1",
+                      (customer_list["name"],)).fetchone():
+            raise Invalid("Wait for this list’s import to finish.")
+        stage_filter = f" AND {prospects.STAGE_SQL}=?" if stage else ""
+        rows = db.execute(
+            """SELECT c.id,c.name,c.address,p.name AS prospect_name,p.company
+               FROM list_members l JOIN contacts c ON c.id=l.contact_id
+               LEFT JOIN prospect_channels pc ON pc.contact_id=c.id LEFT JOIN prospects p ON p.id=pc.prospect_id
+               WHERE l.list_id=? AND c.channel=? AND c.opted_in=1 AND c.suppressed=0 AND c.id>?"""
+            + stage_filter + " ORDER BY c.id LIMIT ?",
+            (list_id, channel, after, *((stage,) if stage else ()), limit + 1),
+        ).fetchall()
+        scope = {"list_id": list_id, "list_name": customer_list["name"], "stage": stage,
+                 "recipient_limit": limit, "after_contact_id": after}
+        batch = rows[:limit]
+        ids = json.dumps([scope, channel, [row["id"] for row in batch]], separators=(",", ":"))
+        return scope, batch, len(rows) > limit, hashlib.sha256(ids.encode()).hexdigest()
 
-    def suppress(self, db, channel, address):
+    def recipient_batch(self, data):
+        with self.db() as db:
+            _, rows, more, fingerprint = self.audience(db, data)
+        return {"count": len(rows), "has_more": more, "audience_key": fingerprint}
+
+    def suppress(self, db, channel, address, detail="Contact opted out"):
         db.execute(
             """INSERT INTO contacts(channel,address,name,opted_in,consent_source,consent_at,suppressed)
                VALUES (?,?,'',0,'','',1)
                ON CONFLICT(channel,address) DO UPDATE SET suppressed=1""", (channel, address),
         )
         db.execute(
-            """UPDATE messages SET status='skipped', detail='Contact opted out', updated=?
+            """UPDATE messages SET status='skipped', detail=?, updated=?
                WHERE contact_id=(SELECT id FROM contacts WHERE channel=? AND address=?)
-               AND status IN ('queued','pending_ai','classifying')""", (now(), channel, address),
+               AND status IN ('queued','pending_ai','classifying')""", (detail, now(), channel, address),
         )
 
     def receive(self, channel, address, body, source, provider_flag="", automated=False):
@@ -513,7 +591,7 @@ class Desk:
                            (channel, address))
                 contact = db.execute("SELECT * FROM contacts WHERE channel=? AND address=?", (channel, address)).fetchone()
             last = db.execute(
-                """SELECT m.*,c.auto_reply,c.paused FROM messages m JOIN campaigns c ON c.id=m.campaign_id
+                """SELECT m.*,c.auto_reply,c.paused,c.cancelled FROM messages m JOIN campaigns c ON c.id=m.campaign_id
                    WHERE m.contact_id=? AND m.kind IN ('initial','followup','auto_reply','manual')
                    AND m.status IN ('accepted','sending') ORDER BY m.id DESC LIMIT 1""",
                 (contact["id"],),
@@ -526,7 +604,7 @@ class Desk:
                 status, detail = "ignored", "Automated or provider keyword"
             elif contact["suppressed"]:
                 status, detail = "handled", "Contact opted out"
-            elif last and last["auto_reply"] and not last["paused"] and contact["opted_in"] and body:
+            elif last and last["auto_reply"] and not (last["paused"] or last["cancelled"]) and contact["opted_in"] and body:
                 status, detail = "pending_ai", ""
             if not automated and not provider_flag and not stop:
                 db.execute(
@@ -538,9 +616,10 @@ class Desk:
                        WHERE contact_id=? AND status IN ('pending_ai','classifying')""", (stamp, contact["id"]),
                 )
             db.execute(
-                """INSERT INTO messages(contact_id,campaign_id,kind,body,status,due,created,updated,source_id,detail)
-                   VALUES (?,?,'inbound',?,?,?,?,?,?,?)""",
-                (contact["id"], campaign, body, status, stamp, stamp, stamp, source, detail),
+                """INSERT INTO messages(contact_id,campaign_id,kind,body,status,due,created,updated,source_id,detail,variant,unsubscribe)
+                   VALUES (?,?,'inbound',?,?,?,?,?,?,?,?,?)""",
+                (contact["id"], campaign, body, status, stamp, stamp, stamp, source, detail,
+                 last["variant"] if last else "A", stop),
             )
 
     def claim(self, queued, working):
@@ -548,10 +627,13 @@ class Desk:
         with self.db(True) as db:
             row = db.execute(
                 """SELECT m.*,ct.address,ct.name,ct.channel,ct.opted_in,ct.suppressed,
-                          cp.paused,cp.auto_reply,cp.followup,cp.delay_hours,cp.sequence_json
+                          cp.paused,cp.auto_reply,cp.followup,cp.delay_hours,cp.sequence_json,cp.window_json,
+                          p.name AS prospect_name,p.company
                    FROM messages m JOIN contacts ct ON ct.id=m.contact_id
                    LEFT JOIN campaigns cp ON cp.id=m.campaign_id
-                   WHERE m.status=? AND m.due<=? AND (COALESCE(cp.paused,0)=0 OR m.kind='manual')
+                   LEFT JOIN prospect_channels pc ON pc.contact_id=ct.id LEFT JOIN prospects p ON p.id=pc.prospect_id
+                   WHERE m.status=? AND m.due<=?
+                     AND ((COALESCE(cp.paused,0)=0 AND COALESCE(cp.cancelled,0)=0) OR m.kind='manual')
                    ORDER BY m.due,m.id LIMIT 1""", (queued, stamp),
             ).fetchone()
             if row:
@@ -582,18 +664,19 @@ class Desk:
             intent = "human"
         with self.db(True) as db:
             current = db.execute(
-                """SELECT m.status,ct.opted_in,ct.suppressed,cp.paused,cp.subject,cp.auto_payment,cp.offer_json FROM messages m
+                """SELECT m.status,ct.opted_in,ct.suppressed,cp.paused,cp.cancelled,
+                          cp.subject,cp.auto_payment,cp.offer_json FROM messages m
                    JOIN contacts ct ON ct.id=m.contact_id JOIN campaigns cp ON cp.id=m.campaign_id
                    WHERE m.id=?""", (row["id"],),
             ).fetchone()
             if intent == "opt_out":
                 self.suppress(db, row["channel"], row["address"])
-                db.execute("UPDATE messages SET status='handled',detail='Opted out',updated=? WHERE id=?",
+                db.execute("UPDATE messages SET status='handled',detail='Opted out',unsubscribe=1,updated=? WHERE id=?",
                            (now(), row["id"]))
                 return True
             if current is None or current["status"] != "classifying":
                 return True
-            if current["suppressed"] or not current["opted_in"] or current["paused"]:
+            if current["suppressed"] or not current["opted_in"] or current["paused"] or current["cancelled"]:
                 self.set_status(db, row["id"], "classifying", "review", "Auto reply was paused or consent changed")
                 return True
             reply = offer_reply(json.loads(current["offer_json"]), intent, row["channel"])
@@ -609,7 +692,8 @@ class Desk:
                 reply = "You can find us at " + self.s.location + "."
             if reply:
                 subject = "Re: " + current["subject"] if row["channel"] == "email" else ""
-                self.make_message(db, row["contact_id"], row["campaign_id"], "auto_reply", reply, subject, reply=row["id"])
+                self.make_message(db, row["contact_id"], row["campaign_id"], "auto_reply", reply, subject,
+                                  reply=row["id"], variant=row["variant"])
                 status, detail = "handled", f"Automatic {intent} reply queued"
             elif intent in ("no_reply", "declined"):
                 status, detail = "handled", "Customer declined" if intent == "declined" else "No reply needed"
@@ -628,19 +712,27 @@ class Desk:
                            (contact, campaign, kind)).fetchone()["token"]
         return self.s.base_url + ("/book/" if kind == "booking" else "/pay/") + token
 
-    def render(self, db, row):
+    def render(self, db, row, *, preview=False):
+        row = dict(row)
+        first_name = prospects.known_name(row.get("name")) or prospects.known_name(row.get("prospect_name"))
+        company = prospects.known_name(row.get("company"))
+
         def replace(match):
             name = match[1]
             if name == "first_name":
-                return row["name"] or "there"
+                return first_name.split()[0] if first_name and first_name.casefold() != company.casefold() else "there"
+            if name == "company":
+                return company or "your team"
             if name == "business":
                 return self.s.business
+            if preview:
+                return "[Booking link]" if name == "booking_link" else "[Payment link]"
             return self.link(db, row, "booking" if name == "booking_link" else "payment")
 
         if row["kind"] == "manual":
             message, subject = row["body"], row["subject"]
         else:
-            pattern = r"{(first_name|business|booking_link|payment_link)}"
+            pattern = r"{(first_name|company|business|booking_link|payment_link)}"
             message = re.sub(pattern, replace, row["body"])
             subject = re.sub(pattern, replace, row["subject"])
         if row["channel"] == "sms":
@@ -660,63 +752,120 @@ class Desk:
         )
         return dict(row, body=plain, subject=subject or "Your message", html_body=markup)
 
+    def delay_outreach(self, db, row, window, stamp):
+        due = self.outreach_time(stamp, window)
+        if due > stamp:
+            db.execute("UPDATE messages SET status='queued',due=?,updated=? WHERE id=?", (due, stamp, row["id"]))
+            return True
+        if not window or not window["daily_limit"]:
+            return False
+        midnight = datetime.fromtimestamp(stamp, ZoneInfo(window["timezone"])).replace(
+            hour=0, minute=0, second=0, microsecond=0,
+        )
+        attempts = db.execute(
+            """SELECT COUNT(*) FROM messages WHERE campaign_id=? AND kind IN ('initial','followup')
+               AND send_attempted>=?""", (row["campaign_id"], int(midnight.timestamp())),
+        ).fetchone()[0]
+        if attempts < window["daily_limit"]:
+            return False
+        due = self.outreach_time(int((midnight + timedelta(days=1)).timestamp()), window)
+        db.execute(
+            """UPDATE messages SET status='queued',due=?,updated=? WHERE id=? OR
+               (campaign_id=? AND status='queued' AND kind IN ('initial','followup') AND due<?)""",
+            (due, stamp, row["id"], row["campaign_id"], due),
+        )
+        return True
+
     def dispatch(self):
         row = self.claim("queued", "sending")
         if row is None:
             return False
+        window = json.loads(row["window_json"] or "{}")
         try:
             with self.db(True) as db:
                 current = db.execute(
-                    """SELECT c.opted_in,c.suppressed,p.paused FROM contacts c
+                    """SELECT c.opted_in,c.suppressed,p.paused,p.cancelled FROM contacts c
                        LEFT JOIN campaigns p ON p.id=? WHERE c.id=?""",
                     (row["campaign_id"], row["contact_id"]),
                 ).fetchone()
+                if current["cancelled"] and row["kind"] != "manual":
+                    self.set_status(db, row["id"], "sending", "skipped", "Campaign cancelled")
+                    return True
                 if current["paused"] and row["kind"] != "manual":
                     self.set_status(db, row["id"], "sending", "queued")
                     return True
                 if not current["opted_in"] or current["suppressed"]:
                     self.set_status(db, row["id"], "sending", "skipped", "Consent is unavailable")
                     return True
-                if row["kind"] in ("initial", "followup"):
-                    next_send = self.outreach_time(now())
-                    if next_send > now():
-                        db.execute("UPDATE messages SET status='queued',due=?,updated=? WHERE id=?",
-                                   (next_send, now(), row["id"]))
-                        return True
+                if row["kind"] in ("initial", "followup") and self.delay_outreach(db, row, window, now()):
+                    return True
                 if row["kind"] in ("followup", "auto_reply"):
-                    anchor = db.execute("SELECT id FROM messages WHERE id=?", (row["replied_to"],)).fetchone()
                     answered = db.execute(
                         """SELECT 1 FROM messages WHERE contact_id=? AND id>? AND kind='inbound'
-                           AND status!='ignored' LIMIT 1""", (row["contact_id"], anchor["id"]),
+                           AND status!='ignored' LIMIT 1""", (row["contact_id"], row["replied_to"]),
                     ).fetchone()
                     if answered:
                         self.set_status(db, row["id"], "sending", "skipped", "Newer customer reply")
                         return True
+                if row["kind"] == "followup" and db.execute(
+                    """SELECT 1 FROM messages WHERE contact_id=? AND campaign_id=? AND id<?
+                       AND delivery IN ('failed','bounced') LIMIT 1""",
+                    (row["contact_id"], row["campaign_id"], row["id"]),
+                ).fetchone():
+                    self.set_status(db, row["id"], "sending", "skipped", "Previous delivery failed")
+                    return True
                 outgoing = self.render(db, row)
-                db.execute("UPDATE messages SET rendered=? WHERE id=?", (outgoing["body"], row["id"]))
+                db.execute("UPDATE messages SET rendered=?,send_attempted=? WHERE id=?",
+                           (outgoing["body"], now(), row["id"]))
             provider_id = self.providers.send(outgoing)
         except (ProviderError, Invalid) as exc:
             status = "unknown" if isinstance(exc, ProviderError) and exc.uncertain else "failed"
             with self.db(True) as db:
-                self.set_status(db, row["id"], "sending", status, str(exc))
+                confirmed = db.execute("SELECT provider_id FROM messages WHERE id=?", (row["id"],)).fetchone()[0]
+                self.set_status(db, row["id"], "sending", "accepted" if confirmed else status,
+                                "Provider confirmed the send" if confirmed else str(exc))
             return True
         with self.db(True) as db:
             self.set_status(db, row["id"], "sending", "accepted", provider_id=provider_id)
-            db.execute("UPDATE messages SET opened=(SELECT opened FROM open_events WHERE provider_id=?) WHERE id=?",
-                       (provider_id, row["id"]))
-            if row["kind"] == "initial":
-                sequence = json.loads(row["sequence_json"])
-                if not sequence and row["followup"]:
-                    sequence = [{"body": row["followup"], "hours": row["delay_hours"]}]
-                replied = db.execute(
-                    """SELECT 1 FROM messages WHERE contact_id=? AND id>? AND kind='inbound'
-                       AND status!='ignored' LIMIT 1""", (row["contact_id"], row["id"]),
-                ).fetchone()
-                if not replied:
-                    for index, (due, step) in enumerate(self.followup_times(now(), sequence), 1):
-                        self.make_message(db, row["contact_id"], row["campaign_id"], "followup",
-                                          step["body"], row["subject"], due, row["id"], index)
+            db.execute("""UPDATE messages SET opened=COALESCE(opened,(SELECT opened FROM open_events WHERE provider_id=?)),
+                          delivery=CASE WHEN ? THEN 'delivered' ELSE delivery END WHERE id=?""",
+                       (provider_id, not self.s.live, row["id"]))
+            if row["kind"] == "initial" or (window and row["kind"] == "followup"):
+                self.queue_followups(db, row, window)
         return True
+
+    def queue_followups(self, db, row, window):
+        sequence = json.loads(row["sequence_json"])
+        if not sequence and row["followup"]:
+            sequence = [{"body": row["followup"], "hours": row["delay_hours"]}]
+        step_index = row["step"]
+        if step_index >= len(sequence):
+            return
+        anchor = row["replied_to"] or row["id"]
+        state = db.execute(
+            """SELECT m.delivery,c.opted_in,c.suppressed,p.cancelled,
+                      EXISTS(SELECT 1 FROM messages r WHERE r.contact_id=c.id AND r.id>?
+                             AND r.kind='inbound' AND r.status!='ignored') AS replied
+               FROM messages m JOIN contacts c ON c.id=m.contact_id JOIN campaigns p ON p.id=m.campaign_id
+               WHERE m.id=?""", (anchor, row["id"]),
+        ).fetchone()
+        if state["delivery"] in ("failed", "bounced") or not state["opted_in"] or (
+            state["suppressed"] or state["replied"] or state["cancelled"]
+        ):
+            return
+        first_subject = row["subject"] if not row["replied_to"] else db.execute(
+            "SELECT subject FROM messages WHERE id=?", (anchor,),
+        ).fetchone()[0]
+        stamp = now()
+        if window:
+            step = sequence[step_index]
+            delay = step["hours"] - (sequence[step_index - 1]["hours"] if step_index else 0)
+            plans = [(step_index + 1, (self.outreach_time(stamp + delay * 3600, window), step))]
+        else:
+            plans = enumerate(self.followup_times(stamp, sequence), 1)
+        for index, (due, step) in plans:
+            self.make_message(db, row["contact_id"], row["campaign_id"], "followup", step["body"],
+                              step.get("subject") or first_subject, due, anchor, index, row["variant"])
 
     def recover_stale(self):
         with self.db(True) as db:
@@ -724,6 +873,8 @@ class Desk:
                           WHERE status='sending' AND updated<?""", (now() - 120,))
             db.execute("""UPDATE messages SET status='review',detail='Interrupted AI classification'
                           WHERE status='classifying' AND updated<?""", (now() - 120,))
+            db.execute("""UPDATE campaign_tests SET status='unknown',detail='Check the provider before retrying.'
+                          WHERE status='sending' AND created<?""", (now() - 120,))
 
     def prospect_map(self, data):
         search = field(data, "q", 120, False)
@@ -746,6 +897,27 @@ class Desk:
         if detail is None:
             raise Invalid("This prospect was not found.")
         return detail
+
+    def prospect_permission(self, data):
+        prospect_id, contact_id = number(data, "prospect_id"), number(data, "contact_id")
+        if data.get("confirm_consent") is not True:
+            raise Invalid("Confirm permission for this channel.")
+        source = field(data, "source", 240)
+        stamp = read_date(field(data, "consent_at", 50), past=True)
+        date = datetime.fromtimestamp(stamp, timezone.utc).isoformat()
+        with self.db(True) as db:
+            contact = db.execute(
+                """SELECT c.suppressed FROM prospect_channels pc JOIN contacts c ON c.id=pc.contact_id
+                   WHERE pc.prospect_id=? AND c.id=?""", (prospect_id, contact_id),
+            ).fetchone()
+            if not contact or contact["suppressed"]:
+                raise Invalid("Permission cannot be recorded for an unavailable or suppressed address.")
+            db.execute(
+                """UPDATE contacts SET opted_in=1,
+                   consent_source=CASE WHEN consent_at<=? THEN ? ELSE consent_source END,
+                   consent_at=MAX(consent_at,?) WHERE id=?""", (date, source, date, contact_id),
+            )
+        return self.prospect(prospect_id)
 
     def prospect_graph(self, data):
         search = field(data, "q", 120, False)
@@ -905,9 +1077,11 @@ class Desk:
                           MIN(CASE WHEN m.status='queued' THEN m.due END) AS next_send,
                           SUM(CASE WHEN m.status='accepted' THEN 1 ELSE 0 END) AS sent,
                           SUM(CASE WHEN m.opened IS NOT NULL THEN 1 ELSE 0 END) AS opened,
-                          SUM(CASE WHEN m.kind='inbound' AND m.status!='ignored' THEN 1 ELSE 0 END) AS replies,
+                          SUM(CASE WHEN m.kind='inbound' AND m.status!='ignored' AND m.unsubscribe=0
+                                   AND m.detail NOT IN ('Opted out','Contact opted out') THEN 1 ELSE 0 END) AS replies,
                           SUM(CASE WHEN m.status IN ('queued','sending') THEN 1 ELSE 0 END) AS queued,
-                          SUM(CASE WHEN m.status IN ('failed','unknown') THEN 1 ELSE 0 END) AS issues,
+                          SUM(CASE WHEN m.status IN ('failed','unknown') OR m.delivery IN ('failed','bounced') THEN 1 ELSE 0 END) AS issues,
+                          SUM(CASE WHEN m.delivery='delivered' THEN 1 ELSE 0 END) AS delivered,p.cancelled,
                           (SELECT COUNT(*) FROM slots WHERE campaign_id=p.id) AS booked,
                           (SELECT COUNT(*) FROM payments a JOIN links b ON b.token=a.token WHERE b.campaign_id=p.id) AS paid
                    FROM campaigns p LEFT JOIN messages m ON m.campaign_id=p.id
@@ -915,8 +1089,9 @@ class Desk:
             ).fetchall()
             totals = dict(db.execute(
                 """SELECT COALESCE(SUM(status='accepted'),0) AS sent,
-                          COUNT(opened) AS opened,
-                          COALESCE(SUM(kind='inbound' AND status!='ignored'),0) AS replies,
+                          COUNT(opened) AS opened,COALESCE(SUM(delivery='delivered'),0) AS delivered,
+                          COALESCE(SUM(kind='inbound' AND status!='ignored' AND unsubscribe=0
+                                      AND detail NOT IN ('Opted out','Contact opted out')),0) AS replies,
                           COALESCE(SUM(status='review'),0) AS review,
                           (SELECT COUNT(*) FROM slots WHERE booked IS NOT NULL) AS booked,
                           (SELECT COUNT(*) FROM payments) AS paid
@@ -938,7 +1113,7 @@ class Desk:
         return {
             "mode": "live" if self.s.live else "demo", "business": self.s.business,
             "channels": {"sms": not self.s.live or self.s.sms_ready, "email": not self.s.live or self.s.email_ready},
-            "open_tracking": not self.s.live or self.s.track_opens,
+            "open_tracking": not self.s.live or self.s.track_opens, "click_tracking": self.s.track_clicks,
             "timezone": self.s.timezone.key, "ai_ready": not self.s.live or bool(self.s.openai_key), "payments_ready": self.s.payments_ready,
             "totals": totals, "lists": [dict(x) for x in lists], "campaigns": [dict(x) for x in campaigns],
             "inbox": [dict(x) for x in inbox], "slots": [dict(x) for x in slots],
@@ -951,7 +1126,7 @@ class Desk:
             if c is None:
                 raise Invalid("Contact was not found.")
             values = db.execute(
-                """SELECT id,kind,COALESCE(rendered,body) AS body,subject,status,detail,created,opened
+                """SELECT id,kind,COALESCE(rendered,body) AS body,subject,status,detail,delivery,delivery_detail,created,opened
                    FROM messages WHERE contact_id=? ORDER BY id DESC LIMIT 100""", (contact_id,),
             ).fetchall()
         return {"contact": dict(c), "messages": [dict(row) for row in reversed(values)]}
@@ -999,8 +1174,8 @@ class Desk:
         if type(paused) is not bool:
             raise Invalid("Choose whether the campaign should pause.")
         with self.db(True) as db:
-            if not db.execute("UPDATE campaigns SET paused=? WHERE id=?", (paused, cid)).rowcount:
-                raise Invalid("Campaign was not found.")
+            if not db.execute("UPDATE campaigns SET paused=? WHERE id=? AND cancelled=0", (paused, cid)).rowcount:
+                raise Invalid("This campaign is unavailable or cancelled.")
             if paused:
                 db.execute(
                     """UPDATE messages SET status='review', detail='Campaign paused', updated=?
@@ -1062,6 +1237,48 @@ class Desk:
             db.execute("INSERT OR IGNORE INTO open_events VALUES (?,?)", (provider_id, stamp))
             db.execute("UPDATE messages SET opened=COALESCE(opened,?) WHERE provider_id=?",
                        (stamp, provider_id))
+
+    def delivery_event(self, channel, provider_id, address, event, detail="", *, local_id=0, suppress=False):
+        stamp = now()
+        with self.db(True) as db:
+            if suppress and address:
+                self.suppress(db, channel, address, detail or "Contact opted out")
+            if not provider_id:
+                return
+            row = db.execute(
+                """SELECT m.id,m.contact_id,m.campaign_id,m.status,m.delivery
+                   FROM messages m JOIN contacts c ON c.id=m.contact_id
+                   WHERE c.channel=? AND (?='' OR c.address=?) AND m.kind!='inbound' AND m.provider_id=? LIMIT 1""",
+                (channel, address, address, provider_id),
+            ).fetchone()
+            if not row and local_id and address:
+                row = db.execute(
+                    """SELECT m.id,m.contact_id,m.campaign_id,m.status,m.delivery
+                       FROM messages m JOIN contacts c ON c.id=m.contact_id
+                       WHERE c.channel=? AND c.address=? AND m.id=? AND m.kind!='inbound'
+                         AND m.provider_id IS NULL AND m.send_attempted IS NOT NULL""", (channel, address, local_id),
+                ).fetchone()
+            if not row:
+                if event == "open":
+                    db.execute("INSERT OR IGNORE INTO open_events VALUES (?,?)", (provider_id, stamp))
+                return
+            db.execute("""UPDATE messages SET provider_id=COALESCE(provider_id,?),
+                          status=CASE WHEN status='unknown' THEN 'accepted' ELSE status END WHERE id=?""",
+                       (provider_id, row["id"]))
+            if event in ("open", "click", "opted_out"):
+                sql = {"open": "opened=COALESCE(opened,?)", "click": "clicked=COALESCE(clicked,?)",
+                       "opted_out": "unsubscribe=?"}[event]
+                db.execute(f"UPDATE messages SET {sql},updated=? WHERE id=?",
+                           (1 if event == "opted_out" else stamp, stamp, row["id"]))
+            elif event in ("delivered", "failed", "bounced") and (
+                row["delivery"] in ("", "delivered") or event == "bounced"
+            ):
+                db.execute("UPDATE messages SET delivery=?,delivery_detail=?,updated=? WHERE id=?",
+                           (event, detail, stamp, row["id"]))
+                if event in ("failed", "bounced"):
+                    db.execute("""UPDATE messages SET status='skipped',detail='Previous delivery failed',updated=?
+                                  WHERE campaign_id=? AND contact_id=? AND kind='followup' AND status='queued'""",
+                               (stamp, row["campaign_id"], row["contact_id"]))
 
     def demo_open(self, message_id):
         with self.db() as db:

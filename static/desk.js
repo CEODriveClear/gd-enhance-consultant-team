@@ -2,9 +2,7 @@
 
 const $ = (selector, parent = document) => parent.querySelector(selector);
 const $$ = (selector, parent = document) => [...parent.querySelectorAll(selector)];
-const planner = $("#campaign-planner-form");
 const notice = $("#notice");
-const offerKeys = ["outcome", "first_step", "quick_win", "proof", "turnaround", "effort"];
 const pageNames = ["mission", "territory", "overview", "campaigns", "planner", "lists", "leads", "discovery", "inbox", "appointments"];
 const commands = [
   ["mission", "Mission", "Revenue goal and prospect globe"],
@@ -15,7 +13,7 @@ const commands = [
   ["discovery", "Email finder", "Public company emails"],
   ["inbox", "Inbox", "Conversations"],
   ["campaigns", "Campaigns", "Sends and replies"],
-  ["planner", "Campaign planner", "Build an offer"],
+  ["planner", "Sequence builder", "Draft email and SMS"],
   ["appointments", "Appointments", "Open times"],
 ];
 let state;
@@ -23,7 +21,6 @@ let discovered = [];
 let importPoll;
 let activeImports = false;
 let contactId = null;
-let launchId = crypto.randomUUID();
 let replyId = crypto.randomUUID();
 
 function node(tag, content, className) {
@@ -106,10 +103,10 @@ function listen(form, action) {
   });
 }
 
-function campaignDate(stamp) {
+function campaignDate(stamp, timezone = state.timezone) {
   if (!stamp) return "—";
   return new Intl.DateTimeFormat("en-US", {
-    timeZone: state.timezone, month: "short", day: "numeric", hour: "numeric",
+    timeZone: timezone, month: "short", day: "numeric", hour: "numeric",
     minute: "2-digit", timeZoneName: "short",
   }).format(new Date(stamp * 1000));
 }
@@ -204,24 +201,6 @@ function openPalette() {
   $("#command-input").focus();
 }
 
-function selectedList() {
-  return state?.lists.find(list => String(list.id) === planner.elements.list_id.value);
-}
-
-function eligible() {
-  return selectedList()?.[planner.elements.channel.value] || 0;
-}
-
-function showChannel() {
-  const sms = planner.elements.channel.value === "sms";
-  $("#subject-label").hidden = sms;
-  planner.elements.subject.required = !sms;
-  $("[data-step='2']").hidden = sms;
-  planner.elements.hours2.disabled = sms;
-  for (const key of ["body", "step1", "step2"]) planner.elements[key].maxLength = sms ? 1000 : 12000;
-  $("#eligible").textContent = eligible().toLocaleString() + " eligible";
-}
-
 function render() {
   const locked = state.mode === "locked";
   document.body.dataset.mode = state.mode;
@@ -236,38 +215,7 @@ function render() {
   $("#connection").textContent = locked ? "Contact and call records protected" : state.mode === "demo" ? "Simulated email, SMS and replies" :
     [state.channels.email ? "Email connected" : "Email offline", state.channels.sms ? "SMS connected" : "SMS offline",
       state.ai_ready ? "AI enabled" : "AI offline"].join(" · ");
-  $("#demo-offer").hidden = !state.demo_offer;
   $("#demo-import").hidden = state.mode !== "demo";
-  $("#pay-switch").hidden = !state.payments_ready;
-  planner.elements.auto_reply.disabled = !state.ai_ready;
-  if (!state.ai_ready) planner.elements.auto_reply.checked = false;
-  $("#outreach-window").textContent = state.mode === "live" ?
-    `Campaign sends run Monday–Friday, 9 a.m.–5 p.m. in ${state.timezone}. The queue moves after-hours sends to the next window.` :
-    "Demo follows your selected times and keeps every message inside this app.";
-
-  const cards = [["sent", "Accepted by sender", "send"], ["opened", "Email opens recorded", "mail"],
-    ["replies", "Customer replies", "message-square"], ["booked", "Appointments booked", "calendar-check"],
-    ["paid", "Payments recorded", "circle-dollar-sign"], ["review", "Needs team review", "triangle-alert"]];
-  $("#metrics").replaceChildren(...cards.map(([key, label, glyph]) => {
-    const card = node("div", undefined, "metric");
-    const value = key === "opened" && !state.open_tracking ? "Off" : state.totals[key].toLocaleString();
-    card.dataset.metric = key;
-    const header = node("div", undefined, "metric-head");
-    const badge = node("span", undefined, "metric-icon");
-    badge.append(icon(glyph));
-    header.append(node("span", label), badge);
-    card.append(header, node("strong", value));
-    return card;
-  }));
-  rows("campaign-rows", state.campaigns.map(campaign => {
-    const action = control(campaign.paused ? "Resume" : "Pause", async () => {
-      await api("/api/pause", {campaign_id: campaign.id, paused: !campaign.paused});
-      await refresh();
-      flash(campaign.paused ? "Campaign resumed." : "Campaign paused.");
-    });
-    return [campaign.name, channelName(campaign.channel), campaign.paused ? "Paused" : campaignDate(campaign.next_send),
-      campaign.sent, campaign.replies, campaign.booked, campaign.issues, campaign.next_batch, action];
-  }), 9, "No campaigns yet.");
   rows("list-rows", state.lists.map(list => [list.name, list.total, list.email, list.sms]), 4, "No lists imported.");
   rows("slots", state.slots.map(slot => [
     campaignDate(slot.starts), slot.booked ? "Booked" : "Available", slot.name || "—",
@@ -280,12 +228,6 @@ function render() {
       await refresh();
     }),
   ]), 4, "No appointment times yet.");
-  const select = planner.elements.list_id;
-  const previous = select.value;
-  const options = state.lists.map(list => new Option(list.name, list.id));
-  select.replaceChildren(...(options.length ? options : [new Option("Import a customer list", "")]));
-  if (options.some(option => option.value === previous)) select.value = previous;
-  showChannel();
   renderConversations();
 }
 
@@ -349,11 +291,11 @@ async function openThread(id) {
   const kinds = {inbound: "Customer", initial: "Initial outreach", followup: "Follow-up", auto_reply: "Automatic reply", manual: "Team reply"};
   $("#messages").replaceChildren(...messages.map(entry => {
     const box = node("div", undefined, "message " + (entry.kind === "inbound" ? "inbound" : "outbound"));
-    const suffix = entry.kind === "inbound" ? "" : " · " + entry.status;
+    const suffix = entry.kind === "inbound" ? "" : " · " + (entry.delivery || entry.status);
     box.append(node("div", kinds[entry.kind] + suffix + " · " + campaignDate(entry.created), "pill"));
     if (entry.subject) box.append(node("strong", entry.subject));
     box.append(messageText(entry.body));
-    if (entry.detail) box.append(node("div", entry.detail, "pill"));
+    if (entry.detail || entry.delivery_detail) box.append(node("div", entry.delivery_detail || entry.detail, "pill"));
     if (contact.channel === "email" && entry.status === "accepted" && state.mode === "demo" && !entry.opened) {
       box.append(control("Simulate open", async () => {
         await api("/api/demo/open", {message_id: entry.id});
@@ -380,107 +322,6 @@ async function refresh() {
     document.documentElement.classList.remove("booting");
   }
 }
-
-function offerData() {
-  return {
-    offer: Object.fromEntries(offerKeys.map(key => [key, planner.elements[key].value.trim()])),
-    confirm_proof: planner.elements.confirm_proof.checked,
-  };
-}
-
-function useDraft(draft) {
-  const e = planner.elements;
-  e.subject.value = draft.subject;
-  e.body.value = draft.body;
-  for (let i = 0; i < 2; i += 1) {
-    const step = draft.steps[i];
-    e["step" + (i + 1)].value = step?.body || "";
-    e["hours" + (i + 1)].value = step?.hours || (i === 0 ? 72 : 168);
-  }
-  e.confirm_send.checked = false;
-  $("#send-times").hidden = true;
-}
-
-planner.elements.list_id.addEventListener("change", () => {
-  planner.elements.after_contact_id.value = "0";
-  showChannel();
-  planner.elements.confirm_send.checked = false;
-});
-planner.addEventListener("input", event => {
-  if (event.target.name !== "confirm_send") planner.elements.confirm_send.checked = false;
-  if (["list_id", "channel", "recipient_limit", "after_contact_id"].includes(event.target.name)) $("#batch-result").textContent = "";
-  if (/^(starts|hours[12]|step[12])$/.test(event.target.name)) $("#send-times").hidden = true;
-});
-planner.elements.channel.addEventListener("change", () => {
-  planner.elements.after_contact_id.value = "0";
-  showChannel();
-  useDraft({body: "", subject: "", steps: []});
-});
-
-$("#draft").addEventListener("click", event => run(event.currentTarget, async () => {
-  const draft = await api("/api/draft", {channel: planner.elements.channel.value, ...offerData()});
-  useDraft(draft);
-  $("#copy-panel").scrollIntoView({block: "start"});
-  flash("Draft ready. Review the wording and send times before queuing.");
-}));
-
-$("#demo-offer").addEventListener("click", event => run(event.currentTarget, async () => {
-  for (const key of offerKeys) planner.elements[key].value = state.demo_offer[key];
-  if (!planner.elements.name.value) planner.elements.name.value = "Follow-up process review";
-  const draft = await api("/api/draft", {channel: planner.elements.channel.value, ...offerData()});
-  useDraft(draft);
-  flash("Sample campaign loaded.");
-}));
-
-function scheduleData(e) {
-  const steps = (e.channel.value === "sms" ? [1] : [1, 2])
-    .filter(index => e["step" + index].value.trim())
-    .map(index => ({body: e["step" + index].value, hours: Number(e["hours" + index].value)}));
-  return {channel: e.channel.value, steps, starts: e.starts.value ? new Date(e.starts.value).toISOString() : ""};
-}
-
-$("#preview-plan").addEventListener("click", event => run(event.currentTarget, async () => {
-  const {times} = await api("/api/plan", scheduleData(planner.elements));
-  const list = $("#send-times");
-  list.replaceChildren(...times.map((stamp, index) => node("li",
-    (index ? "Estimated follow-up " + index : "Initial outreach") + " · " + campaignDate(stamp))));
-  list.hidden = false;
-}));
-
-function batchData(e) {
-  return {channel: e.channel.value, list_id: Number(e.list_id.value),
-    recipient_limit: Number(e.recipient_limit.value), after_contact_id: Number(e.after_contact_id.value)};
-}
-
-async function previewRecipients(e) {
-  const {count, has_more: more} = await api("/api/batch", batchData(e));
-  $("#batch-result").textContent = `${count.toLocaleString()} eligible in this batch` +
-    (more ? " · More recipients available." : ".");
-  return count;
-}
-
-$("#preview-batch").addEventListener("click", event => run(event.currentTarget,
-  () => previewRecipients(planner.elements)));
-
-listen(planner, async e => {
-  if (!selectedList()) throw Error("Choose a list with eligible contacts.");
-  const count = await previewRecipients(e);
-  if (count < 1) throw Error("There are no eligible recipients in this batch.");
-  const result = await api("/api/launch", {
-    ...offerData(), ...scheduleData(e), ...batchData(e), request_id: launchId, name: e.name.value,
-    expected_recipients: count,
-    subject: e.subject.value, body: e.body.value,
-    confirm_send: e.confirm_send.checked, auto_reply: e.auto_reply.checked && !e.auto_reply.disabled,
-    auto_payment: state.payments_ready && e.auto_payment.checked,
-  });
-  launchId = crypto.randomUUID();
-  e.confirm_send.checked = false;
-  if (result.next_batch) e.after_contact_id.value = result.next_batch;
-  await refresh();
-  location.hash = "campaigns";
-  flash(result.duplicate ? "This campaign had already been queued." :
-    `${result.queued} initial messages queued. Scheduled start ${campaignDate(result.starts)}.`);
-});
 
 async function refreshImports() {
   window.clearTimeout(importPoll);
@@ -608,7 +449,6 @@ $("#download-discovery").addEventListener("click", () => {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 
-$("#refresh").addEventListener("click", event => run(event.currentTarget, refresh));
 $("#sign-out").addEventListener("click", event => run(event.currentTarget, async () => {
   await api("/logout", {});
   location.replace("/login");

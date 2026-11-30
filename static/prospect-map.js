@@ -19,6 +19,7 @@
   const modal = $("#prospect-detail");
   const stageForm = $("#detail-stage");
   const callForm = $("#detail-call");
+  const permissionForm = $("#detail-permission");
   const stageLabels = Object.fromEntries(atlasStages.map(s => [s.id,s.label]));
   const outcomes = {connected:"Connected", voicemail:"Left voicemail", no_answer:"No answer",
                     callback:"Callback requested", wrong_number:"Wrong number"};
@@ -402,6 +403,7 @@
 
   function displayDetail(record) {
     detail = record;
+    permissionForm.hidden = true;
     $("#detail-name").textContent = record.display_name;
     const place = [record.city, record.region_name].filter(Boolean).join(", ");
     const company = record.display_kind === "company" ? "" : record.display_company;
@@ -420,7 +422,18 @@
         location.hash = "inbox";
         await openThread(method.id);
       });
-      row.append(info,conversation);
+      const actions = node("div", undefined, "detail-method-actions");
+      actions.append(conversation);
+      if (!method.opted_in && !method.suppressed) actions.append(control("Record permission", () => {
+        permissionForm.reset();
+        permissionForm.dataset.contact = method.id;
+        $("#detail-permission-address").textContent = method.address;
+        $("#detail-permission-confirm").textContent = "They agreed to receive " +
+          (method.channel === "sms" ? "SMS" : "email") + " campaigns.";
+        permissionForm.hidden = false;
+        permissionForm.elements.source.focus();
+      }));
+      row.append(info,actions);
       return row;
     }));
     if (!record.channels.length) channels.append(node("p","No business email or phone on file.","hint"));
@@ -438,6 +451,17 @@
     }));
     if (!record.activity.length) history.append(node("li","No calls, messages, or bookings recorded yet.","hint"));
   }
+
+  $("#detail-permission-cancel").addEventListener("click", () => {
+    permissionForm.hidden = true;
+    const method = detail.channels.findIndex(channel => channel.id === Number(permissionForm.dataset.contact));
+    const actions = $$(".detail-method-actions", $("#detail-channels"))[method];
+    actions?.lastElementChild.focus();
+  });
+  saveDetail(permissionForm, "/api/prospects/permission", fields => ({
+    contact_id: Number(permissionForm.dataset.contact), source: fields.source.value,
+    consent_at: new Date(fields.consent_at.value).toISOString(), confirm_consent: fields.confirm_consent.checked,
+  }), "Campaign permission recorded.");
 
   function detailMessage(message,error = false) {
     const text = $("#detail-feedback");

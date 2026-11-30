@@ -86,27 +86,66 @@ class Providers:
         if row["channel"] == "sms":
             if not s.sms_ready:
                 raise ProviderError("SMS is not configured")
+            payload = {"To": row["address"], "MessagingServiceSid": s.twilio_service, "Body": row["body"]}
+            if row.get("id"):
+                payload["StatusCallback"] = f"{s.base_url}/webhooks/twilio/status?id={row['id']}"
             result = call(
                 f"https://api.twilio.com/2010-04-01/Accounts/{s.twilio_sid}/Messages.json",
-                {"To": row["address"], "MessagingServiceSid": s.twilio_service,
-                 "Body": row["body"]},
+                payload,
                 {"Authorization": basic(s.twilio_sid, s.twilio_token)}, form=True,
             )
             key = "sid"
         else:
             if not s.email_ready:
                 raise ProviderError("Email is not configured")
-            result = call("https://api.postmarkapp.com/email", {
+            payload = {
                 "From": s.email_from, "To": row["address"], "ReplyTo": s.email_reply_to,
-                "Subject": row["subject"], "TextBody": row["body"],
-                "HtmlBody": row["html_body"], "TrackOpens": s.track_opens,
+                "Subject": row["subject"], "TextBody": row["body"] + "\nUnsubscribe: {{{ pm:unsubscribe }}}",
+                "HtmlBody": row["html_body"], "TrackOpens": bool(row.get("id") and s.track_opens),
+                "TrackLinks": "HtmlAndText" if row.get("id") and s.track_clicks else "None",
                 "MessageStream": s.email_stream,
                 "Headers": [{"Name": "Auto-Submitted", "Value": "auto-generated"}],
-            }, {"X-Postmark-Server-Token": s.postmark_token})
+            }
+            if row.get("id"):
+                payload["Metadata"] = {"crm_id": str(row["id"])}
+            result = call("https://api.postmarkapp.com/email", payload, {"X-Postmark-Server-Token": s.postmark_token})
             key = "MessageID"
         if not isinstance(result, dict) or not result.get(key):
             raise ProviderError("Provider did not return a message ID", True)
         return result[key]
+
+    def draft_campaign(self, details):
+        s = self.settings
+        text = {"type": "string"}
+        properties = {"subject": text, "body": text, "alternative_subject": text, "alternative_body": text,
+                      "followups": {"type": "array", "items": text}}
+        result = call("https://api.openai.com/v1/responses", {
+            "model": s.openai_model,
+            "store": False,
+            "max_output_tokens": 2600,
+            "instructions": (
+                "Write editable campaign copy for existing contacts who opted in. Write in English if no other "
+                "language is requested. Use the supplied brief, tone and offer facts. Do not invent prior "
+                "conversations, research, contact details, claims, pricing, urgency, or testimonials. Use a single "
+                "clear call to action. Only use these template variables with single curly braces: {first_name}, "
+                "{company}, {business}, and {booking_link} if a booking CTA was requested. No other brace fields. "
+                "Do not add a compliance footer, sender signature, subject prefix, or opt-out instructions; the "
+                "CRM handles the footer. For SMS, output empty subjects and aim for 120 characters per message. "
+                "For email, use a short subject line and keep each message below 140 words. Return exactly the "
+                "number of followups requested as body strings, each with a fresh reason to reply. If variant B "
+                "is requested, use a meaningfully different angle for the initial message. Otherwise return "
+                "empty alternative fields. Return plain text."
+            ),
+            "input": json.dumps(details, ensure_ascii=False),
+            "text": {"format": {"type": "json_schema", "name": "campaign_draft", "strict": True,
+                      "schema": {"type": "object", "properties": properties,
+                                 "required": list(properties), "additionalProperties": False}}},
+        }, {"Authorization": "Bearer " + s.openai_key})
+        for item in result.get("output", []):
+            for part in item.get("content", []):
+                if part.get("type") == "output_text":
+                    return json.loads(part["text"])
+        raise ProviderError("AI did not return a draft. Try a shorter brief.")
 
     def classify(self, body, previous):
         s = self.settings

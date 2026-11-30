@@ -29,9 +29,7 @@ MISSING_NAMES = {
 
 # Explicit stages take precedence. Automatic stages reflect recorded contact
 # events, rather than scheduled activity or the existence of a phone number.
-SUMMARY_COLUMNS = """
-p.id, p.name, p.company, p.stage AS override,
-EXISTS(SELECT 1 FROM prospect_events e WHERE e.prospect_id=p.id AND e.kind='call') AS called,
+STAGE_SQL = """
 COALESCE(p.stage, CASE
   WHEN EXISTS (
     SELECT 1 FROM prospect_channels pc JOIN slots s ON s.contact_id=pc.contact_id
@@ -52,7 +50,12 @@ COALESCE(p.stage, CASE
     WHERE pc.prospect_id=p.id AND m.status='accepted' AND m.kind!='inbound'
   ) THEN 'attempted'
   ELSE 'new'
-END) AS stage
+END)
+"""
+SUMMARY_COLUMNS = f"""
+p.id, p.name, p.company, p.stage AS override,
+EXISTS(SELECT 1 FROM prospect_events e WHERE e.prospect_id=p.id AND e.kind='call') AS called,
+{STAGE_SQL} AS stage
 """
 
 

@@ -49,8 +49,25 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS message_queue ON messages(status, due, id);
 CREATE INDEX IF NOT EXISTS message_thread ON messages(contact_id, id DESC);
 CREATE INDEX IF NOT EXISTS message_provider ON messages(provider_id);
+CREATE INDEX IF NOT EXISTS message_campaign ON messages(campaign_id, contact_id, id);
 CREATE UNIQUE INDEX IF NOT EXISTS one_automated_reply
     ON messages(replied_to) WHERE kind = 'auto_reply';
+
+CREATE TABLE IF NOT EXISTS campaign_drafts (
+    id INTEGER PRIMARY KEY,
+    request_id TEXT NOT NULL UNIQUE,
+    payload TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    updated INTEGER NOT NULL,
+    campaign_id INTEGER REFERENCES campaigns(id)
+);
+CREATE TABLE IF NOT EXISTS campaign_tests (
+    request_id TEXT PRIMARY KEY,
+    fingerprint TEXT NOT NULL,
+    created INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT ''
+);
 
 CREATE TABLE IF NOT EXISTS slots (
     id INTEGER PRIMARY KEY,

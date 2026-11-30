@@ -143,28 +143,6 @@
   white-space: normal;
 }
 
-[data-view="campaigns"] .metric {
-  border-color: #3b3458;
-  border-radius: var(--work-radius);
-  background: radial-gradient(ellipse at 95% 3%, #34284f, transparent 80%), #19192e;
-}
-
-[data-view="campaigns"] .metric strong { color: #f0ebff; }
-[data-view="campaigns"] .metric-head { color: #c4bed6; }
-
-#campaign-planner-form > .panel { min-width: 0; }
-#campaign-planner-form :is(.eligibility, .followup, .schedule-preview ol) {
-  border: 1px solid var(--work-edge);
-  border-radius: 10px;
-  background: var(--work-inset);
-}
-#campaign-planner-form .eligibility { align-self: end; padding: 8px 12px; }
-#campaign-planner-form .eligibility strong { color: var(--work-teal); }
-#campaign-planner-form .followup { min-width: 0; padding: 10px 13px 13px; margin-block: 10px; }
-#campaign-planner-form .followup legend { color: var(--work-violet); }
-#campaign-planner-form .followup .grid { margin-bottom: 0; }
-#campaign-planner-form .schedule-preview ol { padding: 10px 13px 10px 31px; }
-
 #import a[href="/sample.csv"] {
   color: var(--work-violet);
   padding: 6px 9px;
@@ -284,7 +262,6 @@
 }
 
 @media (min-width: 1410px) {
-  #campaign-planner-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
 }
 
 @media (max-width: 760px) {
