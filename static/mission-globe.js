@@ -6,6 +6,8 @@
   const home = {lon: -97 * radians, lat: 37 * radians, scale: 1};
   const minScale = .62;
   const maxScale = 1.55;
+  const maxCanvasPixels = 1_400_000;
+  const idleFrameInterval = 1000 / 30;
   const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
   const shortest = angle => Math.atan2(Math.sin(angle), Math.cos(angle));
   let geography;
@@ -18,9 +20,9 @@
   }
 
   function vectors(coordinates) {
-    const points = [];
+    const points = new Float32Array(coordinates.length * 1.5);
     for (let i = 0; i < coordinates.length; i += 2) {
-      points.push(unitPoint(coordinates[i], coordinates[i + 1]));
+      points.set(unitPoint(coordinates[i], coordinates[i + 1]), i * 1.5);
     }
     return points;
   }
@@ -28,9 +30,10 @@
   function coordinatesAlong(start, end, interval, constant, longitude) {
     const points = [];
     for (let value = start; value <= end; value += interval) {
-      points.push(longitude ? unitPoint(constant, value) : unitPoint(value, constant));
+      if (longitude) points.push(constant, value);
+      else points.push(value, constant);
     }
-    return points;
+    return vectors(points);
   }
 
   const graticule = [];
@@ -71,19 +74,20 @@
     if (!context) throw Error("This browser couldn't start the globe.");
     const motion = matchMedia("(prefers-reduced-motion: reduce)");
     const listeners = new AbortController();
-    const sprite = pointGlow();
     const backdrop = document.createElement("canvas");
     const backdropContext = backdrop.getContext("2d");
     const camera = {...home};
     const target = {...home};
     const pointers = new Map();
     let land;
+    let sprite;
     let cities = [];
     let hits = [];
     let width = 0;
     let height = 0;
     let ratio = 1;
     let frame = 0;
+    let timer = 0;
     let last = 0;
     let active = false;
     let visible = true;
@@ -95,13 +99,36 @@
     let hovered;
     let selected;
     let cachedBackdrop;
+    let cachedProjection;
+    const projectedPoint = [0, 0, 0];
+    const glowTiles = new Set();
 
     function listen(element, event, handler) {
       element.addEventListener(event, handler, {signal: listeners.signal});
     }
 
-    function schedule() {
-      if (!frame && active && visible && !document.hidden) frame = requestAnimationFrame(paint);
+    function canPaint() {
+      return active && visible && !document.hidden;
+    }
+
+    function pauseFrames() {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+      frame = timer = last = 0;
+    }
+
+    function schedule(delay = 0) {
+      if (frame || !canPaint()) return;
+      if (delay > 0) {
+        if (!timer) timer = setTimeout(() => {
+          timer = 0;
+          schedule();
+        }, delay);
+      } else {
+        clearTimeout(timer);
+        timer = 0;
+        frame = requestAnimationFrame(paint);
+      }
     }
 
     function setSpinning(value) {
@@ -113,15 +140,21 @@
     }
 
     function resize() {
-      width = canvas.clientWidth;
-      height = canvas.clientHeight;
-      ratio = Math.min(devicePixelRatio || 1, 2);
+      const nextWidth = canvas.clientWidth, nextHeight = canvas.clientHeight;
+      if (width !== nextWidth || height !== nextHeight) {
+        cachedBackdrop = cachedProjection = undefined;
+      }
+      width = nextWidth;
+      height = nextHeight;
+      if (!active || !width || !height) return;
+      ratio = Math.min(devicePixelRatio || 1, 2, Math.sqrt(maxCanvasPixels / (width * height)));
       const pixelsWide = Math.max(1, Math.round(width * ratio));
       const pixelsTall = Math.max(1, Math.round(height * ratio));
       if (canvas.width !== pixelsWide || canvas.height !== pixelsTall) {
         canvas.width = pixelsWide;
         canvas.height = pixelsTall;
         cachedBackdrop = undefined;
+        cachedProjection = undefined;
       }
       schedule();
     }
@@ -131,12 +164,13 @@
     const visibilityWatcher = new IntersectionObserver(entries => {
       visible = entries[0].isIntersecting;
       if (visible) schedule();
+      else pauseFrames();
     });
     visibilityWatcher.observe(canvas);
 
     function setActive(value) {
+      if (active === value) return;
       active = value;
-      last = 0;
       if (active) {
         resize();
         if (!land) loadGeography().then(result => {
@@ -144,8 +178,11 @@
           schedule();
         }).catch(error => options.onError?.(error));
       } else {
-        cancelAnimationFrame(frame);
-        frame = 0;
+        pauseFrames();
+        canvas.width = canvas.height = 1;
+        backdrop.width = backdrop.height = 1;
+        cachedBackdrop = cachedProjection = undefined;
+        hits = [];
         clearHover();
       }
     }
@@ -153,13 +190,16 @@
     function setData(data) {
       cities = (data?.cities || []).filter(city =>
         Number.isFinite(city.lon) && Number.isFinite(city.lat) && city.total > 0
-      ).map(city => ({city, position: unitPoint(city.lon, city.lat)}));
+      ).map(city => ({city, position: unitPoint(city.lon, city.lat),
+        phase: city.lat * .23 + city.lon * .16,
+        size: Math.min(3.7, 1.25 + Math.log2(city.total) * .43)}));
       cities.sort((a, b) => a.city.total - b.city.total);
+      cachedProjection = undefined;
       schedule();
     }
 
     function delta(now) {
-      const elapsed = last ? Math.min((now - last) / 1000, .035) : 0;
+      const elapsed = last ? Math.min((now - last) / 1000, .075) : 0;
       last = now;
       return elapsed;
     }
@@ -223,25 +263,27 @@
       context.lineWidth = weight;
       context.beginPath();
       for (const line of lines) {
-        let previous;
-        for (const point of line) {
-          const current = transform(point);
-          const currentX = x + current[0] * radius;
-          const currentY = y - current[1] * radius;
-          if (previous) {
-            if (current[2] >= 0 && previous[2] >= 0) {
+        let previousX = 0, previousY = 0, previousDepth = 0;
+        for (let i = 0; i < line.length; i += 3) {
+          const [pointX, pointY, depth] = transform(line, i);
+          const currentX = x + pointX * radius;
+          const currentY = y - pointY * radius;
+          if (i > 0) {
+            if (depth >= 0 && previousDepth >= 0) {
               context.lineTo(currentX, currentY);
-            } else if ((current[2] >= 0) !== (previous[2] >= 0)) {
-              const fraction = previous[2] / (previous[2] - current[2]);
-              const edgeX = x + (previous[0] + (current[0] - previous[0]) * fraction) * radius;
-              const edgeY = y - (previous[1] + (current[1] - previous[1]) * fraction) * radius;
-              if (current[2] >= 0) {
+            } else if ((depth >= 0) !== (previousDepth >= 0)) {
+              const fraction = previousDepth / (previousDepth - depth);
+              const edgeX = previousX + (currentX - previousX) * fraction;
+              const edgeY = previousY + (currentY - previousY) * fraction;
+              if (depth >= 0) {
                 context.moveTo(edgeX, edgeY);
                 context.lineTo(currentX, currentY);
               } else context.lineTo(edgeX, edgeY);
             }
-          } else if (current[2] >= 0) context.moveTo(currentX, currentY);
-          previous = current;
+          } else if (depth >= 0) context.moveTo(currentX, currentY);
+          previousX = currentX;
+          previousY = currentY;
+          previousDepth = depth;
         }
       }
       context.stroke();
@@ -255,30 +297,56 @@
       light.addColorStop(1, "rgba(106,123,198,.39)");
       context.fillStyle = light;
       context.beginPath();
-      for (const point of land.points) {
-        const current = transform(point);
-        if (current[2] < .055) continue;
-        const thickness = size * (.41 + current[2] * .59);
-        context.rect(x + current[0] * radius - thickness / 2, y - current[1] * radius - thickness / 2, thickness, thickness);
+      for (let i = 0; i < land.points.length; i += 3) {
+        const [pointX, pointY, depth] = transform(land.points, i);
+        if (depth < .055) continue;
+        const thickness = size * (.41 + depth * .59);
+        context.rect(x + pointX * radius - thickness / 2, y - pointY * radius - thickness / 2, thickness, thickness);
       }
       context.fill();
     }
 
-    function drawCities(now, transform, x, y, radius) {
-      hits = [];
-      for (const {city, position} of cities) {
-        const current = transform(position);
-        if (current[2] < .043) continue;
-        const px = x + current[0] * radius;
-        const py = y - current[1] * radius;
+    function projectCities(transform, x, y, radius) {
+      if (cachedProjection?.lon === camera.lon && cachedProjection?.lat === camera.lat &&
+          cachedProjection?.radius === radius) return;
+      hits.length = 0;
+      for (const entry of cities) {
+        const [pointX, pointY, depth] = transform(entry.position);
+        if (depth < .043) continue;
+        const px = x + pointX * radius;
+        const py = y - pointY * radius;
         if (px < -10 || px > width + 10 || py < -10 || py > height + 10) continue;
+        entry.x = px;
+        entry.y = py;
+        entry.dot = entry.size * (.62 + .38 * depth);
+        hits.push(entry);
+      }
+      // Nearby markers share the brightest halo while each keeps its own dot and hit target.
+      glowTiles.clear();
+      const tileWidth = 7;
+      const columns = Math.ceil((width + 24) / tileWidth);
+      for (let i = hits.length - 1; i >= 0; i--) {
+        const entry = hits[i];
+        const tile = Math.floor((entry.x + 12) / tileWidth) + columns * Math.floor((entry.y + 12) / tileWidth);
+        entry.glows = !glowTiles.has(tile);
+        glowTiles.add(tile);
+      }
+      cachedProjection = {lon: camera.lon, lat: camera.lat, radius};
+    }
+
+    function drawCities(now) {
+      if (!hits.length) return;
+      sprite ||= pointGlow();
+      const phase = now * .00145;
+      for (const {city, x: px, y: py, dot, phase: offsetPhase, glows} of hits) {
         const chosen = selected && city.city === selected.city && city.region === selected.region;
         const over = hovered && city.city === hovered.city && city.region === hovered.region;
-        const pulse = motion.matches ? .55 : (Math.sin(now * .00145 + city.lat * .23 + city.lon * .16) + 1) / 2;
-        const dot = Math.min(3.7, 1.25 + Math.log2(city.total) * .43) * (.62 + .38 * current[2]);
-        const glow = dot * (2.65 + pulse * 1.1);
-        context.globalAlpha = .28 + pulse * .28;
-        context.drawImage(sprite, px - glow, py - glow, glow * 2, glow * 2);
+        const pulse = motion.matches ? .55 : (Math.sin(phase + offsetPhase) + 1) / 2;
+        if (glows || chosen || over) {
+          const glow = dot * (2.65 + pulse * 1.1);
+          context.globalAlpha = .28 + pulse * .28;
+          context.drawImage(sprite, px - glow, py - glow, glow * 2, glow * 2);
+        }
         context.globalAlpha = chosen || over ? 1 : .48 + pulse * .24;
         context.beginPath();
         context.fillStyle = chosen || over ? "#c2fff4" : "#86dace";
@@ -291,7 +359,6 @@
           context.arc(px, py, dot * 2 + 3, 0, orbit);
           context.stroke();
         }
-        hits.push({city, x: px, y: py});
       }
       context.globalAlpha = 1;
     }
@@ -303,23 +370,21 @@
         return;
       }
       drawSphere(x, y, radius);
-      context.save();
-      context.beginPath();
-      context.arc(x, y, radius, 0, orbit);
-      context.clip();
       drawLines(graticule, transform, x, y, radius, "rgba(135,181,230,.19)", .6);
       if (land) {
         drawTexture(transform, x, y, radius);
         drawLines(land.boundaries, transform, x, y, radius, "rgba(153,147,225,.28)", .62);
         drawLines(land.coast, transform, x, y, radius, "rgba(175,170,248,.68)", .8);
       }
-      context.restore();
       drawRim(x, y, radius);
       if (stationary && backdropContext) {
         backdrop.width = canvas.width;
         backdrop.height = canvas.height;
         backdropContext.drawImage(canvas, 0, 0);
         cachedBackdrop = {lon: camera.lon, lat: camera.lat, radius, land};
+      } else if (backdrop.width > 1 || backdrop.height > 1) {
+        backdrop.width = backdrop.height = 1;
+        cachedBackdrop = undefined;
       }
     }
 
@@ -327,20 +392,29 @@
       frame = 0;
       if (!(active && visible && width && height) || document.hidden) return;
       const moving = followCamera(delta(now), now);
+      const rotating = spinning && now >= spinAfter;
       const radius = Math.min(width * .54, height * .61) * camera.scale;
       const x = width * .5;
       const y = height * .64;
       const cosLon = Math.cos(camera.lon), sinLon = Math.sin(camera.lon);
       const cosLat = Math.cos(camera.lat), sinLat = Math.sin(camera.lat);
-      const transform = ([px, py, pz]) => {
+      const transform = (point, index = 0) => {
+        const px = point[index], py = point[index + 1], pz = point[index + 2];
         const depth = px * sinLon + pz * cosLon;
-        return [px * cosLon - pz * sinLon, py * cosLat - depth * sinLat, py * sinLat + depth * cosLat];
+        projectedPoint[0] = px * cosLon - pz * sinLon;
+        projectedPoint[1] = py * cosLat - depth * sinLat;
+        projectedPoint[2] = py * sinLat + depth * cosLat;
+        return projectedPoint;
       };
       context.setTransform(ratio, 0, 0, ratio, 0, 0);
       context.clearRect(0, 0, width, height);
       drawBackdrop(transform, x, y, radius, !moving && !drag && (!spinning || now < spinAfter));
-      drawCities(now, transform, x, y, radius);
-      if (spinning || moving || (!motion.matches && cities.length)) schedule();
+      projectCities(transform, x, y, radius);
+      drawCities(now);
+      if (moving && !rotating && !drag) schedule();
+      else if (rotating || (!motion.matches && hits.length)) {
+        schedule(Math.max(1, idleFrameInterval - (performance.now() - now) - 8));
+      } else if (spinning) schedule(Math.max(1, spinAfter - performance.now()));
     }
 
     function hitAt(clientX, clientY) {
@@ -361,6 +435,7 @@
       hovered = undefined;
       delete canvas.dataset.hover;
       options.onHover?.(null);
+      schedule();
     }
 
     function select(city) {
@@ -486,8 +561,14 @@
       event.preventDefault();
       zoom(event.deltaY < 0 ? 1 : -1);
     }, {signal: listeners.signal, passive: false});
-    listen(motion, "change", () => { if (motion.matches) setSpinning(false); });
-    listen(document, "visibilitychange", () => { if (!document.hidden) schedule(); });
+    listen(motion, "change", () => {
+      if (motion.matches) setSpinning(false);
+      else schedule();
+    });
+    listen(document, "visibilitychange", () => {
+      if (document.hidden) pauseFrames();
+      else schedule();
+    });
     options.onSpin?.(spinning);
 
     return {setData, setActive, reset, zoom, focus, toggleSpin: () => setSpinning(!spinning), destroy() {

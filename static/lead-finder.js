@@ -13,6 +13,8 @@
   };
   const active = new Set(["queued","running"]);
   let config, report, runId = 0, timer, pendingQuote, sequence = 0;
+  let reportRequest, configRequest;
+  const visible = () => !view.hidden && !document.hidden && state?.mode !== "locked";
 
   function setupChoices() {
     const fields = searchForm.elements;
@@ -180,23 +182,31 @@
     if (focused && document.activeElement === document.body) rows.querySelector('[data-lead-check="' + focused + '"]')?.focus();
     if (!pendingQuote) selectionChanged();
     clearTimeout(timer);
-    if (!view.hidden && (active.has(report.status) || inFlight)) timer = setTimeout(() => void refreshReport(),650);
+    if (visible() && (active.has(report.status) || inFlight)) timer = setTimeout(() => void refreshReport(), 650);
   }
 
   async function refreshReport() {
+    if (!runId || !visible()) return;
+    clearTimeout(timer);
+    reportRequest?.abort();
+    const controller = new AbortController();
+    reportRequest = controller;
     const request = ++sequence;
     try {
-      const result = await api(path + "/" + runId);
-      if (request !== sequence) return;
+      const result = await api(path + "/" + runId, undefined, {signal: controller.signal});
+      if (request !== sequence || !visible()) return;
       report = result;
       render();
     } catch (error) {
-      if (request === sequence) $("#lead-progress").textContent = error.message;
+      if (request === sequence && !controller.signal.aborted) $("#lead-progress").textContent = error.message;
+    } finally {
+      if (reportRequest === controller) reportRequest = undefined;
     }
   }
 
   async function chooseRun(id) {
     clearTimeout(timer);
+    reportRequest?.abort();
     runId = Number(id);
     $("#lead-run").value = String(runId);
     selected.clear();
@@ -210,17 +220,30 @@
   }
 
   async function activate() {
-    if (!state || state.mode === "locked") return;
+    if (!state || !visible() || configRequest) return;
+    const controller = new AbortController();
+    configRequest = controller;
     try {
-      config = await api(path);
+      const data = await api(path, undefined, {signal: controller.signal});
+      if (!visible()) return;
+      config = data;
       setupChoices();
       listChoices();
       if (!runId && config.runs.length) runId = config.runs[0].id;
       displayRuns(config.runs);
       if (runId) await refreshReport();
     } catch (error) {
-      $("#lead-progress").textContent = error.message;
+      if (!controller.signal.aborted) $("#lead-progress").textContent = error.message;
+    } finally {
+      if (configRequest === controller) configRequest = undefined;
     }
+  }
+
+  function pausePolling() {
+    clearTimeout(timer);
+    reportRequest?.abort();
+    configRequest?.abort();
+    configRequest = undefined;
   }
 
   listen(searchForm,async e => {
@@ -305,7 +328,12 @@
   });
   document.addEventListener("gd:navigate",event => {
     if (event.detail === "leads") void activate();
-    else clearTimeout(timer);
+    else pausePolling();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!visible()) pausePolling();
+    else if (config && runId) void refreshReport();
+    else void activate();
   });
   document.addEventListener("gd:refresh",() => {
     if (view.hidden || state?.mode === "locked") return;

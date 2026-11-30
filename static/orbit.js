@@ -90,22 +90,28 @@ function drawOrbit(context, x, y, radius, opacity = 1) {
   orbitTexture ||= makeOrbitTexture();
   const scale = radius / 216;
   const width = orbitTexture.width * scale, height = orbitTexture.height * scale;
-  context.save();
+  const previousAlpha = context.globalAlpha;
   context.globalAlpha = opacity;
   context.drawImage(orbitTexture,x-width/2,y-height/2,width,height);
-  context.restore();
+  context.globalAlpha = previousAlpha;
 }
 
 for (const canvas of document.querySelectorAll("[data-orbit]")) {
-  const context = canvas.getContext("2d");
-  if (!context) continue;
-  new ResizeObserver(() => {
-    const width = canvas.clientWidth, height = canvas.clientHeight;
-    if (!width || !height) return;
-    const ratio = Math.min(devicePixelRatio || 1,2);
-    canvas.width = width * ratio;
-    canvas.height = height * ratio;
+  let frame;
+  new ResizeObserver(([{contentRect: {width, height}}]) => {
+    if (!width || !height) {
+      if (frame) canvas.width = canvas.height = 1;
+      frame = undefined;
+      return;
+    }
+    const ratio = Math.min(devicePixelRatio || 1, 2, Math.sqrt(1_000_000 / (width * height)));
+    if (frame?.width === width && frame?.height === height && frame?.ratio === ratio) return;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    canvas.width = Math.max(1, Math.round(width * ratio));
+    canvas.height = Math.max(1, Math.round(height * ratio));
     context.setTransform(ratio,0,0,ratio,0,0);
     drawOrbit(context,width*.51,height*.49,Math.min(width*.43,height*.38));
+    frame = {width, height, ratio};
   }).observe(canvas);
 }

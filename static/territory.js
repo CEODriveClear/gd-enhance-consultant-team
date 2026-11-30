@@ -12,11 +12,18 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 const tooltip = $("#map-tooltip");
 let atlasPromise;
 const territoryCache = new Map();
+const pendingTerritories = new Map();
 let selectedRegion = "";
 let prospectAfter = [0];
 let territoryToken = 0;
 let territorySearchTimer;
 let focusTerritoryHeading = false;
+let territoryPageFetch;
+let lastTerritoryPaint;
+let tooltipTitle = "";
+let tooltipDetail = "";
+let tooltipWidth = 0;
+let tooltipHeight = 0;
 
 function loadAtlas() {
   atlasPromise ??= fetch("/territory-atlas.json").then(response => {
@@ -45,6 +52,19 @@ function mixColor(count, max) {
 
 const atlasMounts = new WeakMap();
 
+function markerGradient(id, color) {
+  const gradient = document.createElementNS(SVG_NS, "radialGradient");
+  gradient.id = id;
+  for (const [offset, opacity] of [[0, .96], [.54, .82], [.68, .25], [1, 0]]) {
+    const stop = document.createElementNS(SVG_NS, "stop");
+    stop.setAttribute("offset", offset);
+    stop.setAttribute("stop-color", color);
+    stop.setAttribute("stop-opacity", opacity);
+    gradient.append(stop);
+  }
+  return gradient;
+}
+
 function mountAtlas(svg) {
   if (!atlasMounts.has(svg)) atlasMounts.set(svg, loadAtlas().then(atlas => {
     svg.setAttribute("viewBox", atlas.viewBox.join(" "));
@@ -61,7 +81,9 @@ function mountAtlas(svg) {
       path.dataset.country = region.country;
       shapes.append(path);
     }
-    svg.append(shapes, dots);
+    const defs = document.createElementNS(SVG_NS, "defs");
+    defs.append(markerGradient("territory-dot-glow", "#9ce9d7"), markerGradient("territory-dot-active", "#dafff1"));
+    svg.append(defs, shapes, dots);
     for (const id of ["US-AK", "US-HI", "US-PR"]) {
       const path = shapes.querySelector(`[data-id="${id}"]`);
       if (!path) continue;
@@ -96,34 +118,38 @@ function paintMap(svg, data, options = {}) {
     path.setAttribute("aria-label", `${path.dataset.name}, ${total.toLocaleString()} ${prospectWord}, ${called.toLocaleString()} called`);
   }
   const dots = svg.querySelector('[data-layer="dots"]');
-  dots.replaceChildren();
+  const markers = document.createDocumentFragment();
   for (const city of data?.cities || []) {
     if (city.x == null || (options.region && city.region !== options.region)) continue;
     const dot = document.createElementNS(SVG_NS, "circle");
     const scale = Math.min(5.5, 1.6 + Math.log2(city.total + 1) * 0.62);
     dot.setAttribute("cx", city.x);
     dot.setAttribute("cy", city.y);
-    dot.setAttribute("r", scale.toFixed(2));
+    dot.setAttribute("r", (scale + 2).toFixed(2));
     dot.dataset.region = city.region;
     dot.dataset.city = city.city;
     dot.dataset.total = String(city.total);
     dot.classList.toggle("is-selected", city.city.toLowerCase() === options.query?.toLowerCase());
-    dots.append(dot);
+    markers.append(dot);
   }
+  dots.replaceChildren(markers);
 }
 
 function placeTooltip(event, title, detail) {
   tooltip.hidden = false;
-  tooltip.replaceChildren(node("strong", title), node("span", detail));
+  if (title !== tooltipTitle || detail !== tooltipDetail) {
+    tooltip.replaceChildren(node("strong", title), node("span", detail));
+    tooltipTitle = title;
+    tooltipDetail = detail;
+    tooltipWidth = tooltip.offsetWidth;
+    tooltipHeight = tooltip.offsetHeight;
+  }
   const pad = 14;
-  const width = tooltip.offsetWidth;
-  const height = tooltip.offsetHeight;
   let x = event.clientX + 16;
   let y = event.clientY + 16;
-  if (x + width > window.innerWidth - pad) x = event.clientX - width - 12;
-  if (y + height > window.innerHeight - pad) y = event.clientY - height - 12;
-  tooltip.style.left = x + "px";
-  tooltip.style.top = y + "px";
+  if (x + tooltipWidth > window.innerWidth - pad) x = event.clientX - tooltipWidth - 12;
+  if (y + tooltipHeight > window.innerHeight - pad) y = event.clientY - tooltipHeight - 12;
+  tooltip.style.transform = `translate(${Math.max(pad, x)}px, ${Math.max(pad, y)}px)`;
 }
 
 function bindMap(svg, handlers) {
@@ -164,13 +190,26 @@ function territoryFilters() {
   };
 }
 
-async function territoryData(filters, fresh = false) {
+async function territoryData(filters) {
   const key = JSON.stringify(filters);
-  if (!fresh && territoryCache.has(key)) return territoryCache.get(key);
-  const data = await api("/api/territory", filters);
-  if (territoryCache.size >= 16) territoryCache.delete(territoryCache.keys().next().value);
-  territoryCache.set(key, data);
-  return data;
+  if (territoryCache.has(key)) return territoryCache.get(key);
+  if (pendingTerritories.has(key)) return pendingTerritories.get(key);
+  const pending = api("/api/territory", filters).then(data => {
+    if (pendingTerritories.get(key) === pending) {
+      if (territoryCache.size >= 4) territoryCache.delete(territoryCache.keys().next().value);
+      territoryCache.set(key, data);
+    }
+    return data;
+  }).finally(() => {
+    if (pendingTerritories.get(key) === pending) pendingTerritories.delete(key);
+  });
+  pendingTerritories.set(key, pending);
+  return pending;
+}
+
+function invalidateTerritoryData() {
+  territoryCache.clear();
+  pendingTerritories.clear();
 }
 
 function fillSelect(select, current, options) {
@@ -275,8 +314,10 @@ function renderProspects(page) {
   box.scrollTop = 0;
 }
 
-async function showTerritory(fresh = false) {
+async function showTerritory() {
   const token = ++territoryToken;
+  territoryPageFetch?.abort();
+  territoryPageFetch = undefined;
   const view = $('[data-view="territory"]');
   if (view.hidden || state?.mode === "locked") return;
   const svg = $("#territory-svg");
@@ -286,15 +327,18 @@ async function showTerritory(fresh = false) {
     await mountAtlas(svg);
     if (token !== territoryToken) return;
     const filters = territoryFilters();
-    const data = await territoryData(filters, fresh);
+    const data = await territoryData(filters);
     if (token !== territoryToken) return;
-    syncTerritoryFilters(data);
     const hashRegion = location.hash.replace(/^#/, "").split("/")[1] || "";
     const knownRegion = /^(US|CA)-[A-Z]{2}$/.test(hashRegion) && svg.querySelector(`[data-id="${hashRegion}"]`);
     selectedRegion = knownRegion ? hashRegion : "";
     view.classList.toggle("has-selected-region", Boolean(selectedRegion));
     $("#territory-clear").hidden = !Object.entries(filters).some(([key, value]) => key === "list_id" ? value > 0 : Boolean(value));
-    paintMap(svg, data, {selected: selectedRegion, region: selectedRegion, query: filters.q});
+    if (data !== lastTerritoryPaint?.data) syncTerritoryFilters(data);
+    if (data !== lastTerritoryPaint?.data || selectedRegion !== lastTerritoryPaint.region) {
+      paintMap(svg, data, {selected: selectedRegion, region: selectedRegion, query: filters.q});
+      lastTerritoryPaint = {data, region: selectedRegion};
+    }
     const reached = data.regions.length;
     const sentence = `${data.located.toLocaleString()} mapped across ${territoryCount(reached, "region")}`;
     const gap = data.unlocated ? ` · ${data.unlocated.toLocaleString()} without a region` : "";
@@ -303,7 +347,10 @@ async function showTerritory(fresh = false) {
     summary.replaceChildren();
     if (selectedRegion) {
       const region = regionRecord(data, selectedRegion);
-      const page = await api("/api/territory/prospects", {...filters, region: selectedRegion, after: prospectAfter.at(-1) || 0});
+      territoryPageFetch = new AbortController();
+      const page = await api("/api/territory/prospects", {...filters, region: selectedRegion, after: prospectAfter.at(-1) || 0}, {
+        signal: territoryPageFetch.signal,
+      });
       if (token !== territoryToken) return;
       summary.replaceChildren(node("strong", territoryCount(page.total, "prospect")), node("span", `${(region?.called || 0).toLocaleString()} called`));
       renderProspects(page);
@@ -319,7 +366,10 @@ async function showTerritory(fresh = false) {
   } catch (error) {
     if (token === territoryToken) results.replaceChildren(node("p", error.message, "territory-empty"));
   } finally {
-    if (token === territoryToken) results.setAttribute("aria-busy", "false");
+    if (token === territoryToken) {
+      results.setAttribute("aria-busy", "false");
+      territoryPageFetch = undefined;
+    }
   }
 }
 
@@ -350,6 +400,7 @@ for (const select of territorySelects) select.addEventListener("change", refresh
 $("#territory-search").addEventListener("input", () => {
   clearTimeout(territorySearchTimer);
   territoryToken += 1;
+  territoryPageFetch?.abort();
   territorySearchTimer = setTimeout(refreshTerritoryFilters, 220);
 });
 $("#territory-clear").addEventListener("click", () => {
@@ -377,6 +428,8 @@ document.addEventListener("gd:navigate", event => {
   if (event.detail !== "territory") {
     clearTimeout(territorySearchTimer);
     territoryToken += 1;
+    territoryPageFetch?.abort();
+    territoryPageFetch = undefined;
     focusTerritoryHeading = false;
     tooltip.hidden = true;
     return;
@@ -386,12 +439,12 @@ document.addEventListener("gd:navigate", event => {
   void showTerritory();
 });
 document.addEventListener("gd:refresh", () => {
-  territoryCache.clear();
-  if (currentPage() === "territory" || currentPage() === "mission" || currentPage() === "") void showTerritory(true);
+  invalidateTerritoryData();
+  if (currentPage() === "territory") void showTerritory();
 });
 document.addEventListener("gd:prospect-updated", () => {
-  territoryCache.clear();
-  if (currentPage() === "territory") void showTerritory(true);
+  invalidateTerritoryData();
+  if (currentPage() === "territory") void showTerritory();
 });
 
 var GDMap = {loadAtlas, mountAtlas, paintMap, bindMap, territoryData, mixColor};

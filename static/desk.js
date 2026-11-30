@@ -74,11 +74,12 @@ function flash(message, error = false) {
   notice.hidden = false;
 }
 
-async function api(route, data) {
-  const response = await fetch(route, data === undefined ? undefined : {
+async function api(route, data, {signal} = {}) {
+  const response = await fetch(route, data === undefined ? {signal} : {
     method: "POST",
     headers: {"Content-Type": "application/json", "X-GD-Request": "1"},
     body: JSON.stringify(data),
+    signal,
   });
   const result = await response.json();
   if (!response.ok) throw Error(result.error || "The request failed.");

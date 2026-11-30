@@ -137,16 +137,15 @@ html:not(.booting) body.mission-mode .mission-hero { animation: mission-rise .42
 .mission-hotspots button[aria-pressed="true"] { color: #baffea; background: #173435; border-color: #517d7c; }
 .mission-hotspots button span { margin-left: 4px; color: #b4bdf1; font-variant-numeric: tabular-nums; }
 .atlas-frame {
-  position: relative; min-height: 0; overflow: hidden; border: 1px solid #303652; border-radius: 14px;
+  position: relative; min-height: 0; overflow: hidden; contain: layout paint; border: 1px solid #303652; border-radius: 14px;
   background-image: radial-gradient(#9089d131 .65px, transparent .9px), radial-gradient(ellipse at 50% 47%, #201f40, #0b0e1f 76%);
   background-size: 22px 22px, 100% 100%;
 }
 .atlas-frame svg { width: 100%; height: 100%; display: block; }
 .atlas-frame path { stroke: #8784b5; stroke-width: .9; cursor: pointer; transition: fill .25s ease, stroke .16s ease; }
 .atlas-frame path:hover, .atlas-frame path.is-selected { stroke: #d3edff; stroke-width: 2; }
-.atlas-frame path.is-selected { filter: drop-shadow(0 0 6px #8ba0d99c); }
-.atlas-frame circle { fill: #9ce9d7; fill-opacity: .72; filter: drop-shadow(0 0 3px #7de4d484); cursor: pointer; }
-.atlas-frame circle:hover, .atlas-frame circle.is-selected { fill: #d7fff1; fill-opacity: 1; stroke: #8ce9d7; stroke-width: 1.3; }
+.atlas-frame circle { fill: url(#territory-dot-glow); cursor: pointer; }
+.atlas-frame circle:hover, .atlas-frame circle.is-selected { fill: url(#territory-dot-active); }
 .atlas-frame text { fill: #afb8da; font: 500 12px Geist, sans-serif; pointer-events: none; }
 .map-legend { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; color: #bac2df; font-size: .72rem; }
 .legend-scale { width: clamp(54px, 12vw, 146px); height: 5px; border-radius: 99px; background: linear-gradient(90deg, #292950, #6958ba, #987ce8); }
@@ -191,7 +190,7 @@ html:not(.booting) body.mission-mode .mission-hero { animation: mission-rise .42
 .command-item.is-active, .command-item:hover { background: rgba(255,255,255,.06); border-color: rgba(196,181,253,.28); }
 
 .map-tooltip {
-  position: fixed; z-index: 50; display: grid; gap: 2px; padding: 8px 10px; pointer-events: none;
+  position: fixed; top: 0; left: 0; z-index: 50; display: grid; gap: 2px; padding: 8px 10px; pointer-events: none;
   border-radius: 12px; background: rgba(12, 10, 20, .92); border: 1px solid rgba(255,255,255,.12);
   box-shadow: 0 12px 30px rgba(0,0,0,.4); font-size: .78rem;
 }
@@ -230,10 +229,10 @@ html:not(.booting) body.mission-mode .mission-hero { animation: mission-rise .42
 }
 .territory-summary strong { color: #ece6ff; font-size: .92rem; font-weight: 690; font-variant-numeric: tabular-nums; }
 .territory-summary span { color: #a3e6d5; }
-.territory-results { overflow: auto; display: grid; align-content: start; gap: 6px; min-height: 105px; padding: 10px; scrollbar-width: thin; }
+.territory-results { overflow: auto; display: flex; flex-direction: column; gap: 6px; min-height: 105px; padding: 10px; scrollbar-width: thin; }
 .territory-results[aria-busy="true"] { opacity: .68; }
 .territory-region, .territory-person {
-  width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 5px 10px;
+  width: 100%; flex: 0 0 auto; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 5px 10px;
   min-height: 51px; padding: 9px 10px; border-radius: 10px; background: #1b1e33; border: 1px solid #303551;
   text-align: left; color: var(--ink);
 }
@@ -252,8 +251,8 @@ html:not(.booting) body.mission-mode .mission-hero { animation: mission-rise .42
 .territory-panel .pager button { min-height: 33px; padding-inline: 9px; font-size: .75rem; }
 
 :root { --focus: #9ae9d8; --lime: #91e7d2; }
-.sidebar { background: #101121ed; border-color: #2d324b; }
-.workspace-bar { background: #101322e8; border-color: #293049; }
+.sidebar { background: #101121; border-color: #2d324b; }
+.workspace-bar { background: #101322; border-color: #293049; }
 .sidebar nav a { border-radius: 10px; transition: background .18s ease, color .18s ease; }
 .sidebar nav a[aria-current="page"] { color: #f0e8ff; background: #292344; border-color: #51456e; box-shadow: inset 2px 0 #ac92ff; }
 .sidebar nav a[aria-current="page"] .icon { color: #c4aaff; }

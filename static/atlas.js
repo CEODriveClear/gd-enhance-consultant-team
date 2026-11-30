@@ -13,6 +13,11 @@ const atlasStages = [
 const closeZoom = 2.2;
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
+function pointMatches(row, {stage, list, called, ids}) {
+  return (!stage || row[1] === stage) && (!list || row[7].includes(list)) &&
+    (called !== "called" || row[2]) && (called !== "uncalled" || !row[2]) && (!ids || ids.has(row[0]));
+}
+
 function compileAtlasShader(gl, type, source) {
   const shader = gl.createShader(type);
   gl.shaderSource(shader, source.join("\n"));
@@ -27,7 +32,7 @@ class AtlasPoints {
     if (!gl) throw Error("WebGL unavailable.");
     this.gl = gl;
     this.program = gl.createProgram();
-    gl.attachShader(this.program, compileAtlasShader(gl, gl.VERTEX_SHADER, [
+    const vertex = compileAtlasShader(gl, gl.VERTEX_SHADER, [
       "attribute vec2 position;",
       "attribute vec3 color;",
       "attribute vec2 marker;",
@@ -41,8 +46,8 @@ class AtlasPoints {
       "  gl_PointSize = marker.x * ratio;",
       "  tint = color; shape = marker.y;",
       "}",
-    ]));
-    gl.attachShader(this.program, compileAtlasShader(gl, gl.FRAGMENT_SHADER, [
+    ]);
+    const fragment = compileAtlasShader(gl, gl.FRAGMENT_SHADER, [
       "precision mediump float;",
       "varying vec3 tint;",
       "varying float shape;",
@@ -60,7 +65,11 @@ class AtlasPoints {
       "  if(opacity < 0.02) discard;",
       "  gl_FragColor = vec4(tint,opacity);",
       "}",
-    ]));
+    ]);
+    gl.attachShader(this.program, vertex);
+    gl.attachShader(this.program, fragment);
+    gl.deleteShader(vertex);
+    gl.deleteShader(fragment);
     gl.linkProgram(this.program);
     if (!gl.getProgramParameter(this.program, gl.LINK_STATUS)) throw Error("Map program unavailable.");
     gl.useProgram(this.program);
@@ -81,6 +90,11 @@ class AtlasPoints {
   fill(data) {
     this.gl.bufferData(this.gl.ARRAY_BUFFER, data, this.gl.DYNAMIC_DRAW);
     this.count = data.length / 7;
+  }
+
+  destroy() {
+    this.gl.deleteBuffer(this.buffer);
+    this.gl.deleteProgram(this.program);
   }
 
   draw(view, camera, ratio) {
@@ -116,7 +130,18 @@ class ProspectAtlas {
     this.filter = {};
     this.selected = null;
     this.hit = hit;
-    this.fallback = fallback;
+    this.events = new AbortController();
+    try {
+      this.points = new AtlasPoints(this.marks);
+    } catch {
+      throw Error("WebGL is unavailable. Use the list for individual records.");
+    }
+    try {
+      this.worker = new Worker("/atlas-layout.js");
+    } catch {
+      this.points.destroy();
+      throw Error("Map layout unavailable. The list is ready.");
+    }
     this.rgb = atlasStages.map(s => [1,3,5].map(i => parseInt(s.color.slice(i,i+2),16)/255));
     this.buttons = atlasStages.map(stage => {
       const el = node("button", undefined, "atlas-region");
@@ -129,43 +154,71 @@ class ProspectAtlas {
       return el;
     });
     this.ctx = this.ink.getContext("2d");
-    try {
-      this.points = new AtlasPoints(this.marks);
-      view.dataset.renderer = "webgl";
-    } catch {
-      view.dataset.renderer = "canvas";
-      fallback("WebGL is unavailable. Use the list for individual records.");
-    }
+    view.dataset.renderer = "webgl";
     this.marks.addEventListener("webglcontextlost", event => {
       event.preventDefault();
-      this.points = null;
-      view.dataset.renderer = "canvas";
       fallback("Graphics context lost. Use the list for individual records.");
-      this.refresh();
-    });
-    try {
-      this.worker = new Worker("/atlas-layout.js");
-      this.worker.onmessage = event => this.accept(event.data);
-      this.worker.onerror = () => fallback("Map layout unavailable. The list is ready.");
-    } catch {
-      fallback("Map layout unavailable. The list is ready.");
-    }
-    new ResizeObserver(() => this.resize()).observe(view);
+    }, {signal:this.events.signal});
+    this.worker.onmessage = event => this.accept(event.data);
+    this.worker.onerror = () => fallback("Map layout unavailable. The list is ready.");
+    this.observer = new ResizeObserver(() => this.resize());
+    this.observer.observe(view);
     this.bind();
+    this.resize();
+  }
+
+  destroy() {
+    this.events.abort();
+    if (this.drag && this.view.hasPointerCapture(this.drag.pointerId)) this.view.releasePointerCapture(this.drag.pointerId);
+    this.observer.disconnect();
+    this.worker.terminate();
+    this.points.destroy();
+    cancelAnimationFrame(this.frame);
+    this.layer.replaceChildren();
+    this.view.classList.remove("panning");
+    for (const key of ["points","focused","renderer"]) delete this.view.dataset[key];
+    for (const canvas of [this.field,this.ink,this.marks]) canvas.width = canvas.height = 1;
+  }
+
+  updateProspect(record, group, listNames) {
+    const index = this.index.get(record.id);
+    if (index === undefined) return;
+    const row = this.rows[index];
+    const moved = row[1] !== record.stage;
+    const called = row[2] !== record.called;
+    row[1] = record.stage;
+    row[2] = record.called;
+    if (moved) this.setRows(this.rows,group,listNames,record.id);
+    else if (called && this.filter.called) this.setFilter(this.filter,true);
   }
 
   setRows(rows, group, listNames, moved = null) {
     const previous = moved && this.position(moved);
+    if (this.rows !== rows) this.index = new Map(rows.map((row, i) => [row[0],i]));
     this.rows = rows;
-    this.index = new Map(rows.map((row, i) => [row[0],i]));
-    this.worker?.postMessage({version:++this.version, rows, stages:atlasStages, group, listNames});
+    const points = new Float64Array(rows.length * 3);
+    const labels = [];
+    const labelIndex = new Map();
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      const label = group === "niche" ? row[5] || "Unspecified niche" :
+        group === "location" ? row[6] || "Unspecified location" : listNames[row[7][0]] || "No list";
+      if (!labelIndex.has(label)) {
+        labelIndex.set(label,labels.length);
+        labels.push(label);
+      }
+      points[3*i] = row[0];
+      points[3*i+1] = this.stageIndex.get(row[1]) ?? 0;
+      points[3*i+2] = labelIndex.get(label);
+    }
+    this.worker.postMessage({version:++this.version, points, stages:atlasStages, labels}, [points.buffer]);
     this.transition = previous ? {id:moved, from:previous} : null;
   }
 
   accept(layout) {
     if (layout.version !== this.version) return;
     this.layout = layout;
-    this.setFilter(this.filter);
+    this.setFilter(this.filter,true);
     const transition = this.transition;
     if (transition && !this.motion.matches) {
       this.movement = {...transition, to:this.position(transition.id), start:performance.now()};
@@ -183,16 +236,15 @@ class ProspectAtlas {
     this.refresh();
   }
 
-  setFilter(filter) {
+  setFilter(filter, force = false) {
+    const old = this.filter;
+    if (!force && filter.stage === old.stage && filter.list === old.list && filter.called === old.called && filter.ids === old.ids) return;
     this.filter = filter;
-    if (!this.layout || this.rows.length * 2 !== this.layout.pointPositions.length) return;
-    const {stage, list, called, ids} = filter;
+    if (!this.layout || this.layout.version !== this.version) return;
     this.visible = [];
     this.clusterCounts = new Uint32Array(this.layout.clusters.length);
     for (const [index,row] of this.rows.entries()) {
-      if ((stage && row[1] !== stage) || (list && !row[7].includes(list)) ||
-          (called === "called" && !row[2]) || (called === "uncalled" && row[2]) ||
-          (ids && !ids.has(row[0]))) continue;
+      if (!pointMatches(row,filter)) continue;
       this.visible.push(index);
       this.clusterCounts[this.layout.parent[index]]++;
     }
@@ -261,12 +313,13 @@ class ProspectAtlas {
 
   resize() {
     const width = this.view.clientWidth, height = this.view.clientHeight;
-    if (!width || !height) return;
+    const ratio = Math.min(2,devicePixelRatio || 1);
+    if (!width || !height || (width === this.width && height === this.height && ratio === this.ratio)) return;
     const first = !this.width;
     const fitted = this.camera.x === 0 && this.camera.y === 0 && Math.abs(this.camera.zoom-this.fitZoom()) < .001;
     this.width = width;
     this.height = height;
-    this.ratio = Math.min(2,devicePixelRatio || 1);
+    this.ratio = ratio;
     for (const canvas of [this.field,this.ink,this.marks]) {
       canvas.width = width * this.ratio;
       canvas.height = height * this.ratio;
@@ -276,7 +329,7 @@ class ProspectAtlas {
   }
 
   refresh() {
-    if (!this.frame) this.frame = requestAnimationFrame(time => this.draw(time));
+    if (!this.frame && !document.hidden) this.frame = requestAnimationFrame(time => this.draw(time));
   }
 
   screen(x,y) {
@@ -285,18 +338,20 @@ class ProspectAtlas {
   }
 
   bind() {
+    const signal = this.events.signal;
+    document.addEventListener("visibilitychange", () => this.refresh(), {signal});
     this.view.addEventListener("wheel", event => {
       if (event.target.closest("button") || !this.width) return;
       event.preventDefault();
       const box = this.view.getBoundingClientRect();
       this.zoom(Math.exp(-clamp(event.deltaY,-200,200)*.002),event.clientX-box.left,event.clientY-box.top);
-    }, {passive:false});
+    }, {passive:false,signal});
     this.view.addEventListener("pointerdown", event => {
       if (event.button !== 0 || event.target.closest("button")) return;
       this.flight = null;
-      this.drag = {x:event.clientX,y:event.clientY,distance:0};
+      this.drag = {x:event.clientX,y:event.clientY,distance:0,pointerId:event.pointerId};
       this.view.setPointerCapture(event.pointerId);
-    });
+    }, {signal});
     this.view.addEventListener("pointermove", event => {
       if (!this.drag) return;
       const dx = event.clientX-this.drag.x, dy = event.clientY-this.drag.y;
@@ -307,7 +362,7 @@ class ProspectAtlas {
       this.camera.y -= dy/this.camera.zoom;
       this.view.classList.toggle("panning",this.drag.distance > 4);
       this.refresh();
-    });
+    }, {signal});
     this.view.addEventListener("pointerup", event => {
       if (this.drag && this.drag.distance <= 4) {
         const rect = this.view.getBoundingClientRect();
@@ -315,11 +370,11 @@ class ProspectAtlas {
       }
       this.drag = null;
       this.view.classList.remove("panning");
-    });
+    }, {signal});
     this.view.addEventListener("lostpointercapture", () => {
       this.drag = null;
       this.view.classList.remove("panning");
-    });
+    }, {signal});
     this.view.addEventListener("keydown", event => {
       if (event.target !== this.view) return;
       const shift = 85/this.camera.zoom;
@@ -335,7 +390,7 @@ class ProspectAtlas {
       }
       event.preventDefault();
       this.refresh();
-    });
+    }, {signal});
   }
 
   pick(x,y) {
@@ -370,8 +425,14 @@ class ProspectAtlas {
     const data = new Float32Array(length * 7);
     let cursor = 0;
     const add = (x,y,stage,size) => {
-      data.set([x,y,...this.rgb[stage],size,stage],cursor);
-      cursor += 7;
+      const [r,g,b] = this.rgb[stage];
+      data[cursor++] = x;
+      data[cursor++] = y;
+      data[cursor++] = r;
+      data[cursor++] = g;
+      data[cursor++] = b;
+      data[cursor++] = size;
+      data[cursor++] = stage;
     };
     if (detail) {
       for (const i of this.visible) {
@@ -512,16 +573,12 @@ class ProspectAtlas {
     const used = new Set();
     const positions = this.layout.pointPositions;
     ctx.textAlign = "left";
-    let labelled = 0;
-    for (const i of this.visible) {
+    const draw = (i, selected) => {
       const [x,y] = this.screen(positions[2*i],positions[2*i+1]);
-      if (x < 8 || y < 12 || x > this.width-90 || y > this.height-12) continue;
-      const selected = this.rows[i][0] === this.selected;
-      if (!selected && this.camera.zoom < 3.45) continue;
+      if (x < 8 || y < 12 || x > this.width-90 || y > this.height-12) return;
       const tile = Math.floor(x/125) + ":" + Math.floor(y/20);
-      if (!selected && (used.has(tile) || labelled >= 45)) continue;
+      if (!selected && used.has(tile)) return;
       used.add(tile);
-      labelled++;
       ctx.strokeStyle = "#0b0e1d";
       ctx.lineWidth = 3;
       ctx.fillStyle = selected ? "#ece3ff" : "#c1c9e5";
@@ -529,6 +586,13 @@ class ProspectAtlas {
       ctx.strokeText(name,x+7,y-5);
       ctx.fillText(name,x+7,y-5);
       ctx.lineWidth = 1;
+    };
+    const selected = this.index.get(this.selected);
+    if (selected !== undefined && pointMatches(this.rows[selected],this.filter)) draw(selected,true);
+    if (this.camera.zoom < 3.45) return;
+    for (const i of this.visible) {
+      if (i !== selected) draw(i,false);
+      if (used.size >= 45) break;
     }
   }
 }

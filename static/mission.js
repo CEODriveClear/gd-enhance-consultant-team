@@ -172,6 +172,9 @@ async function renderMissionMap() {
   if ($("#mission").hidden || state?.mode === "locked") return;
   const token = ++missionMapRequest;
   const coverage = $("#mission-coverage");
+  // Navigation and the initial state refresh can request the same map together.
+  await Promise.resolve();
+  if (token !== missionMapRequest || $("#mission").hidden) return;
   try {
     const data = await GDMap.territoryData(missionFilters);
     if (token !== missionMapRequest || $("#mission").hidden) return;
