@@ -21,6 +21,12 @@ function node(tag, content, className) {
   return el;
 }
 
+function icon(name) {
+  const el = node("span", undefined, "icon i-" + name);
+  el.setAttribute("aria-hidden", "true");
+  return el;
+}
+
 function control(label, action) {
   const button = node("button", label, "secondary");
   button.type = "button";
@@ -104,12 +110,28 @@ function navigate() {
   const page = state?.mode !== "locked" && pageNames.includes(target) ? target : "overview";
   for (const view of $$("[data-view]")) view.hidden = page !== view.dataset.view;
   for (const tab of $$("[data-page]")) {
-    if (tab.dataset.page === page) tab.setAttribute("aria-current", "page");
-    else tab.removeAttribute("aria-current");
+    if (tab.dataset.page === page) {
+      tab.setAttribute("aria-current", "page");
+      $("#workspace-page").textContent = tab.textContent.trim();
+    } else tab.removeAttribute("aria-current");
   }
   if (page === "inbox" && contactId) void run(null, () => openThread(contactId));
   if (page === "lists" && state) void run(null, refreshImports);
   document.dispatchEvent(new CustomEvent("gd:navigate", {detail:page}));
+}
+
+function toggleNavigation(open) {
+  $(".sidebar").classList.toggle("nav-open", open);
+  $("#nav-toggle").setAttribute("aria-expanded", String(open));
+}
+
+function searchWorkspace() {
+  if (!state || state.mode === "locked" || $("#prospect-detail").open) return;
+  const focus = () => $("#prospect-search").focus();
+  if ($('[data-view="overview"]').hidden) {
+    window.addEventListener("hashchange", focus, {once:true});
+    location.hash = "overview";
+  } else focus();
 }
 
 function selectedList() {
@@ -153,12 +175,18 @@ function render() {
     `Campaign sends run Monday–Friday, 9 a.m.–5 p.m. in ${state.timezone}. The queue moves after-hours sends to the next window.` :
     "Demo follows your selected times and keeps every message inside this app.";
 
-  const cards = [["sent", "Accepted by sender"], ["opened", "Email opens recorded"], ["replies", "Customer replies"],
-    ["booked", "Appointments booked"], ["paid", "Payments recorded"], ["review", "Needs team review"]];
-  $("#metrics").replaceChildren(...cards.map(([key, label]) => {
+  const cards = [["sent", "Accepted by sender", "send"], ["opened", "Email opens recorded", "mail"],
+    ["replies", "Customer replies", "message-square"], ["booked", "Appointments booked", "calendar-check"],
+    ["paid", "Payments recorded", "circle-dollar-sign"], ["review", "Needs team review", "triangle-alert"]];
+  $("#metrics").replaceChildren(...cards.map(([key, label, glyph]) => {
     const card = node("div", undefined, "metric");
-    const count = key === "opened" && !state.open_tracking ? "Off" : state.totals[key].toLocaleString();
-    card.append(node("strong", count), node("span", label));
+    const value = key === "opened" && !state.open_tracking ? "Off" : state.totals[key].toLocaleString();
+    card.dataset.metric = key;
+    const header = node("div", undefined, "metric-head");
+    const badge = node("span", undefined, "metric-icon");
+    badge.append(icon(glyph));
+    header.append(node("span", label), badge);
+    card.append(header, node("strong", value));
     return card;
   }));
   rows("campaigns", state.campaigns.map(campaign => {
@@ -511,6 +539,22 @@ $("#sign-out").addEventListener("click", event => run(event.currentTarget, async
   await api("/logout", {});
   location.replace("/login");
 }));
+$("#nav-toggle").addEventListener("click", event => toggleNavigation(event.currentTarget.getAttribute("aria-expanded") !== "true"));
+$("#workspace-nav").addEventListener("click", event => {
+  if (event.target.closest("[data-page]")) toggleNavigation(false);
+});
+$("#workspace-search").addEventListener("click", searchWorkspace);
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && $("#nav-toggle").getAttribute("aria-expanded") === "true") {
+    toggleNavigation(false);
+    $("#nav-toggle").focus();
+  }
+  if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey ||
+      event.target.closest("input,textarea,select,[contenteditable]") || !state || state.mode === "locked" ||
+      $("#prospect-detail").open) return;
+  event.preventDefault();
+  searchWorkspace();
+});
 window.addEventListener("hashchange", navigate);
 navigate();
 void run(null, refresh);
