@@ -2,14 +2,14 @@
 
 const $ = (selector, parent = document) => parent.querySelector(selector);
 const $$ = (selector, parent = document) => [...parent.querySelectorAll(selector)];
-const planner = $("#planner");
+const planner = $("#campaign-planner-form");
 const notice = $("#notice");
 const offerKeys = ["outcome", "first_step", "quick_win", "proof", "turnaround", "effort"];
 const pageNames = ["mission", "territory", "overview", "campaigns", "planner", "lists", "leads", "discovery", "inbox", "appointments"];
 const commands = [
-  ["mission", "Mission", "45-day goal and the territory map"],
+  ["mission", "Mission", "Revenue goal and prospect globe"],
   ["territory", "Territory", "United States and Canada"],
-  ["overview", "Prospect map", "Pipeline engagement map"],
+  ["overview", "Prospects", "Pipeline map and prospect list"],
   ["lists", "Customer lists", "Import and review lists"],
   ["leads", "Lead Finder", "Search for businesses"],
   ["discovery", "Email finder", "Public company emails"],
@@ -117,6 +117,8 @@ function channelName(value) {
   return value === "sms" ? "Text" : "Email";
 }
 
+let activeWorkspacePage;
+
 function navigate() {
   const id = location.hash.replace(/^#/, "").split("/")[0];
   const locked = !state || state.mode === "locked";
@@ -131,6 +133,11 @@ function navigate() {
   }
   const side = $(`.sidebar [data-page="${page}"]`);
   if (side) $("#workspace-page").textContent = side.textContent.trim();
+  if (page !== activeWorkspacePage) {
+    window.scrollTo(0, 0);
+    if (page === "mission" && mission) mission.scrollTop = 0;
+    activeWorkspacePage = page;
+  }
   if (page === "inbox" && contactId) void run(null, () => openThread(contactId));
   if (page === "lists" && state) void run(null, refreshImports);
   document.dispatchEvent(new CustomEvent("gd:navigate", {detail:page}));
@@ -251,7 +258,7 @@ function render() {
     card.append(header, node("strong", value));
     return card;
   }));
-  rows("campaigns", state.campaigns.map(campaign => {
+  rows("campaign-rows", state.campaigns.map(campaign => {
     const action = control(campaign.paused ? "Resume" : "Pause", async () => {
       await api("/api/pause", {campaign_id: campaign.id, paused: !campaign.paused});
       await refresh();
@@ -260,7 +267,7 @@ function render() {
     return [campaign.name, channelName(campaign.channel), campaign.paused ? "Paused" : campaignDate(campaign.next_send),
       campaign.sent, campaign.replies, campaign.booked, campaign.issues, campaign.next_batch, action];
   }), 9, "No campaigns yet.");
-  rows("lists", state.lists.map(list => [list.name, list.total, list.email, list.sms]), 4, "No lists imported.");
+  rows("list-rows", state.lists.map(list => [list.name, list.total, list.email, list.sms]), 4, "No lists imported.");
   rows("slots", state.slots.map(slot => [
     campaignDate(slot.starts), slot.booked ? "Booked" : "Available", slot.name || "—",
     slot.booked ? (slot.contact_id ? control("Open conversation", async () => {

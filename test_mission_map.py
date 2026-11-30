@@ -71,6 +71,28 @@ class MissionMapTests(unittest.TestCase):
             self.assertEqual(record["methods"]["email"], {"address": "ava@example.test", "total": 1})
             self.assertEqual((record["city"], record["region_name"]), ("Los Angeles", "California"))
 
+    def test_business_names_and_linked_person_names_agree_across_views(self):
+        with TemporaryDirectory() as temp:
+            desk = make_desk(Path(temp) / "names.sqlite3")
+            import_places(desk, "\n".join([
+                "contact_name,email,business_name,city,state,country,email_opt_in",
+                "Unknown prospect,office@example.test,Blue Iris Dental,Tulsa,OK,US,no",
+                "Dara Chen,dara@example.test,Meridian Health,Tulsa,OK,US,no",
+            ]))
+            filters = {"region": "US-OK", "list_id": 0, "after": 0, "q": "Tulsa"}
+            rows = desk.territory_prospects(filters)["records"]
+            self.assertEqual([(row["display_name"], row["display_kind"]) for row in rows],
+                             [("Blue Iris Dental", "company"), ("Dara Chen", "person")])
+            business, person = rows
+            self.assertEqual(business["methods"]["email"]["address"], "office@example.test")
+            self.assertEqual(desk.prospect(business["id"])["display_name"], "Blue Iris Dental")
+            with desk.db(True) as db:
+                db.execute("UPDATE prospects SET name='Unnamed prospect' WHERE id=?", (person["id"],))
+                db.execute("UPDATE contacts SET name='Dara Chen' WHERE address='dara@example.test'")
+            self.assertEqual(desk.prospect(person["id"])["display_name"], "Dara Chen")
+            found = desk.prospect_map({"q": "Dara Chen", "list_id": 0, "after": 0})["records"]
+            self.assertEqual([row["display_name"] for row in found], ["Dara Chen"])
+
     def test_location_text_is_backfilled_and_revenue_is_not_invented(self):
         with TemporaryDirectory() as temp:
             path = Path(temp) / "goal.sqlite3"

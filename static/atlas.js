@@ -525,7 +525,7 @@ class ProspectAtlas {
       ctx.strokeStyle = "#0b0e1d";
       ctx.lineWidth = 3;
       ctx.fillStyle = selected ? "#ece3ff" : "#c1c9e5";
-      const name = (this.rows[i][3] || this.rows[i][4] || "Unnamed prospect").slice(0,25);
+      const name = this.rows[i][8].slice(0,25);
       ctx.strokeText(name,x+7,y-5);
       ctx.fillText(name,x+7,y-5);
       ctx.lineWidth = 1;
