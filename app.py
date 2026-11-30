@@ -25,6 +25,7 @@ STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/desk.js": ("desk.js", "text/javascript; charset=utf-8"),
+    "/login.js": ("login.js", "text/javascript; charset=utf-8"),
     "/prospect-map.js": ("prospect-map.js", "text/javascript; charset=utf-8"),
     "/sample.csv": ("sample.csv", "text/csv; charset=utf-8"),
 }
@@ -166,10 +167,19 @@ class Handler(BaseHTTPRequestHandler):
             <form class="stack compact" action="/login" method="post">
               <input type="hidden" name="token" value="{token}">
               <label>Username<input name="username" value="admin" autocomplete="username" required></label>
-              <label>Password<input type="password" name="password" autocomplete="current-password" required></label>
+              <div class="password-field">
+                <label for="admin-password">Password</label>
+                <div class="password-entry">
+                  <input id="admin-password" type="password" name="password" autocomplete="current-password"
+                         autocapitalize="none" autocorrect="off" spellcheck="false" required>
+                  <button class="secondary" type="button" id="password-visibility" aria-controls="admin-password"
+                          hidden>Show password</button>
+                </div>
+              </div>
               <button class="primary" type="submit">Sign in</button>
             </form>
-            <a href="/">Back to dashboard</a>""", status,
+            <a href="/">Back to dashboard</a>
+            <script src="/login.js" defer></script>""", status,
             extra={"Set-Cookie": secure_cookie(LOGIN_COOKIE, token, LOGIN_SECONDS, "Strict")},
             classes="public-page login-page panel")
 
