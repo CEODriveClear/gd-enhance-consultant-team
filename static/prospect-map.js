@@ -26,10 +26,15 @@
   const legend = new Map();
   let stage = "";
   let mapView;
+  let atlas;
+  let camera;
+  let selectedProspect;
   let graphDirty = true;
-  let graphRows = [];
-  let graphRequest = 0;
-  let mapRequest = 0;
+  let graphRequest;
+  let listRequest;
+  let listKey;
+  let matchingSearch;
+  let listNames = {};
   let detailRequest = 0;
   let pageCursors = [0];
   let next;
@@ -69,13 +74,19 @@
     if (!overview.hidden) $("#workspace-page").textContent = overviewHeading.textContent;
     panel.setAttribute("aria-label", mapView ? "Prospect stage map" : "Prospect directory");
     $(".map-panel-title h2",panel).textContent = mapView ? "Engagement map" : "Prospect directory";
-    feedback.textContent = mapView ? (graphDirty ? "Loading prospect positions…" : count(graphRows.length) + " mapped prospects") : (unavailable || "Contact details and pipeline stages");
+    feedback.textContent = mapView ? (graphDirty || graphRequest ? "Loading prospect positions…" : count(atlas?.rows.length || 0) + " mapped prospects") : (unavailable || "Contact details and pipeline stages");
     $("#map-mode").replaceChildren(icon(mapView ? "list" : "map"),
       node("span",mapView ? "List view" : "Map view","tool-label"));
     $("#map-mode").setAttribute("aria-pressed",String(!mapView));
     $("#map-mode").disabled = Boolean(unavailable);
     for (const id of ["map-zoom-in","map-zoom-out","map-reset","map-group","map-expand"]) $("#" + id).disabled = !mapView;
-    if (!mapView) expand(false);
+    if (!mapView) {
+      expand(false);
+      releaseAtlas();
+    } else {
+      clearDirectory();
+      prepareAtlas();
+    }
   }
 
   function readView() {
@@ -83,10 +94,60 @@
     setView(!unavailable && (view === "map" || (view !== "list" && !smallScreen.matches)));
   }
 
-  const atlas = new ProspectAtlas(viewport, openDetail, pickStage, message => {
-    unavailable = message;
-    setView(false);
-  });
+  function prepareAtlas() {
+    if (atlas || !state || state.mode === "locked" || overview.hidden) return;
+    const fallback = message => {
+      unavailable = message;
+      setView(false);
+      void refreshList();
+    };
+    try {
+      atlas = new ProspectAtlas(viewport, openDetail, pickStage, fallback);
+      atlas.selected = selectedProspect ?? null;
+      if (camera) atlas.camera = {...camera, zoom:camera.zoom*atlas.fitZoom()};
+      else if (stage) atlas.centerStage(stage);
+      atlas.refresh();
+    } catch (error) {
+      fallback(error.message);
+    }
+  }
+
+  function releaseAtlas() {
+    graphRequest?.abort();
+    graphRequest = null;
+    graphDirty = true;
+    matchingSearch = null;
+    if (!atlas) return;
+    if (atlas.width) camera = {...atlas.camera, zoom:atlas.camera.zoom/atlas.fitZoom()};
+    selectedProspect = atlas.selected;
+    atlas.destroy();
+    atlas = null;
+  }
+
+  function clearDirectory() {
+    if (results.childElementCount > 1) results.replaceChildren(columnLabels);
+    columnLabels.hidden = true;
+  }
+
+  function syncOverview() {
+    if (overview.hidden || !state || state.mode === "locked") {
+      clearTimeout(timer);
+      listRequest?.abort();
+      listRequest = null;
+      releaseAtlas();
+      clearDirectory();
+      if (state?.mode === "locked") {
+        camera = null;
+        selectedProspect = null;
+      }
+      return;
+    }
+    updateLists();
+    readView();
+    void loadGraph();
+    void refreshList();
+  }
+
   readView();
   for (const info of atlasStages) {
     const button = node("button",undefined,"atlas-legend-item");
@@ -105,11 +166,11 @@
     legend.set(info.id,{button,number,fill});
   }
 
-  function pairLists() {
-    return Object.fromEntries(state.lists.map(item => [item.id,item.name]));
-  }
-
   function updateLists() {
+    const names = Object.fromEntries(state.lists.map(item => [item.id,item.name]));
+    if (Object.keys(names).length === Object.keys(listNames).length &&
+        Object.entries(names).every(([id,name]) => name === listNames[id])) return;
+    listNames = names;
     const current = list.value;
     list.replaceChildren(new Option("All lists","0"), ...state.lists.map(item => new Option(item.name,item.id)));
     if ([...list.options].some(option => option.value === current)) list.value = current;
@@ -119,7 +180,8 @@
     stage = stage === value ? "" : value;
     stageSelect.value = stage;
     $("#map-back").hidden = !stage;
-    atlas.centerStage(stage);
+    if (atlas) atlas.centerStage(stage);
+    else camera = null;
     resetPages();
   }
 
@@ -130,50 +192,67 @@
   }
 
   async function loadGraph() {
-    if (!mapView || !state || state.mode === "locked" || overview.hidden || !graphDirty) return;
+    if (!atlas || !graphDirty || graphRequest) return;
     graphDirty = false;
-    const request = ++graphRequest;
-    let rows = [], after = 0, through = 0;
+    const request = new AbortController();
+    graphRequest = request;
+    const rows = [];
+    let after = 0, through = 0;
     try {
       do {
-        const page = await api("/api/prospect-graph",{after,through});
-        if (request !== graphRequest) return;
-        rows = rows.concat(page.points);
+        const page = await api("/api/prospect-graph",{after,through},{signal:request.signal});
+        if (request.signal.aborted) return;
+        rows.push(...page.points);
         through = page.through;
         after = page.next;
-        if (mapView) feedback.textContent = "Loading map · " + count(rows.length) + " prospects";
+        feedback.textContent = "Loading map · " + count(rows.length) + " prospects";
       } while (after);
-      graphRows = rows;
-      atlas.setRows(rows,group.value,pairLists());
       group.options[1].disabled = !rows.some(row => row[5]);
       group.options[2].disabled = !rows.some(row => row[6]);
-      if (mapView) feedback.textContent = count(rows.length) + " mapped prospects";
+      if (group.selectedOptions[0].disabled) group.value = "list";
+      atlas.setRows(rows,group.value,listNames);
+      feedback.textContent = count(rows.length) + " mapped prospects";
     } catch (error) {
-      if (request !== graphRequest) return;
-      graphDirty = true;
+      if (request.signal.aborted) return;
       setView(false);
       feedback.textContent = error.message;
+      void refreshList();
+    } finally {
+      if (request === graphRequest) {
+        graphRequest = null;
+        if (graphDirty) void loadGraph();
+      }
     }
   }
 
   async function refreshList() {
     if (!state || state.mode === "locked" || overview.hidden) return;
-    const request = ++mapRequest;
     const filter = {list_id:Number(list.value),called:calls.value,q:search.value.trim(),stage,after:pageCursors.at(-1)};
+    const key = JSON.stringify([mapView,filter]);
+    if (listRequest && !listRequest.signal.aborted && key === listKey) return;
+    listRequest?.abort();
+    const request = new AbortController();
+    listRequest = request;
+    listKey = key;
+    const cachedIds = matchingSearch?.query === filter.q ? matchingSearch.ids : null;
     try {
       const [response, matches] = await Promise.all([
-        api("/api/prospects",filter),
-        mapView && filter.q ? api("/api/prospect-graph",{q:filter.q}) : null,
+        api("/api/prospects",filter,{signal:request.signal}),
+        atlas && filter.q && !cachedIds ? api("/api/prospect-graph",{q:filter.q},{signal:request.signal}) : null,
       ]);
-      if (request !== mapRequest) return;
-      if (mapView) atlas.setFilter({stage,list:filter.list_id,called:filter.called,ids:matches && new Set(matches.ids)});
-      if (mapView && focusSearch && filter.q && response.records[0]) {
+      if (request.signal.aborted) return;
+      const ids = matches ? new Set(matches.ids) : cachedIds;
+      if (matches) matchingSearch = {query:filter.q,ids};
+      atlas?.setFilter({stage:filter.stage,list:filter.list_id,called:filter.called,ids});
+      if (atlas && focusSearch && filter.q && response.records[0]) {
         atlas.focus(response.records[0].id);
         focusSearch = false;
       }
       renderList(response);
     } catch (error) {
-      if (request === mapRequest) $("#prospect-summary").textContent = error.message;
+      if (!request.signal.aborted) $(mapView ? "#atlas-feedback" : "#prospect-summary").textContent = error.message;
+    } finally {
+      if (request === listRequest) listRequest = null;
     }
   }
 
@@ -241,7 +320,7 @@
     const chevron = icon("chevron-right");
     chevron.classList.add("prospect-chevron");
     button.append(identity,methods,location,details,chevron);
-    button.addEventListener("click",() => { atlas.selected = record.id; atlas.refresh(); void openDetail(record.id,button); });
+    button.addEventListener("click",() => { selectedProspect = record.id; void openDetail(record.id,button); });
     return button;
   }
 
@@ -255,7 +334,7 @@
       button.setAttribute("aria-pressed",String(stage === branch.id));
       button.setAttribute("aria-label","Filter " + branch.label + ", " + count(branch.total) + " prospects");
     }
-    atlas.setCounts(result.stages,stage,false);
+    atlas?.setCounts(result.stages,stage,false);
     const engaged = ["engaged","qualified","booked","won"].reduce((n,key) => n+(totals[key] || 0),0);
     const booked = totals.booked || 0;
     $("#count-prospects").textContent = count(result.total);
@@ -285,6 +364,7 @@
       icon("arrow-up-right"));
     $("#prospect-heading").textContent = stage ? stageLabels[stage] : "All prospects";
     $("#map-selection").textContent = stage ? stageLabels[stage] + " selected" : "All stages";
+    if (mapView) return;
     const matched = count(result.matched) + (result.matched === 1 ? " prospect" : " prospects");
     $("#prospect-summary").textContent = result.matched > result.records.length ? count(result.records.length) + " shown · " + matched : matched;
     columnLabels.hidden = !result.records.length;
@@ -392,7 +472,7 @@
       event.preventDefault();
       const button = event.submitter || form.querySelector('button[type="submit"]');
       if (!detail || button.disabled) return;
-      const {id,stage:previousStage} = detail;
+      const {id} = detail;
       button.disabled = true;
       try {
         const updated = await api(path,{prospect_id:id,...values(form.elements)});
@@ -401,8 +481,9 @@
           displayDetail(updated);
           detailMessage(success);
         }
-        graphRows = graphRows.map(row => row[0] === id ? [id,updated.stage,updated.called,...row.slice(3)] : row);
-        atlas.setRows(graphRows,group.value,pairLists(),previousStage !== updated.stage ? id : null);
+        atlas?.updateProspect(updated,group.value,listNames);
+        if (graphRequest) graphDirty = true;
+        listRequest?.abort();
         void refreshList();
         document.dispatchEvent(new CustomEvent("gd:prospect-updated"));
       } catch (error) {
@@ -435,24 +516,22 @@
     calls.value = calls.value === "uncalled" ? "" : "uncalled";
     resetPages();
   });
-  group.addEventListener("change",() => atlas.setRows(graphRows,group.value,pairLists()));
+  group.addEventListener("change",() => { if (atlas?.rows.length) atlas.setRows(atlas.rows,group.value,listNames); });
   $("#map-mode").addEventListener("click",() => {
     const hash = mapView ? "#overview/list" : "#overview/map";
     if (location.hash !== hash) location.hash = hash;
-    else { readView(); void loadGraph(); void refreshList(); }
+    else syncOverview();
   });
   smallScreen.addEventListener("change", () => {
     if (overview.hidden || location.hash.includes("/")) return;
-    readView();
-    void loadGraph();
-    void refreshList();
+    syncOverview();
   });
   $("#map-expand").addEventListener("click",() => expand(!surface.classList.contains("expanded")));
   $("#map-refresh").addEventListener("click",event => run(event.currentTarget,refresh));
   $("#map-back").addEventListener("click",() => pickStage(""));
   $("#map-reset").addEventListener("click",() => pickStage(""));
-  $("#map-zoom-in").addEventListener("click",() => atlas.zoom(1.32));
-  $("#map-zoom-out").addEventListener("click",() => atlas.zoom(1/1.32));
+  $("#map-zoom-in").addEventListener("click",() => atlas?.zoom(1.32));
+  $("#map-zoom-out").addEventListener("click",() => atlas?.zoom(1/1.32));
   $("#prospect-next").addEventListener("click",() => {
     if (next) { pageCursors.push(next); next = null; void refreshList(); }
   });
@@ -477,13 +556,12 @@
   });
   document.addEventListener("gd:navigate",event => {
     if (modal.open && detailPage !== event.detail) modal.close();
-    if (event.detail === "overview") { readView(); void loadGraph(); void refreshList(); }
+    syncOverview();
   });
   document.addEventListener("gd:refresh",() => {
-    graphDirty = true;
-    updateLists();
-    void loadGraph();
-    void refreshList();
+    if (atlas?.rows.length || !graphRequest) graphDirty = true;
+    matchingSearch = null;
+    syncOverview();
   });
-  if (state) { updateLists(); void loadGraph(); void refreshList(); }
+  if (state) syncOverview();
 })();
