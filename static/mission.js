@@ -4,7 +4,9 @@ const RING = 2 * Math.PI * 52;
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 let paintedMission = false;
 let countFrame = 0;
-let particleFrame = 0;
+const missionFilters = {list_id: 0, q: "", niche: "", called: "", stage: ""};
+let missionMapRequest = 0;
+let missionCity = null;
 
 function money(cents, digits = true) {
   const value = Math.trunc(Number(cents) || 0);
@@ -43,7 +45,7 @@ function animateFigure(element, cents, digits) {
   }
   const started = performance.now();
   const tick = now => {
-    const progress = Math.min(1, (now - started) / 1300);
+    const progress = Math.min(1, (now - started) / 600);
     const eased = 1 - (1 - progress) ** 3;
     element.textContent = money(Math.round(cents * eased), digits);
     if (progress < 1) countFrame = requestAnimationFrame(tick);
@@ -55,10 +57,13 @@ function renderMission(animate) {
   const mission = state?.mission;
   if (!mission || $("#mission").hidden) return;
   const goalDigits = mission.target_cents % 100 !== 0;
+  const goal = money(mission.target_cents, goalDigits);
+  const amountWidth = [...goal].reduce((width, character) => width + (/[,.]/.test(character) ? .27 : .59), .16);
+  $(".mission-figure").style.setProperty("--amount-width", amountWidth.toFixed(2));
   if (animate) animateFigure($("#mission-title"), mission.target_cents, goalDigits);
   else {
     cancelAnimationFrame(countFrame);
-    $("#mission-title").textContent = money(mission.target_cents, goalDigits);
+    $("#mission-title").textContent = goal;
   }
   $("#mission-window").textContent = `${mission.day_count} day${mission.day_count === 1 ? "" : "s"}`;
   const ratio = mission.target_cents ? Math.max(0, Math.min(1, mission.revenue_cents / mission.target_cents)) : 0;
@@ -79,9 +84,9 @@ function renderMission(animate) {
       : `Day ${Math.max(dayNumber, 1)} of ${mission.day_count}`;
   $("#mission-kicker").textContent = `${state.business} · ends ${formatDay(mission.end_date)}`;
   const source = {
-    none: "No USD payments recorded. Enter a figure if this revenue lives outside the CRM.",
+    none: "No USD payments recorded yet.",
     payments: `From ${mission.payment_count.toLocaleString()} recorded USD payment${mission.payment_count === 1 ? "" : "s"}.`,
-    manual: "Entered manually. Switch back to recorded payments anytime.",
+    manual: "Manually recorded revenue.",
   }[mission.revenue_source];
   const other = mission.other_payment_count
     ? ` ${mission.other_payment_count.toLocaleString()} payment${mission.other_payment_count === 1 ? "" : "s"} in other currencies ${mission.other_payment_count === 1 ? "is" : "are"} not included.`
@@ -109,21 +114,95 @@ function kpi(label, value) {
   return card;
 }
 
+function missionCityKey(city) {
+  return city ? city.region + ":" + city.city : "";
+}
+
+function selectMissionCity(city) {
+  missionCity = city;
+  tooltip.hidden = true;
+  const locationCard = $("#mission-location");
+  locationCard.hidden = !city;
+  if (city) {
+    const region = city.region.split("-").at(-1);
+    $("#mission-location-name").textContent = `${city.city}, ${region}`;
+    $("#mission-location-count").textContent = `${city.total.toLocaleString()} ${city.total === 1 ? "prospect" : "prospects"}`;
+    $("#mission-location-link").href = "#territory/" + city.region;
+  }
+  for (const button of $$("#mission-hotspots button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.city === missionCityKey(city)));
+  }
+}
+
+function showGlobeError(error) {
+  const message = $("#mission-globe-error");
+  message.textContent = error.message;
+  message.hidden = false;
+}
+
+function mountMissionGlobe() {
+  try {
+    return GDMissionGlobe.mount($("#mission-globe"), {
+      onSelect: selectMissionCity,
+      onHover(city, event) {
+        if (!city || !event) {
+          tooltip.hidden = true;
+          return;
+        }
+        placeTooltip(event, city.city, `${city.total.toLocaleString()} ${city.total === 1 ? "prospect" : "prospects"}`);
+      },
+      onSpin(spinning) { $("#mission-spin").setAttribute("aria-pressed", String(spinning)); },
+      onError: showGlobeError,
+    });
+  } catch (error) {
+    showGlobeError(error);
+    for (const button of $$(".mission-globe-controls button")) button.disabled = true;
+    return null;
+  }
+}
+
+const missionGlobe = mountMissionGlobe();
+
+$("#mission-spin").addEventListener("click", () => missionGlobe.toggleSpin());
+$("#mission-zoom-in").addEventListener("click", () => missionGlobe.zoom(1));
+$("#mission-zoom-out").addEventListener("click", () => missionGlobe.zoom(-1));
+$("#mission-globe-reset").addEventListener("click", () => missionGlobe.reset());
+
 async function renderMissionMap() {
   if ($("#mission").hidden || state?.mode === "locked") return;
-  const svg = $("#mission-svg");
+  const token = ++missionMapRequest;
+  const coverage = $("#mission-coverage");
   try {
-    await GDMap.mountAtlas(svg);
-    const data = await GDMap.territoryData({list_id: 0, q: "", niche: "", called: "", stage: ""}, false);
-    GDMap.paintMap(svg, data, {});
-    const countries = data.regions.filter(region => region.country === "CA").reduce((sum, region) => sum + region.total, 0);
+    const data = await GDMap.territoryData(missionFilters);
+    if (token !== missionMapRequest || $("#mission").hidden) return;
+    const cities = data.cities.filter(city => Number.isFinite(city.lon) && Number.isFinite(city.lat));
+    const plotted = cities.reduce((sum, city) => sum + city.total, 0);
     $("#mission-kpis").replaceChildren(
-      kpi("On the map", data.located.toLocaleString()),
+      kpi("Prospects", data.total.toLocaleString()),
+      kpi("Plotted", plotted.toLocaleString()),
       kpi("Areas", data.regions.length.toLocaleString()),
-      kpi("Canada", countries.toLocaleString()),
     );
+    missionGlobe?.setData({cities});
+    const hotspots = $("#mission-hotspots");
+    hotspots.replaceChildren(...cities.slice(0, 4).map(city => {
+      const button = node("button", city.city);
+      button.type = "button";
+      button.dataset.city = missionCityKey(city);
+      button.append(node("span", city.total.toLocaleString()));
+      button.addEventListener("click", () => {
+        selectMissionCity(city);
+        missionGlobe?.focus(city.lon, city.lat);
+      });
+      return button;
+    }));
+    hotspots.hidden = cities.length === 0;
+    selectMissionCity(cities.find(city => missionCityKey(city) === missionCityKey(missionCity)) || null);
+    const remaining = data.total - plotted;
+    coverage.textContent = cities.length
+      ? `${cities.length.toLocaleString()} ${cities.length === 1 ? "city" : "cities"} plotted${remaining ? " · " + remaining.toLocaleString() + " without a plotted city" : ""}`
+      : data.total ? "No prospects have a city we can plot." : "Add prospects with cities to plot them on the globe.";
   } catch (error) {
-    $("#mission-kpis").replaceChildren(kpi("Map", error.message));
+    if (token === missionMapRequest) coverage.textContent = error.message;
   }
 }
 
@@ -140,47 +219,6 @@ function openGoalSettings() {
   $("#mission-form-error").hidden = true;
   $("#mission-settings").showModal();
 }
-
-function startParticles() {
-  const canvas = $("#mission-particles");
-  if (reducedMotion || canvas.dataset.live === "1") return;
-  canvas.dataset.live = "1";
-  const context = canvas.getContext("2d");
-  const dots = Array.from({length: 42}, () => ({
-    x: Math.random(), y: Math.random(), r: 0.6 + Math.random() * 1.6,
-    v: 0.00008 + Math.random() * 0.00018, a: 0.15 + Math.random() * 0.35,
-  }));
-  const draw = () => {
-    particleFrame = requestAnimationFrame(draw);
-    if (document.hidden || $("#mission").hidden) return;
-    const width = canvas.clientWidth;
-    const height = canvas.clientHeight;
-    if (canvas.width !== width || canvas.height !== height) {
-      canvas.width = width;
-      canvas.height = height;
-    }
-    context.clearRect(0, 0, width, height);
-    for (const dot of dots) {
-      dot.y -= dot.v;
-      if (dot.y < 0) dot.y = 1;
-      context.beginPath();
-      context.fillStyle = `rgba(214, 196, 255, ${dot.a})`;
-      context.arc(dot.x * width, dot.y * height, dot.r, 0, Math.PI * 2);
-      context.fill();
-    }
-  };
-  particleFrame = requestAnimationFrame(draw);
-}
-
-GDMap.bindMap($("#mission-svg"), {
-  move(path, event) {
-    const cached = territoryCache.get(JSON.stringify({list_id: 0, q: "", niche: "", called: "", stage: ""}));
-    const info = cached?.regions?.find(region => region.id === path.dataset.id);
-    const total = info?.total || 0;
-    placeTooltip(event, path.dataset.name, total ? `${total.toLocaleString()} prospects` : "No prospects yet");
-  },
-  select(id) { location.hash = "territory/" + id; },
-});
 
 for (const button of $$(".js-goal-settings")) button.addEventListener("click", openGoalSettings);
 $("#mission-settings-close").addEventListener("click", () => $("#mission-settings").close());
@@ -214,15 +252,16 @@ $("#mission-form").addEventListener("submit", async event => {
 });
 
 document.addEventListener("gd:navigate", event => {
-  if (event.detail !== "mission") {
+  const active = event.detail === "mission";
+  missionGlobe?.setActive(active);
+  if (!active) {
+    missionMapRequest += 1;
     tooltip.hidden = true;
     return;
   }
-  const firstPaint = !paintedMission;
+  renderMission(!paintedMission);
   paintedMission = true;
-  renderMission(firstPaint);
   void renderMissionMap();
-  startParticles();
 });
 document.addEventListener("gd:refresh", () => {
   if ($("#mission").hidden) return;
@@ -230,9 +269,9 @@ document.addEventListener("gd:refresh", () => {
   void renderMissionMap();
 });
 
-if (typeof state !== "undefined" && state?.mode !== "locked" && !$("#mission").hidden) {
-  paintedMission = false;
+if (state?.mode !== "locked" && !$("#mission").hidden) {
+  paintedMission = true;
+  missionGlobe?.setActive(true);
   renderMission(true);
   void renderMissionMap();
-  startParticles();
 }

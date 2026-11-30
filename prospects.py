@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 
-from geography import city_point, region_name
+from geography import city_coordinates, city_point, region_name
 
 STAGES = {
     "new": "New",
@@ -146,22 +146,41 @@ def snapshot(db, list_id, search, call_filter, stage, after):
     ]
     rows = [dict(row) for row in db.execute(
         sql + f"""
-        SELECT page.*,
+        SELECT page.*, COALESCE(pp.city,'') AS city, COALESCE(pp.region,'') AS region,
+          COALESCE(pp.location,'') AS location, COALESCE(pp.niche,'') AS niche,
           (SELECT e.value FROM prospect_events e WHERE e.prospect_id=page.id AND e.kind='call'
            ORDER BY e.created DESC,e.id DESC LIMIT 1) AS last_outcome
         FROM (
           SELECT * FROM base WHERE {call_predicate} AND id>? AND (?='' OR stage=?)
           ORDER BY id LIMIT ?
-        ) page ORDER BY page.id
+        ) page LEFT JOIN prospect_profiles pp ON pp.prospect_id=page.id ORDER BY page.id
         """,
         (*params, after, stage, stage, PAGE_SIZE + 1),
     )]
+    page = rows[:PAGE_SIZE]
+    if page:
+        placeholders = ",".join("?" for _ in page)
+        addresses = defaultdict(dict)
+        for row in db.execute(f"""
+            WITH methods AS (
+                SELECT pc.prospect_id,c.channel,c.address,
+                       ROW_NUMBER() OVER (PARTITION BY pc.prospect_id,c.channel ORDER BY c.suppressed,c.id) AS position,
+                       COUNT(*) OVER (PARTITION BY pc.prospect_id,c.channel) AS total
+                FROM prospect_channels pc JOIN contacts c ON c.id=pc.contact_id
+                WHERE pc.prospect_id IN ({placeholders})
+            ) SELECT prospect_id,channel,address,total FROM methods WHERE position=1
+            """, [row["id"] for row in page],
+        ):
+            addresses[row["prospect_id"]][row["channel"]] = {"address": row["address"], "total": row["total"]}
+        for row in page:
+            row["methods"] = addresses[row["id"]]
+            row["region_name"] = region_name(row["region"])
     return {
         "stages": branches,
         "total": sum(x["total"] for x in branches),
         "called": sum(x["called"] for x in branches),
         "matched": counts[stage]["total"] if stage in counts else 0 if stage else sum(x["total"] for x in branches),
-        "records": rows[:PAGE_SIZE],
+        "records": page,
         "next": rows[PAGE_SIZE-1]["id"] if len(rows) > PAGE_SIZE else None,
     }
 
@@ -289,10 +308,13 @@ def territory(db, list_id, search, niche, call_filter, stage):
         """,
         (*params, stage, stage),
     ):
-        point = city_point(row["region"], row["city"])
+        coordinates = city_coordinates(row["region"], row["city"])
+        point = city_point(row["region"], row["city"], coordinates) if coordinates else None
         cities.append({
             "region": row["region"], "city": row["city"], "total": row["total"],
             "x": point[0] if point else None, "y": point[1] if point else None,
+            "lon": coordinates[0] if coordinates else None,
+            "lat": coordinates[1] if coordinates else None,
         })
     niches = [row["niche"] for row in db.execute(
         """SELECT niche FROM prospect_profiles WHERE niche!=''
