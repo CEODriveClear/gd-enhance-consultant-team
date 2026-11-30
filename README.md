@@ -15,16 +15,16 @@ Open [http://127.0.0.1:8765](http://127.0.0.1:8765). Python 3.11 or later is req
 
 1. Open **Customer lists** and select **Import sample list**.
 2. Under **Appointments**, add one or two future slots.
-3. Open **Campaign planner**, choose Email or Text, and select **Use sample offer**. Click **Preview send times**, then review and queue. Leave the initial send time blank if you want to see the demo appear immediately.
+3. Open **Campaigns → New campaign**. Choose Email or SMS and the sample list. In **Sequence → Offer facts and template**, select **Load sample offer**. Enable **Use AI to route and answer eligible replies** under **Schedule** to try the demo replies. Choose **Review campaign**, preview a contact, and queue it. Leave the first send blank to send immediately in demo mode.
 4. Open a conversation in **Inbox** and simulate the response “Send me the details,” followed by “Can I book a time?” Refresh after each reply and open the booking link to reserve a slot.
 5. Try “Can you send proof?” on an offer without proof to see it go to team review. Try “STOP” to opt out of that channel. You can also simulate an email open or a payment.
 6. Open **Email finder** to scan the public HTTPS websites you enter. Website scans make real network requests. Demo email, SMS, replies, payments, and open events are simulated.
 
 To import your own list, download the template. Upload UTF-8 CSV files up to 250 MB each. The dashboard shows records checked, contact channels processed, and up to 25 example issues. The app commits progress in batches and resumes a pending import after restart. If a malformed file stops partway through, completed batches stay in the list. Correct an import marked Needs review before using its partial results. Multiple files with the same list name merge into that list.
 
-For large lists, set the recipient batch size and preview the eligible count. A campaign can queue up to 1,000 opted-in recipients per batch. After launch, use the **Next batch ID** from the **Campaigns** page to continue from where that batch ended without restarting at the first contact.
+Campaign drafts are shared between workspace users. In **Sequences**, choose a list and optional pipeline stage, compose up to five email or three SMS follow-ups, and use **Review campaign** to see eligible recipients, personalized messages, and scheduled times. A/B campaigns split the first message across eligible contacts and share later steps. The report shows variant and sequence results. To reach a larger list, choose **Prepare next batch** in the report. Batches include up to 1,000 contacts.
 
-Keep channel-specific opt-ins and retain dated consent records outside the app. A row requires a consent source and date if either channel is opted in. The app deduplicates normalized addresses by channel and preserves suppressions through re-import. The live database is separate from the demo database.
+Each channel needs its own opt-in. Include the dated consent source when importing an opted-in contact, or use **Record permission** on a prospect’s contact method. The app deduplicates normalized addresses by channel and preserves suppressions through re-import. The live database is separate from the demo database.
 
 ## Run and edit on a Mac
 
@@ -94,12 +94,12 @@ Use provider accounts that you control. Copy `.env.example` to `.env`, set `APP_
 
 | Capability | Provider setup |
 | --- | --- |
-| SMS | Add a two-way number to your Twilio Messaging Service and complete the applicable sender registration. Enable **Advanced Opt-Out**. Set the inbound message integration to POST to `PUBLIC_URL/webhooks/twilio`. Use that exact public URL when configuring the service. |
-| Email | Verify your Postmark sender. Create a broadcast stream with Postmark-managed unsubscribes and an inbound stream or inbound email address for `EMAIL_REPLY_TO`. Configure JSON webhooks at `/webhooks/postmark/inbound` and `/webhooks/postmark/events` with Basic Auth username `postmark` and the password from `POSTMARK_WEBHOOK_PASSWORD`. Enable subscription changes on the broadcast stream. Optional open tracking also requires the open event webhook and `TRACK_EMAIL_OPENS=true`. |
-| AI classification | Set `OPENAI_API_KEY` and a Responses API model that supports Structured Outputs. The model classifies customer replies. The app builds answers from your approved offer, business information, and booking availability. Templates and manual replies still work without a model key. |
+| SMS | Add a two-way number to your Twilio Messaging Service and complete the applicable sender registration. Enable **Advanced Opt-Out**. Set the inbound integration to POST to `PUBLIC_URL/webhooks/twilio`. The CRM includes a signed status callback URL in each campaign send. |
+| Email | Verify your Postmark sender. Use a broadcast stream with Postmark-managed unsubscribes and an inbound address for `EMAIL_REPLY_TO`. Configure JSON webhooks at `/webhooks/postmark/inbound` and `/webhooks/postmark/events` with Basic Auth username `postmark` and `POSTMARK_WEBHOOK_PASSWORD`. Enable delivery and subscription changes on the broadcast stream. To track opens or clicks, also enable the matching webhook and `TRACK_EMAIL_OPENS` or `TRACK_EMAIL_CLICKS`. |
+| AI drafting and reply handling | Set `OPENAI_API_KEY` and a Responses API model that supports Structured Outputs. The sequence editor generates editable copy from your brief and offer facts. If you enable reply automation for a campaign, the app classifies replies and builds answers from approved facts and booking availability. |
 | Payments | Use a fixed Stripe Payment Link for an agreed service and fill in its URL, `plink_…` identifier and signing secret. Subscribe the endpoint `/webhooks/stripe` to `checkout.session.completed` and `checkout.session.async_payment_succeeded`. Enable automatic payment links per campaign only if that specific link is appropriate. |
 
-Run live tests to addresses and numbers you control before using customer lists. Verify outbound acceptance, inbound replies, channel opt-outs, and payment attribution in the relevant provider consoles. The dashboard’s accepted count records provider acceptance. Email opens are approximate signals. Campaign pause holds unsent outreach. If provider acceptance is uncertain, check the provider log before deciding whether to resend.
+Use **Campaigns → Sender setup** to check which services are configured. Use **Send a test** with a destination you control before launching. The report distinguishes provider acceptance from confirmed delivery. Email opens are approximate signals. Pause holds pending outreach and cancel skips the remaining queue. Verify uncertain sends in the provider log before trying again.
 
 Customer lists, conversations, and campaign facts are stored in SQLite on the host. Back up the live database using SQLite’s backup function or while the app is stopped. A single team-admin workspace is included. Keep the database and `.env` private.
 

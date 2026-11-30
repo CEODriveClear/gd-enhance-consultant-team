@@ -16,6 +16,7 @@ from datetime import datetime
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 import uuid
 
+from campaigns import Campaigns
 from discovery import DiscoveryError, discover, target
 from desk import Desk, Invalid, ROOT, address_for, field, load_settings, number, now, read_date
 from lead_finder import LeadFinder
@@ -29,6 +30,8 @@ STATIC = {
     "/workspace-icons.woff2": ("workspace-icons.woff2", "font/woff2"),
     "/orbit.js": ("orbit.js", "text/javascript; charset=utf-8"),
     "/desk.js": ("desk.js", "text/javascript; charset=utf-8"),
+    "/campaigns.js": ("campaigns.js", "text/javascript; charset=utf-8"),
+    "/campaigns.css": ("campaigns.css", "text/css; charset=utf-8"),
     "/login.js": ("login.js", "text/javascript; charset=utf-8"),
     "/prospect-map.js": ("prospect-map.js", "text/javascript; charset=utf-8"),
     "/atlas.js": ("atlas.js", "text/javascript; charset=utf-8"),
@@ -273,6 +276,15 @@ class Handler(BaseHTTPRequestHandler):
                     self.asset(path)
                 elif path == "/api/import-jobs":
                     self.output(200, {"jobs": self.desk.import_jobs()})
+                elif path == "/api/campaigns/drafts":
+                    self.output(200, self.server.campaigns.drafts())
+                elif (draft_path := re.fullmatch(r"/api/campaigns/drafts/([0-9]{1,16})", path)):
+                    self.output(200, self.server.campaigns.draft(int(draft_path[1])))
+                elif (campaign_path := re.fullmatch(r"/api/campaigns/([0-9]{1,16})", path)):
+                    cursor = parse_qs(urlsplit(self.path).query, max_num_fields=10).get("before", ["0"])[0]
+                    if not re.fullmatch(r"[0-9]{1,16}", cursor):
+                        raise Invalid("Choose a valid activity page.")
+                    self.output(200, self.server.campaigns.report(int(campaign_path[1]), int(cursor)))
                 elif path == "/api/lead-finder":
                     self.output(200, self.server.leads.configuration())
                 elif (lead_path := re.fullmatch(r"/api/lead-finder/([0-9]{1,16})(/export)?", path)):
@@ -351,6 +363,8 @@ class Handler(BaseHTTPRequestHandler):
             result = desk.prospect_stage(data)
         elif path == "/api/prospects/call":
             result = desk.prospect_call(data)
+        elif path == "/api/prospects/permission":
+            result = desk.prospect_permission(data)
         elif path == "/api/territory":
             result = desk.territory(data)
         elif path == "/api/territory/prospects":
@@ -361,6 +375,21 @@ class Handler(BaseHTTPRequestHandler):
             result = desk.import_csv(data)
         elif path == "/api/batch":
             result = desk.recipient_batch(data)
+        elif path == "/api/campaigns/suggest":
+            if not self.server.campaign_ai_limit.acquire(blocking=False):
+                raise Rejected(429, "A draft is being generated. Try again in a moment.")
+            try:
+                result = self.server.campaigns.suggest(data)
+            finally:
+                self.server.campaign_ai_limit.release()
+        elif path.startswith("/api/campaigns/"):
+            campaigns = self.server.campaigns
+            action = {"draft": campaigns.save_draft, "delete-draft": campaigns.delete_draft,
+                      "preview": campaigns.preview, "test": campaigns.test_send,
+                      "launch": campaigns.launch, "cancel": campaigns.cancel}.get(path.rsplit("/", 1)[-1])
+            if action is None:
+                raise Rejected(404, "Action not found.")
+            result = action(data)
         elif path == "/api/discover":
             urls = target(field(data, "websites", 3000))
             if not self.server.discovery_limit.acquire(blocking=False):
@@ -495,10 +524,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def webhook(self, path):
         s, desk = self.settings, self.desk
-        if path == "/webhooks/twilio" and s.sms_ready:
+        if path in ("/webhooks/twilio", "/webhooks/twilio/status") and s.sms_ready:
             form = self.read_body("application/x-www-form-urlencoded", 65_536).decode()
             data = parse_qs(form, keep_blank_values=True, max_num_fields=400)
-            signature = twilio_signature(s.base_url + path, data, s.twilio_token)
+            signature = twilio_signature(s.base_url + self.path, data, s.twilio_token)
             if not match_secret(self.headers.get("X-Twilio-Signature", ""), signature):
                 raise Rejected(403, "Twilio signature did not match.")
             values = {key: items[0] for key, items in data.items()}
@@ -507,8 +536,19 @@ class Handler(BaseHTTPRequestHandler):
             reported_service = field(values, "MessagingServiceSid", 50, False)
             if reported_service and reported_service != s.twilio_service:
                 raise Rejected(403, "Messaging service did not match.")
-            desk.receive("sms", address_for("sms", field(values, "From", 40)), values.get("Body", "")[:4000],
-                         "sms:" + field(values, "MessageSid", 80), values.get("OptOutType", ""))
+            if path.endswith("/status"):
+                status = values.get("MessageStatus") or values.get("SmsStatus", "")
+                if status in ("delivered", "undelivered", "failed"):
+                    cursor = parse_qs(urlsplit(self.path).query, max_num_fields=5).get("id", [""])[0]
+                    code = values.get("ErrorCode", "")
+                    detail = f"Twilio error {code}" if re.fullmatch(r"[0-9]{1,8}", code) else ""
+                    desk.delivery_event("sms", field(values, "MessageSid", 80),
+                                        address_for("sms", field(values, "To", 40)),
+                                        "delivered" if status == "delivered" else "failed", detail,
+                                        local_id=int(cursor) if re.fullmatch(r"[0-9]{1,16}", cursor) else 0)
+            else:
+                desk.receive("sms", address_for("sms", field(values, "From", 40)), values.get("Body", "")[:4000],
+                             "sms:" + field(values, "MessageSid", 80), values.get("OptOutType", ""))
             self.output(200, "<Response/>", "application/xml")
         elif path in ("/webhooks/postmark/inbound", "/webhooks/postmark/events") and s.email_ready:
             self.authorize(basic("postmark", s.postmark_secret))
@@ -516,18 +556,46 @@ class Handler(BaseHTTPRequestHandler):
             if path.endswith("/inbound"):
                 self.postmark_inbound(data)
             elif data.get("MessageStream") == s.email_stream:
-                if data.get("RecordType") == "Open" and s.track_opens:
-                    desk.record_open(field(data, "MessageID", 80))
-                elif data.get("RecordType") == "SubscriptionChange" and data.get("SuppressSending") is True:
-                    address = address_for("email", field(data, "Recipient", 254))
-                    with desk.db(True) as db:
-                        desk.suppress(db, "email", address)
+                self.postmark_event(data)
             self.output(200, {"ok": True})
         elif path == "/webhooks/stripe" and s.payments_ready:
             self.stripe_event()
             self.output(200, {"ok": True})
         else:
             raise Rejected(404, "Webhook is unavailable.")
+
+    def postmark_event(self, data):
+        s = self.settings
+        kind = data.get("RecordType")
+        event = ""
+        detail, suppress = "", False
+        if kind == "Delivery":
+            event = "delivered"
+        elif kind == "Open" and s.track_opens:
+            event = "open"
+        elif kind == "Click" and s.track_clicks:
+            event = "click"
+        elif kind == "Bounce":
+            event, detail = "bounced", "Email bounced"
+            suppress = data.get("Inactive") is True or data.get("Type") == "HardBounce"
+        elif kind == "SpamComplaint":
+            event, detail, suppress = "bounced", "Spam complaint", True
+        elif kind == "SubscriptionChange" and data.get("SuppressSending") is True:
+            reason = data.get("SuppressionReason")
+            if reason in ("SpamComplaint", "HardBounce"):
+                event, detail = "bounced", "Spam complaint" if reason == "SpamComplaint" else "Email hard bounced"
+            else:
+                event, detail = "opted_out", "Contact opted out"
+            suppress = True
+        if not event:
+            return
+        raw_address = data.get("Recipient") or data.get("Email") or ""
+        address = address_for("email", raw_address) if isinstance(raw_address, str) and raw_address else ""
+        provider_id = field({"id": data.get("MessageID") or ""}, "id", 80, False)
+        metadata = data.get("Metadata")
+        local = metadata.get("crm_id") if isinstance(metadata, dict) else None
+        self.desk.delivery_event("email", provider_id, address, event, detail, suppress=suppress,
+                                 local_id=int(local) if isinstance(local, str) and re.fullmatch(r"[0-9]{1,16}", local) else 0)
 
     def postmark_inbound(self, data):
         sender = data.get("FromFull")
@@ -618,10 +686,12 @@ def main():
     stop = threading.Event()
     with ThreadingHTTPServer((settings.host, settings.port), Handler) as server:
         server.desk = desk
+        server.campaigns = Campaigns(desk)
         server.leads = LeadFinder(desk)
         server.leads.recover()
         server.admin_sessions = AdminSessions()
         server.discovery_limit = threading.BoundedSemaphore(1)
+        server.campaign_ai_limit = threading.BoundedSemaphore(1)
         server.upload_limit = threading.BoundedSemaphore(1)
         threads = [threading.Thread(target=target, args=(desk, stop), daemon=True)
                    for target in (worker, import_worker)]
