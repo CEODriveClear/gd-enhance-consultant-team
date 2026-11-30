@@ -36,7 +36,10 @@ STATIC = {
     "/lead-finder.js": ("lead-finder.js", "text/javascript; charset=utf-8"),
     "/territory.js": ("territory.js", "text/javascript; charset=utf-8"),
     "/mission.js": ("mission.js", "text/javascript; charset=utf-8"),
+    "/mission-globe.js": ("mission-globe.js", "text/javascript; charset=utf-8"),
+    "/mission-globe-land.json": ("mission-globe-land.json", "application/json"),
     "/premium.css": ("premium.css", "text/css; charset=utf-8"),
+    "/prospect-directory.css": ("prospect-directory.css", "text/css; charset=utf-8"),
     "/territory-atlas.json": ("territory-atlas.json", "application/json"),
     "/sample.csv": ("sample.csv", "text/csv; charset=utf-8"),
 }

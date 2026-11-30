@@ -56,6 +56,8 @@ class MissionMapTests(unittest.TestCase):
             self.assertIn("med spa", report["niches"])
             los_angeles = next(city for city in report["cities"] if city["city"] == "Los Angeles")
             self.assertIsNotNone(los_angeles["x"])
+            self.assertAlmostEqual(los_angeles["lon"], -118.24, delta=0.2)
+            self.assertAlmostEqual(los_angeles["lat"], 34.05, delta=0.2)
             filtered = desk.territory({"list_id": 0, "q": "", "niche": "legal", "called": "", "stage": ""})
             self.assertEqual([row["id"] for row in filtered["regions"]], ["CA-ON"])
             page = desk.territory_prospects({
@@ -64,6 +66,10 @@ class MissionMapTests(unittest.TestCase):
             self.assertEqual(page["name"], "California")
             self.assertEqual([(row["name"], row["city"]) for row in page["records"]], [("Ava", "Los Angeles")])
             self.assertEqual(desk.prospect(page["records"][0]["id"])["region_name"], "California")
+            directory = desk.prospect_map({"q": "ava@example.test", "list_id": 0, "after": 0})
+            record, = directory["records"]
+            self.assertEqual(record["methods"]["email"], {"address": "ava@example.test", "total": 1})
+            self.assertEqual((record["city"], record["region_name"]), ("Los Angeles", "California"))
 
     def test_location_text_is_backfilled_and_revenue_is_not_invented(self):
         with TemporaryDirectory() as temp:

@@ -253,8 +253,8 @@ def locate_record(city="", state="", country="", location=""):
     return place
 
 
-def city_point(region, city):
-    """SVG coordinates for a known city, or None when the gazetteer has no match."""
+def city_coordinates(region, city):
+    """Longitude and latitude from the city gazetteer, when available."""
     key = fold(city)
     if key in {"new york city", "nyc"}:
         key = "new york"
@@ -264,12 +264,19 @@ def city_point(region, city):
         head = fold(city.replace("–", "-").replace("/", "-").split("-", 1)[0])
         if head and head != key:
             hit = books.locate(region, head)
-    if not hit:
+    return hit
+
+
+def city_point(region, city, coordinates=None):
+    """SVG coordinates for a known city, or None when the gazetteer has no match."""
+    coordinates = coordinates if coordinates is not None else city_coordinates(region, city)
+    if not coordinates:
         return None
     frames = atlas().get("frames")
     if not frames:
         return None
-    x, y = project_point(hit[0], hit[1], region, frames)
+    lon, lat = coordinates
+    x, y = project_point(lon, lat, region, frames)
     return round(x, 1), round(y, 1)
 
 

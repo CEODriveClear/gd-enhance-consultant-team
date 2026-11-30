@@ -4,11 +4,18 @@
   const overview = $('[data-view="overview"]');
   const viewport = $("#map-viewport");
   const surface = $("#atlas-surface");
+  const panel = $(".map-panel",surface);
   const search = $("#prospect-search");
   const list = $("#prospect-list");
   const calls = $("#prospect-called");
   const group = $("#map-group");
   const feedback = $("#atlas-feedback");
+  const directory = $("#prospect-list-view");
+  const results = $("#prospect-results");
+  const columnLabels = node("div",undefined,"directory-columns");
+  const stageSelect = node("select");
+  const overviewHeading = $(".map-page-head h1", overview);
+  const smallScreen = matchMedia("(max-width: 680px)");
   const modal = $("#prospect-detail");
   const stageForm = $("#detail-stage");
   const callForm = $("#detail-call");
@@ -18,7 +25,7 @@
   const count = value => Number(value).toLocaleString();
   const legend = new Map();
   let stage = "";
-  let mapView = !matchMedia("(max-width: 680px)").matches;
+  let mapView;
   let graphDirty = true;
   let graphRows = [];
   let graphRequest = 0;
@@ -33,6 +40,16 @@
   let focusSearch = false;
   let unavailable = "";
 
+  columnLabels.setAttribute("aria-hidden","true");
+  columnLabels.hidden = true;
+  for (const text of ["Prospect", "Contact", "Location", "Stage"]) columnLabels.append(node("span",text));
+  results.append(columnLabels);
+  const stageLabel = node("label",undefined,"directory-filter");
+  stageSelect.append(new Option("All stages", ""), ...atlasStages.map(info => new Option(info.label, info.id)));
+  stageLabel.append(node("span","Filter prospects by stage","sr-only"),stageSelect);
+  $(".prospect-panel-head", directory).append(stageLabel);
+  stageSelect.addEventListener("change",() => pickStage(stageSelect.value));
+
   function expand(enabled) {
     surface.classList.toggle("expanded",enabled);
     const control = $("#map-expand");
@@ -45,20 +62,30 @@
   function setView(showMap) {
     mapView = showMap;
     viewport.hidden = !mapView;
-    $("#prospect-list-view").hidden = mapView;
+    directory.hidden = mapView;
+    surface.classList.toggle("directory-mode", !mapView);
+    overviewHeading.textContent = mapView ? "Prospect Map" : "Prospect List";
+    panel.setAttribute("aria-label", mapView ? "Prospect stage map" : "Prospect directory");
+    $(".map-panel-title h2",panel).textContent = mapView ? "Engagement map" : "Prospect directory";
+    feedback.textContent = mapView ? (graphDirty ? "Loading prospect positions…" : count(graphRows.length) + " mapped prospects") : (unavailable || "Contact details and pipeline stages");
     $("#map-mode").replaceChildren(icon(mapView ? "list" : "map"),
       node("span",mapView ? "List view" : "Map view","tool-label"));
     $("#map-mode").setAttribute("aria-pressed",String(!mapView));
+    $("#map-mode").disabled = Boolean(unavailable);
     for (const id of ["map-zoom-in","map-zoom-out","map-reset","map-group","map-expand"]) $("#" + id).disabled = !mapView;
     if (!mapView) expand(false);
   }
 
+  function readView() {
+    const view = location.hash.split("/")[1];
+    setView(!unavailable && (view === "map" || (view !== "list" && !smallScreen.matches)));
+  }
+
   const atlas = new ProspectAtlas(viewport, openDetail, pickStage, message => {
     unavailable = message;
-    feedback.textContent = message;
     setView(false);
   });
-  setView(!unavailable && mapView);
+  readView();
   for (const info of atlasStages) {
     const button = node("button",undefined,"atlas-legend-item");
     button.type = "button";
@@ -88,6 +115,7 @@
 
   function pickStage(value) {
     stage = stage === value ? "" : value;
+    stageSelect.value = stage;
     $("#map-back").hidden = !stage;
     atlas.centerStage(stage);
     resetPages();
@@ -100,7 +128,7 @@
   }
 
   async function loadGraph() {
-    if (!state || state.mode === "locked" || overview.hidden || !graphDirty) return;
+    if (!mapView || !state || state.mode === "locked" || overview.hidden || !graphDirty) return;
     graphDirty = false;
     const request = ++graphRequest;
     let rows = [], after = 0, through = 0;
@@ -111,18 +139,18 @@
         rows = rows.concat(page.points);
         through = page.through;
         after = page.next;
-        if (!unavailable) feedback.textContent = "Loading map · " + count(rows.length) + " prospects";
+        if (mapView) feedback.textContent = "Loading map · " + count(rows.length) + " prospects";
       } while (after);
       graphRows = rows;
       atlas.setRows(rows,group.value,pairLists());
       group.options[1].disabled = !rows.some(row => row[5]);
       group.options[2].disabled = !rows.some(row => row[6]);
-      if (!unavailable) feedback.textContent = count(rows.length) + " mapped prospects";
+      if (mapView) feedback.textContent = count(rows.length) + " mapped prospects";
     } catch (error) {
       if (request !== graphRequest) return;
       graphDirty = true;
-      feedback.textContent = error.message;
       setView(false);
+      feedback.textContent = error.message;
     }
   }
 
@@ -133,11 +161,11 @@
     try {
       const [response, matches] = await Promise.all([
         api("/api/prospects",filter),
-        filter.q ? api("/api/prospect-graph",{q:filter.q}) : null,
+        mapView && filter.q ? api("/api/prospect-graph",{q:filter.q}) : null,
       ]);
       if (request !== mapRequest) return;
-      atlas.setFilter({stage,list:filter.list_id,called:filter.called,ids:matches && new Set(matches.ids)});
-      if (focusSearch && filter.q && response.records[0]) {
+      if (mapView) atlas.setFilter({stage,list:filter.list_id,called:filter.called,ids:matches && new Set(matches.ids)});
+      if (mapView && focusSearch && filter.q && response.records[0]) {
         atlas.focus(response.records[0].id);
         focusSearch = false;
       }
@@ -151,6 +179,68 @@
     const tag = node("span",stageLabels[key] || key,"stage-tag");
     tag.dataset.stage = key;
     return tag;
+  }
+
+  function contactLine(method, channel) {
+    const email = channel === "email";
+    const line = node("span", undefined, "directory-method");
+    line.append(icon(email ? "mail" : "phone"), node("span", email ? "Email " : "Phone ", "sr-only"));
+    const address = method.address;
+    const formatted = email ? address : address.replace(/^\+1(\d{3})(\d{3})(\d{4})$/, "+1 ($1) $2-$3");
+    const value = node("span", formatted, "directory-address");
+    value.title = address;
+    line.append(value);
+    if (method.total > 1) {
+      const extra = node("small", "+" + count(method.total - 1), "directory-additional");
+      extra.title = count(method.total - 1) + (email ? " more email addresses" : " more phone numbers");
+      line.append(extra);
+    }
+    return line;
+  }
+
+  function directoryRow(record) {
+    const button = node("button",undefined,"prospect-row");
+    button.type = "button";
+    button.dataset.prospectId = record.id;
+    button.dataset.stage = record.stage;
+    const name = record.name || record.company || "Unnamed prospect";
+    const nameWords = name.trim().split(/\s+/).filter(Boolean);
+    const initials = (nameWords.length > 1 ? nameWords.slice(0,2).map(word => Array.from(word)[0]).join("") :
+      Array.from(nameWords[0] || "?").slice(0,2).join("")).toUpperCase();
+    const monogram = node("span",initials,"directory-monogram");
+    monogram.setAttribute("aria-hidden","true");
+    const identity = node("span",undefined,"directory-identity");
+    const label = node("span",undefined,"prospect-row-name");
+    const title = node("strong",name);
+    title.title = name;
+    label.append(title);
+    if (record.company && record.company !== name) {
+      const company = node("small",record.company);
+      company.title = record.company;
+      label.append(company);
+    }
+    identity.append(monogram,label);
+
+    const methods = node("span",undefined,"directory-methods");
+    for (const channel of ["email","sms"]) {
+      const method = record.methods?.[channel];
+      if (method) methods.append(contactLine(method, channel));
+    }
+    if (!methods.childElementCount) methods.append(node("small","No contact details","directory-missing"));
+
+    const location = node("span",undefined,"directory-location");
+    const place = [record.city,record.region_name].filter(Boolean).join(", ") || record.location;
+    location.append(node("span",place || "Location unavailable", place ? "directory-place" : "directory-missing"));
+    if (record.niche) location.append(node("small",record.niche));
+    location.title = [place, record.niche].filter(Boolean).join(" · ");
+
+    const details = node("span",undefined,"prospect-row-stage");
+    details.append(stageTag(record.stage),node("small",record.called ? outcomes[record.last_outcome] || "Called" : "Not called"));
+    const chevron = icon("chevron-right");
+    chevron.classList.add("prospect-chevron");
+    button.append(identity,methods,location,details,chevron);
+    button.addEventListener("click",() => { atlas.selected = record.id; atlas.refresh(); void openDetail(record.id,button); });
+    return button;
   }
 
   function renderList(result) {
@@ -193,25 +283,14 @@
       icon("arrow-up-right"));
     $("#prospect-heading").textContent = stage ? stageLabels[stage] : "All prospects";
     $("#map-selection").textContent = stage ? stageLabels[stage] + " selected" : "All stages";
-    $("#prospect-summary").textContent = count(result.matched) + (result.matched === 1 ? " prospect" : " prospects");
-    const results = $("#prospect-results");
-    const items = result.records.map(record => {
-      const button = node("button",undefined,"prospect-row");
-      button.type = "button";
-      button.dataset.prospectId = record.id;
-      const name = record.name || record.company || "Unnamed prospect";
-      const label = node("span",undefined,"prospect-row-name");
-      label.append(node("strong",name));
-      if (record.company && record.company !== name) label.append(node("small",record.company));
-      const details = node("span",undefined,"prospect-row-stage");
-      details.append(stageTag(record.stage),node("small",record.called ? outcomes[record.last_outcome] || "Called" : "Not called"));
-      const chevron = node("span","›","prospect-chevron");
-      chevron.setAttribute("aria-hidden","true");
-      button.append(label,details,chevron);
-      button.addEventListener("click",() => { atlas.selected = record.id; atlas.refresh(); void openDetail(record.id,button); });
-      return button;
-    });
-    if (items.length) results.replaceChildren(...items);
+    const matched = count(result.matched) + (result.matched === 1 ? " prospect" : " prospects");
+    $("#prospect-summary").textContent = result.matched > result.records.length ? count(result.records.length) + " shown · " + matched : matched;
+    columnLabels.hidden = !result.records.length;
+    if (result.records.length) {
+      const page = node("div",undefined,"directory-entries");
+      page.append(...result.records.map(directoryRow));
+      results.replaceChildren(columnLabels,page);
+    }
     else {
       const empty = node("div",undefined,"prospect-empty");
       const filtered = stage || search.value || list.value !== "0" || calls.value;
@@ -222,7 +301,7 @@
         link.href = "#lists";
         empty.append(link);
       }
-      results.replaceChildren(empty);
+      results.replaceChildren(columnLabels,empty);
     }
     results.scrollTop = 0;
     next = result.next;
@@ -353,7 +432,17 @@
     resetPages();
   });
   group.addEventListener("change",() => atlas.setRows(graphRows,group.value,pairLists()));
-  $("#map-mode").addEventListener("click",() => setView(!mapView));
+  $("#map-mode").addEventListener("click",() => {
+    const hash = mapView ? "#overview/list" : "#overview/map";
+    if (location.hash !== hash) location.hash = hash;
+    else { readView(); void loadGraph(); void refreshList(); }
+  });
+  smallScreen.addEventListener("change", () => {
+    if (overview.hidden || location.hash.includes("/")) return;
+    readView();
+    void loadGraph();
+    void refreshList();
+  });
   $("#map-expand").addEventListener("click",() => expand(!surface.classList.contains("expanded")));
   $("#map-refresh").addEventListener("click",event => run(event.currentTarget,refresh));
   $("#map-back").addEventListener("click",() => pickStage(""));
@@ -379,7 +468,7 @@
     void openDetail(event.detail);
   });
   document.addEventListener("gd:navigate",event => {
-    if (event.detail === "overview") { void loadGraph(); void refreshList(); }
+    if (event.detail === "overview") { readView(); void loadGraph(); void refreshList(); }
     else if (modal.open) modal.close();
   });
   document.addEventListener("gd:refresh",() => {

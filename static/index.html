@@ -7,12 +7,14 @@
   <title>GD Enhance Consultant Team</title>
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/premium.css">
+  <link rel="stylesheet" href="/prospect-directory.css">
   <script defer src="/orbit.js"></script>
   <script defer src="/desk.js"></script>
   <script defer src="/atlas.js"></script>
   <script defer src="/prospect-map.js"></script>
   <script defer src="/lead-finder.js"></script>
   <script defer src="/territory.js"></script>
+  <script defer src="/mission-globe.js"></script>
   <script defer src="/mission.js"></script>
 </head>
 <body>
@@ -20,7 +22,6 @@
   <div id="boot" class="boot" aria-hidden="true"><span class="monogram"><span class="icon i-orbit"></span></span><strong>GD Enhance</strong></div>
   <div id="mission" class="mission" hidden>
     <div class="mission-bg" aria-hidden="true"></div>
-    <canvas id="mission-particles" aria-hidden="true"></canvas>
     <header class="mission-top">
       <a class="brand" href="#mission"><span class="monogram" aria-hidden="true"><span class="icon i-orbit"></span></span><span><strong>GD Enhance</strong><small>Mission control</small></span></a>
       <p id="mission-kicker" class="mission-kicker">45-day sprint</p>
@@ -28,9 +29,9 @@
     </header>
     <div class="mission-hero">
       <section class="mission-copy glass" aria-labelledby="mission-title">
-        <p class="eyebrow" id="mission-phase">Revenue sprint</p>
-        <h1 id="mission-title">$100,000</h1>
-        <p class="mission-subtitle">in <strong id="mission-window">45 days</strong></p>
+        <div class="mission-goal-head"><p class="eyebrow">Revenue target</p><span id="mission-phase">Revenue sprint</span></div>
+        <div class="mission-figure"><h1 id="mission-title">$100,000</h1></div>
+        <p class="mission-subtitle">Goal window <strong id="mission-window">45 days</strong></p>
         <div class="mission-progress">
           <div class="goal-ring">
             <svg viewBox="0 0 120 120" aria-hidden="true">
@@ -54,19 +55,38 @@
         </dl>
         <p id="mission-note" class="hint"></p>
         <div class="actions">
-          <a class="button primary" href="#territory">Enter workspace <span class="icon i-arrow-up-right" aria-hidden="true"></span></a>
+          <a class="button primary" href="#overview/list">Prospect list <span class="icon i-arrow-up-right" aria-hidden="true"></span></a>
           <button type="button" class="secondary js-goal-settings">Set revenue</button>
         </div>
       </section>
       <section class="mission-map glass" aria-labelledby="mission-map-title">
         <div class="mission-map-head">
-          <div><p class="eyebrow">Territory</p><h2 id="mission-map-title">United States and Canada</h2></div>
+          <div><p class="eyebrow">Territory</p><h2 id="mission-map-title">Prospect globe</h2></div>
           <div class="map-kpis" id="mission-kpis"></div>
         </div>
-        <div class="atlas-frame">
-          <svg id="mission-svg" role="img" aria-label="United States and Canada shaded by prospect count"></svg>
+        <div class="mission-globe-stage">
+          <canvas id="mission-globe" tabindex="0" aria-label="Interactive prospect globe" aria-describedby="mission-globe-instructions"></canvas>
+          <p id="mission-globe-instructions" class="sr-only">Drag or use arrow keys to rotate. Use plus and minus to zoom. Select a city below to focus on its prospect activity.</p>
+          <p class="mission-globe-error" id="mission-globe-error" role="status" hidden></p>
         </div>
-        <div class="map-legend" aria-hidden="true"><span>Less</span><span class="legend-scale"></span><span>More</span></div>
+        <div class="mission-territory-footer">
+          <div class="mission-globe-toolbar">
+            <div class="mission-globe-controls" role="group" aria-label="Globe controls">
+              <button id="mission-spin" type="button" aria-pressed="false">Auto-rotate</button>
+              <button id="mission-zoom-out" type="button" aria-label="Zoom out">−</button>
+              <button id="mission-zoom-in" type="button" aria-label="Zoom in">+</button>
+              <button id="mission-globe-reset" type="button">Reset view</button>
+            </div>
+            <p class="mission-globe-help" aria-hidden="true">Drag to rotate <span>·</span> Use + or − to zoom</p>
+          </div>
+          <div class="mission-location" id="mission-location" aria-live="polite" hidden>
+            <div><strong id="mission-location-name"></strong><small id="mission-location-count"></small></div>
+            <a id="mission-location-link" href="#territory">Open territory <span class="icon i-arrow-up-right" aria-hidden="true"></span></a>
+          </div>
+          <div class="mission-hotspots" id="mission-hotspots" role="group" aria-label="Top prospect cities" hidden></div>
+          <p id="mission-coverage" role="status">Loading prospect locations…</p>
+          <a href="#territory">Territory <span class="icon i-arrow-up-right" aria-hidden="true"></span></a>
+        </div>
       </section>
     </div>
     <nav class="mission-dock" aria-label="Workspace">
