@@ -140,3 +140,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Map boundaries
+The territory atlas is derived from the US Atlas states-10m file (ISC license, Mike Bostock; geometries from the U.S. Census Bureau) and the Code for America “Click That ’Hood” Canada boundaries (MIT). City positions used to place dots come from GeoNames cities with population of 15,000 or more (Creative Commons Attribution 4.0, https://creativecommons.org/licenses/by/4.0/) and the US Cities Database by Kelvin S. do Prado (MIT). Those files are transformed into static/territory-atlas.json and data/cities.json. GeoNames should be attributed as GeoNames (https://www.geonames.org/).

@@ -1,6 +1,8 @@
 """Customer lists, campaign queue, inbox and booking state."""
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+
+from geography import backfill_places, local_today, mission_window
 import html
 import io
 import json
@@ -205,6 +207,29 @@ class Desk:
             db.execute("DROP INDEX IF EXISTS one_followup")
             db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS one_followup_per_step
                           ON messages(replied_to,step) WHERE kind='followup'""")
+            profiles = {row["name"] for row in db.execute("PRAGMA table_info(prospect_profiles)")}
+            for column, definition in {
+                "city": "TEXT NOT NULL DEFAULT ''",
+                "region": "TEXT NOT NULL DEFAULT ''",
+                "country": "TEXT NOT NULL DEFAULT ''",
+            }.items():
+                if column not in profiles:
+                    db.execute(f"ALTER TABLE prospect_profiles ADD COLUMN {column} {definition}")
+            db.execute("CREATE INDEX IF NOT EXISTS prospect_profiles_region ON prospect_profiles(region, prospect_id)")
+            db.execute("""CREATE TABLE IF NOT EXISTS mission_goal (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                target_cents INTEGER NOT NULL,
+                start_date TEXT NOT NULL,
+                day_count INTEGER NOT NULL,
+                revenue_mode TEXT NOT NULL CHECK (revenue_mode IN ('auto','manual')),
+                manual_cents INTEGER
+            )""")
+            if db.execute("SELECT 1 FROM mission_goal WHERE id=1").fetchone() is None:
+                db.execute(
+                    "INSERT INTO mission_goal(id,target_cents,start_date,day_count,revenue_mode,manual_cents) VALUES (1,10000000,?,45,'auto',NULL)",
+                    (local_today(self.s.timezone).isoformat(),),
+                )
+            backfill_places(db)
             prospects.backfill(db, now())
 
     def outreach_time(self, stamp):
@@ -764,6 +789,108 @@ class Desk:
             )
         return self.prospect(prospect_id)
 
+    def _mission_payload(self, db):
+        goal = db.execute("SELECT * FROM mission_goal WHERE id=1").fetchone()
+        payments = db.execute(
+            "SELECT lower(currency) AS currency, COALESCE(SUM(amount),0) AS cents, COUNT(*) AS total FROM payments GROUP BY lower(currency)"
+        ).fetchall()
+        usd = next((row for row in payments if row["currency"] in {"usd", ""}), None)
+        other = sum(row["total"] for row in payments if row["currency"] not in {"usd", ""})
+        won = db.execute("SELECT COUNT(*) AS total FROM prospects WHERE stage='won'").fetchone()["total"]
+        today = local_today(self.s.timezone)
+        window = mission_window(goal["start_date"], goal["day_count"], today)
+        if goal["revenue_mode"] == "manual":
+            revenue = goal["manual_cents"] or 0
+            source = "manual"
+        elif usd and usd["total"]:
+            revenue = usd["cents"]
+            source = "payments"
+        else:
+            revenue = 0
+            source = "none"
+        target = goal["target_cents"]
+        gap = target - revenue
+        if revenue >= target:
+            pace_needed = 0
+        elif window["remaining_days"]:
+            pace_needed = (gap + window["remaining_days"] - 1) // window["remaining_days"]
+        else:
+            pace_needed = max(gap, 0)
+        return {
+            "target_cents": target,
+            "start_date": goal["start_date"],
+            "day_count": goal["day_count"],
+            "revenue_mode": goal["revenue_mode"],
+            "manual_cents": goal["manual_cents"],
+            "revenue_cents": revenue,
+            "revenue_source": source,
+            "payment_count": usd["total"] if usd else 0,
+            "other_payment_count": other,
+            "won": won,
+            "timezone": self.s.timezone.key,
+            "today": today.isoformat(),
+            "pace_needed_cents": pace_needed,
+            "pace_actual_cents": None if window["elapsed_days"] == 0 else revenue // window["elapsed_days"],
+            **window,
+        }
+
+    def mission(self):
+        with self.db() as db:
+            return self._mission_payload(db)
+
+    def update_mission(self, data):
+        target = number(data, "target_cents", 100, 10_000_000_000)
+        days = number(data, "day_count", 1, 3650)
+        mode = field(data, "revenue_mode", 10)
+        if mode not in {"auto", "manual"}:
+            raise Invalid("Choose recorded payments or a manual revenue figure.")
+        start = field(data, "start_date", 10)
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", start):
+            raise Invalid("Use a start date in YYYY-MM-DD format.")
+        try:
+            parsed = datetime.fromisoformat(start).date()
+        except ValueError as exc:
+            raise Invalid("Use a real start date.") from exc
+        today = local_today(self.s.timezone)
+        if not today - timedelta(days=3650) <= parsed <= today + timedelta(days=365 * 5):
+            raise Invalid("Choose a start date within ten years of today.")
+        manual = number(data, "manual_cents", 0, 10_000_000_000) if mode == "manual" else None
+        with self.db(True) as db:
+            db.execute(
+                """UPDATE mission_goal
+                   SET target_cents=?, start_date=?, day_count=?, revenue_mode=?, manual_cents=?
+                   WHERE id=1""",
+                (target, start, days, mode, manual),
+            )
+            return self._mission_payload(db)
+
+    def _territory_args(self, data):
+        search = field(data, "q", 120, False)
+        niche = field(data, "niche", 120, False)
+        requested = field(data, "stage", 20, False)
+        call_filter = field(data, "called", 10, False)
+        region = field(data, "region", 8, False)
+        if requested and requested not in prospects.STAGES:
+            raise Invalid("Choose a valid prospect stage.")
+        if call_filter not in ("", "called", "uncalled"):
+            raise Invalid("Choose a valid call filter.")
+        if region and not re.fullmatch(r"(US|CA)-[A-Z]{2}", region):
+            raise Invalid("Choose a state or province.")
+        return region, number(data, "list_id", 0), search, niche, call_filter, requested
+
+    def territory(self, data):
+        _, list_id, search, niche, call_filter, requested = self._territory_args(data)
+        with self.db() as db:
+            return prospects.territory(db, list_id, search, niche, call_filter, requested)
+
+    def territory_prospects(self, data):
+        region, list_id, search, niche, call_filter, requested = self._territory_args(data)
+        if not region:
+            raise Invalid("Choose a state or province.")
+        after = number(data, "after", 0)
+        with self.db() as db:
+            return prospects.territory_prospects(db, region, list_id, search, niche, call_filter, requested, after)
+
     def dashboard(self):
         with self.db() as db:
             lists = db.execute(
@@ -807,6 +934,7 @@ class Desk:
                    LEFT JOIN contacts c ON c.id=s.contact_id WHERE s.starts>? OR s.booked IS NOT NULL
                    ORDER BY s.starts DESC LIMIT 100""", (now(),),
             ).fetchall()
+            mission = self._mission_payload(db)
         return {
             "mode": "live" if self.s.live else "demo", "business": self.s.business,
             "channels": {"sms": not self.s.live or self.s.sms_ready, "email": not self.s.live or self.s.email_ready},
@@ -814,6 +942,7 @@ class Desk:
             "timezone": self.s.timezone.key, "ai_ready": not self.s.live or bool(self.s.openai_key), "payments_ready": self.s.payments_ready,
             "totals": totals, "lists": [dict(x) for x in lists], "campaigns": [dict(x) for x in campaigns],
             "inbox": [dict(x) for x in inbox], "slots": [dict(x) for x in slots],
+            "mission": mission,
         }
 
     def thread(self, contact_id):

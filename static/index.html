@@ -1,19 +1,103 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="booting">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#0a0b15">
+  <meta name="theme-color" content="#07060f">
   <title>GD Enhance Consultant Team</title>
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/premium.css">
   <script defer src="/orbit.js"></script>
   <script defer src="/desk.js"></script>
   <script defer src="/atlas.js"></script>
   <script defer src="/prospect-map.js"></script>
   <script defer src="/lead-finder.js"></script>
+  <script defer src="/territory.js"></script>
+  <script defer src="/mission.js"></script>
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to content</a>
+  <div id="boot" class="boot" aria-hidden="true"><span class="monogram"><span class="icon i-orbit"></span></span><strong>GD Enhance</strong></div>
+  <div id="mission" class="mission" hidden>
+    <div class="mission-bg" aria-hidden="true"></div>
+    <canvas id="mission-particles" aria-hidden="true"></canvas>
+    <header class="mission-top">
+      <a class="brand" href="#mission"><span class="monogram" aria-hidden="true"><span class="icon i-orbit"></span></span><span><strong>GD Enhance</strong><small>Mission control</small></span></a>
+      <p id="mission-kicker" class="mission-kicker">45-day sprint</p>
+      <button type="button" class="secondary js-goal-settings">Adjust goal</button>
+    </header>
+    <div class="mission-hero">
+      <section class="mission-copy glass" aria-labelledby="mission-title">
+        <p class="eyebrow" id="mission-phase">Revenue sprint</p>
+        <h1 id="mission-title">$100,000</h1>
+        <p class="mission-subtitle">in <strong id="mission-window">45 days</strong></p>
+        <div class="mission-progress">
+          <div class="goal-ring">
+            <svg viewBox="0 0 120 120" aria-hidden="true">
+              <defs><linearGradient id="ring-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#dff56a"/><stop offset="1" stop-color="#c4b5fd"/></linearGradient></defs>
+              <circle class="ring-track" cx="60" cy="60" r="52"></circle>
+              <circle id="goal-arc" cx="60" cy="60" r="52"></circle>
+            </svg>
+            <strong id="goal-percent">0%</strong>
+          </div>
+          <div>
+            <p class="recorded-label">Recorded revenue</p>
+            <strong id="mission-revenue">$0.00</strong>
+            <p id="mission-source"></p>
+          </div>
+        </div>
+        <div class="goal-bar" aria-hidden="true"><span id="goal-bar"></span></div>
+        <dl class="mission-pace">
+          <div><dt>Days remaining</dt><dd id="mission-remaining">—</dd></div>
+          <div><dt>Needed per day</dt><dd id="mission-needed">—</dd></div>
+          <div><dt>Actual per day</dt><dd id="mission-actual">—</dd></div>
+        </dl>
+        <p id="mission-note" class="hint"></p>
+        <div class="actions">
+          <a class="button primary" href="#territory">Enter workspace <span class="icon i-arrow-up-right" aria-hidden="true"></span></a>
+          <button type="button" class="secondary js-goal-settings">Set revenue</button>
+        </div>
+      </section>
+      <section class="mission-map glass" aria-labelledby="mission-map-title">
+        <div class="mission-map-head">
+          <div><p class="eyebrow">Territory</p><h2 id="mission-map-title">United States and Canada</h2></div>
+          <div class="map-kpis" id="mission-kpis"></div>
+        </div>
+        <div class="atlas-frame">
+          <svg id="mission-svg" role="img" aria-label="United States and Canada shaded by prospect count"></svg>
+        </div>
+        <div class="map-legend" aria-hidden="true"><span>Less</span><span class="legend-scale"></span><span>More</span></div>
+      </section>
+    </div>
+    <nav class="mission-dock" aria-label="Workspace">
+      <a href="#mission" data-page="mission"><span class="icon i-orbit" aria-hidden="true"></span>Mission</a>
+      <a href="#territory" data-page="territory"><span class="icon i-map" aria-hidden="true"></span>Territory</a>
+      <a href="#overview" data-page="overview"><span class="icon i-layers" aria-hidden="true"></span>Pipeline</a>
+      <a href="#lists" data-page="lists" data-private hidden><span class="icon i-users-round" aria-hidden="true"></span>Lists</a>
+      <a href="#leads" data-page="leads" data-private hidden><span class="icon i-scan-search" aria-hidden="true"></span>Leads</a>
+      <a href="#discovery" data-page="discovery" data-private hidden><span class="icon i-mail-search" aria-hidden="true"></span>Email</a>
+      <a href="#inbox" data-page="inbox" data-private hidden><span class="icon i-inbox" aria-hidden="true"></span>Inbox</a>
+      <a href="#campaigns" data-page="campaigns" data-private hidden><span class="icon i-send" aria-hidden="true"></span>Campaigns</a>
+      <a href="#planner" data-page="planner" data-private hidden><span class="icon i-workflow" aria-hidden="true"></span>Planner</a>
+      <a href="#appointments" data-page="appointments" data-private hidden><span class="icon i-calendar-days" aria-hidden="true"></span>Appointments</a>
+    </nav>
+    <dialog id="mission-settings" class="goal-dialog" aria-labelledby="goal-settings-title">
+      <form id="mission-form">
+        <div class="section-head"><div><p class="eyebrow">Sprint</p><h2 id="goal-settings-title">Goal settings</h2></div><button type="button" class="icon-button" id="mission-settings-close" aria-label="Close">×</button></div>
+        <p class="hint">The big number is the goal. Recorded revenue comes from USD payments, or from a figure you enter. Prospects marked won are not turned into dollars.</p>
+        <div class="grid">
+          <label>Goal in US dollars<input name="target" inputmode="decimal" required autocomplete="off"></label>
+          <label>Length in days<input name="days" type="number" min="1" max="3650" required></label>
+          <label>Start date<input name="start" type="date" required></label>
+          <label>Revenue source<select name="mode"><option value="auto">Recorded USD payments</option><option value="manual">Enter a figure</option></select></label>
+          <label class="wide" id="manual-revenue">Revenue in US dollars<input name="manual" inputmode="decimal" autocomplete="off"></label>
+        </div>
+        <p id="mission-form-error" class="hint error-text" role="alert" hidden></p>
+        <div class="actions"><button type="submit" class="primary">Save goal</button></div>
+      </form>
+    </dialog>
+  </div>
+  <div id="map-tooltip" class="map-tooltip" role="tooltip" hidden></div>
   <aside class="sidebar">
     <div class="sidebar-header">
       <a class="brand" href="#overview"><span class="monogram" aria-hidden="true"><span class="icon i-orbit"></span></span><span><strong>GD Enhance</strong><small>Consultant Team</small></span></a>
@@ -21,8 +105,13 @@
     </div>
     <nav id="workspace-nav" aria-label="CRM workspace">
       <div class="nav-group">
+        <p class="nav-label">Command</p>
+        <a href="#mission" data-page="mission" data-private hidden><span class="icon i-orbit" aria-hidden="true"></span>Mission</a>
+        <a href="#territory" data-page="territory" data-private hidden><span class="icon i-map" aria-hidden="true"></span>Territory</a>
+      </div>
+      <div class="nav-group">
         <p class="nav-label">Pipeline</p>
-        <a href="#overview" data-page="overview"><span class="icon i-map" aria-hidden="true"></span>Prospect map</a>
+        <a href="#overview" data-page="overview"><span class="icon i-layers" aria-hidden="true"></span>Prospect map</a>
         <a href="#lists" data-page="lists" data-private hidden><span class="icon i-users-round" aria-hidden="true"></span>Customer lists</a>
         <a href="#leads" data-page="leads" data-private hidden><span class="icon i-scan-search" aria-hidden="true"></span>Lead Finder</a>
         <a href="#discovery" data-page="discovery" data-private hidden><span class="icon i-mail-search" aria-hidden="true"></span>Email finder</a>
@@ -43,13 +132,13 @@
   <div class="workspace-shell">
   <header class="workspace-bar">
     <div class="workspace-path"><span class="icon i-panels-top-left" aria-hidden="true"></span><span>Workspace</span><span class="icon i-chevron-right" aria-hidden="true"></span><strong id="workspace-page">Prospect map</strong></div>
-    <button type="button" class="workspace-search" id="workspace-search" data-private hidden><span class="icon i-search" aria-hidden="true"></span><span>Search prospects</span><kbd aria-hidden="true">/</kbd></button>
+    <button type="button" class="workspace-search" id="workspace-search" data-private hidden><span class="icon i-search" aria-hidden="true"></span><span>Search or jump</span><kbd aria-hidden="true">/</kbd></button>
   </header>
   <main class="workspace" id="main-content" tabindex="-1">
     <p id="notice" class="notice" role="status" hidden></p>
     <section data-view="overview">
       <header class="page-head map-page-head">
-        <div><h1>Prospect Map</h1><p>Track every prospect from first contact to closed deal.</p></div>
+        <div><p class="eyebrow">Pipeline</p><h1>Prospect Map</h1><p>Track every prospect from first contact to closed deal.</p></div>
         <div class="actions" data-private hidden><a class="button secondary" href="#planner"><span class="icon i-send" aria-hidden="true"></span>New campaign</a><a class="button primary" href="#lists"><span class="icon i-plus" aria-hidden="true"></span>Import list</a></div>
       </header>
       <div class="access-gate panel" id="access-gate" hidden>
@@ -145,8 +234,41 @@
         </div>
       </div>
     </section>
+    <section data-view="territory" hidden>
+      <header class="page-head map-page-head">
+        <div><p class="eyebrow">United States and Canada</p><h1>Territory</h1><p>Where prospects sit, down to the city when we know it.</p></div>
+      </header>
+      <div class="territory-layout">
+        <section class="territory-stage glass" aria-label="Prospect map of the United States and Canada">
+          <div class="territory-filters">
+            <label><span class="sr-only">Customer list</span><select id="territory-list"><option value="0">All lists</option></select></label>
+            <label><span class="sr-only">Niche</span><select id="territory-niche"><option value="">All niches</option></select></label>
+            <label><span class="sr-only">Stage</span><select id="territory-stage"><option value="">All stages</option><option value="new">New</option><option value="attempted">Attempted</option><option value="engaged">Engaged</option><option value="qualified">Qualified</option><option value="booked">Booked</option><option value="won">Won</option><option value="lost">Closed</option></select></label>
+            <label><span class="sr-only">Call status</span><select id="territory-called"><option value="">Any call status</option><option value="called">Called</option><option value="uncalled">Not called</option></select></label>
+          </div>
+          <div class="atlas-frame territory-frame">
+            <svg id="territory-svg" role="img" aria-label="United States and Canada. Choose a state or province from the list, or click the map."></svg>
+          </div>
+          <div class="map-legend" aria-hidden="true"><span>Less</span><span class="legend-scale"></span><span>More</span></div>
+          <p id="territory-coverage" class="hint"></p>
+        </section>
+        <aside class="territory-panel glass" aria-live="polite">
+          <header class="territory-panel-head">
+            <div><p class="eyebrow" id="territory-kicker">All regions</p><h2 id="territory-heading">Prospects by area</h2></div>
+            <button type="button" class="secondary" id="territory-back" hidden>All regions</button>
+          </header>
+          <div id="territory-summary" class="territory-summary"></div>
+          <div id="territory-results" class="territory-results"></div>
+          <div class="pager" id="territory-pager" hidden>
+            <button type="button" class="secondary" id="territory-previous">Previous</button>
+            <span id="territory-page"></span>
+            <button type="button" class="secondary" id="territory-next">Next</button>
+          </div>
+        </aside>
+      </div>
+    </section>
     <section data-view="campaigns" hidden>
-      <header class="page-head map-page-head"><div><h1>Campaigns</h1><p>Review your sends, replies, and booked appointments.</p></div><a href="#planner" class="button primary">New campaign</a></header>
+      <header class="page-head map-page-head"><div><p class="eyebrow">Outreach</p><h1>Campaigns</h1><p>Review your sends, replies, and booked appointments.</p></div><a href="#planner" class="button primary">New campaign</a></header>
       <div id="metrics" class="metrics" aria-label="Campaign totals"></div>
       <section class="panel">
         <div class="section-head"><h2>Campaign activity</h2><button id="refresh" class="secondary" type="button">Refresh</button></div>
@@ -154,7 +276,7 @@
       </section>
     </section>
     <section data-view="planner" hidden>
-      <header class="page-head"><h1>Campaign planner</h1><p>Build an offer, review the messages, and choose when to send.</p></header>
+      <header class="page-head"><p class="eyebrow">Outreach</p><h1>Campaign planner</h1><p>Build an offer, review the messages, and choose when to send.</p></header>
       <form id="planner" class="stack">
         <section class="panel">
           <div class="section-head"><div><h2>Audience and offer</h2><p>Use these details to draft outreach and answer customer questions.</p></div><button type="button" id="demo-offer" class="secondary" hidden>Use sample offer</button></div>
@@ -200,7 +322,7 @@
       </form>
     </section>
     <section data-view="lists" hidden>
-      <header class="page-head"><h1>Customer lists</h1><p>Imported records appear on the prospect map as they’re processed.</p></header>
+      <header class="page-head"><p class="eyebrow">Pipeline</p><h1>Customer lists</h1><p>Imported records appear on the prospect map and the territory map as they’re processed. Include city, state, and country columns to place them.</p></header>
       <form id="import" class="panel search-panel stack compact">
         <div class="section-head"><h2>Import a list</h2><a href="/sample.csv">Download CSV template</a></div>
         <label>List name<input name="list_name" required maxlength="80" placeholder="Past inquiries"></label>
@@ -218,7 +340,7 @@
       </section>
     </section>
     <section data-view="leads" hidden>
-      <header class="page-head"><h1>Lead Finder</h1><p>Find businesses by niche and location, then review and save them to a list.</p></header>
+      <header class="page-head"><p class="eyebrow">Pipeline</p><h1>Lead Finder</h1><p>Find businesses by niche and location, then review and save them to a list.</p></header>
       <form id="lead-search" class="panel search-panel stack compact">
         <p class="lead-setup" id="lead-setup" role="status" hidden></p>
         <div class="lead-search-fields">
@@ -276,7 +398,7 @@
       </section>
     </section>
     <section data-view="discovery" hidden>
-      <header class="page-head"><h1>Email finder</h1><p>Find public company emails and compare them with your customer lists.</p></header>
+      <header class="page-head"><p class="eyebrow">Pipeline</p><h1>Email finder</h1><p>Find public company emails and compare them with your customer lists.</p></header>
       <form id="discover" class="panel search-panel stack compact">
         <label>Company websites<textarea name="websites" rows="5" required maxlength="3000" placeholder="One public company website per line, up to five"></textarea></label>
         <label class="check"><input name="include_named" type="checkbox"> Include named business email addresses published on the company site.</label>
@@ -289,7 +411,7 @@
       </section>
     </section>
     <section data-view="inbox" hidden>
-      <header class="page-head"><h1>Inbox</h1><p>Read responses and take over conversations that need a person.</p></header>
+      <header class="page-head"><p class="eyebrow">Outreach</p><h1>Inbox</h1><p>Read responses and take over conversations that need a person.</p></header>
       <div class="inbox-layout">
         <section id="conversations" class="panel conversations" aria-label="Conversations"></section>
         <section class="panel thread" aria-label="Selected conversation">
@@ -308,7 +430,7 @@
       </div>
     </section>
     <section data-view="appointments" hidden>
-      <header class="page-head"><h1>Appointments</h1><p>Offer open times for customers to book from an automated reply.</p></header>
+      <header class="page-head"><p class="eyebrow">Outreach</p><h1>Appointments</h1><p>Offer open times for customers to book from an automated reply.</p></header>
       <form id="slot" class="panel search-panel compact stack">
         <h2>Add an available time</h2>
         <label>Date and time<input type="datetime-local" name="starts" required><small>Enter the time in your device’s local time.</small></label>
@@ -343,6 +465,13 @@
       </form>
       <section class="detail-history" aria-labelledby="history-title"><h3 id="history-title">Activity</h3><ol id="detail-activity"></ol></section>
     </div>
+  </dialog>
+  <dialog id="command-palette" class="command-palette" aria-label="Jump to a page">
+    <form id="command-form">
+      <label class="sr-only" for="command-input">Search pages or prospects</label>
+      <input id="command-input" placeholder="Search pages or prospects" autocomplete="off" role="combobox" aria-controls="command-results" aria-expanded="true">
+      <div id="command-results" role="listbox"></div>
+    </form>
   </dialog>
 </body>
 </html>

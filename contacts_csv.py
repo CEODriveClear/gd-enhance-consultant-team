@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import time
 
+from geography import locate_record
+
 
 
 @dataclass(frozen=True)
@@ -14,6 +16,9 @@ class ContactRecord:
     channels: tuple
     niche: str = ""
     location: str = ""
+    city: str = ""
+    state: str = ""
+    country: str = ""
 
 
 COLUMN_ALIASES = {
@@ -29,7 +34,7 @@ def contact_rows(stream, field, read_date, address_for, invalid, yes):
         header = reader.fieldnames or []
     except csv.Error as exc:
         raise invalid("The CSV header could not be read.") from exc
-    keys = [key.strip().lower().replace(" ", "_").replace("-", "_") for key in header]
+    keys = [key.strip().lower().replace("/", " ").replace("-", " ").replace(" ", "_") for key in header]
     keys = [COLUMN_ALIASES.get(key, key) for key in keys]
     if len(set(keys)) != len(keys) or not set(keys) & {"phone", "email"}:
         raise invalid("Include an email or phone column and use a different header for each column.")
@@ -46,7 +51,12 @@ def contact_rows(stream, field, read_date, address_for, invalid, yes):
                 company = field(row, "company", 160, False)
                 full_name = field(row, "full_name", 160, False)
                 niche = " ".join((row.get("niche") or row.get("industry") or "").split())[:120]
-                location = " ".join(row.get("location", "").split())[:180]
+                city = " ".join((row.get("city") or row.get("town") or "").split())[:80]
+                state = " ".join((row.get("state") or row.get("province") or row.get("state_province") or "").split())[:80]
+                country = " ".join((row.get("country") or "").split())[:60]
+                location = " ".join((row.get("location") or "").split())[:180]
+                if not location:
+                    location = ", ".join(part for part in (city, state, country) if part)[:180]
                 if any(c in value for c in "\r\n" for value in (name, last_name, company, full_name)):
                     raise invalid("Name and company must be on a single line.")
                 first_name = name or (full_name.split()[0] if full_name else "")
@@ -74,7 +84,7 @@ def contact_rows(stream, field, read_date, address_for, invalid, yes):
             if not contacts and not errors:
                 errors.append(f"Record {index}: no email or phone number.")
             person = full_name or " ".join(value for value in (name, last_name) if value)
-            yield ContactRecord(person, company, tuple(contacts), niche, location) if contacts else None, errors
+            yield ContactRecord(person, company, tuple(contacts), niche, location, city, state, country) if contacts else None, errors
     except csv.Error as exc:
         raise invalid("The CSV could not be read. Check quoting and field lengths.") from exc
 
@@ -125,13 +135,17 @@ def attach_prospect(db, record, contact_ids, stamp):
     db.executemany(
         "INSERT OR IGNORE INTO prospect_channels VALUES (?,?)", [(contact, prospect) for contact in contact_ids],
     )
-    if record.niche or record.location:
+    place = locate_record(record.city, record.state, record.country, record.location)
+    if record.niche or record.location or place["city"] or place["region"]:
         db.execute("""
-            INSERT INTO prospect_profiles(prospect_id,niche,location) VALUES (?,?,?)
+            INSERT INTO prospect_profiles(prospect_id,niche,location,city,region,country) VALUES (?,?,?,?,?,?)
             ON CONFLICT(prospect_id) DO UPDATE SET
                 niche=COALESCE(NULLIF(prospect_profiles.niche,''),excluded.niche),
-                location=COALESCE(NULLIF(prospect_profiles.location,''),excluded.location)
-            """, (prospect, record.niche, record.location),
+                location=COALESCE(NULLIF(prospect_profiles.location,''),excluded.location),
+                city=CASE WHEN excluded.city!='' THEN excluded.city ELSE prospect_profiles.city END,
+                region=CASE WHEN excluded.region!='' THEN excluded.region ELSE prospect_profiles.region END,
+                country=CASE WHEN excluded.country!='' THEN excluded.country ELSE prospect_profiles.country END
+            """, (prospect, record.niche, record.location, place["city"], place["region"], place["country"]),
         )
 
 

@@ -56,6 +56,18 @@ Then open a pull request on GitHub. Keep real customer exports, live databases, 
 provider credentials outside Git. Put live settings in your local `.env` or the
 host's secret manager.
 
+## Mission control and territory map
+
+Signing in opens a full-screen sprint: a $100,000 goal across 45 days, with recorded revenue, the daily pace, and a map of the United States and Canada. The goal is stored in the CRM database the first time this version opens it. The start date is that day. Change the goal, the length, the start date, or the recorded revenue from **Adjust goal**. No new environment variable is required.
+
+Recorded revenue is the sum of USD payments already stored by the app. Payments in other currencies are counted but not converted. A prospect marked won is not treated as revenue. Choose **Enter a figure** when the number lives outside the CRM. An empty database shows $0.00, not an estimate.
+
+**Territory** shades each state and province by prospect count. Hover for the total, then click for the people in that area and, when the city is known, a dot. Filter by list, niche, stage, or whether a call was logged. City, State, and Country columns on a CSV are saved, including full names such as California and abbreviations such as CA. A location written as `City, State` or `City, State, Country` is read the same way. Lists imported before those columns were stored can be imported again; matching emails and phone numbers keep their history and gain a place. Rows that still have no state or province stay in the “without a state or province” count.
+
+Demo mode loads sample prospects the first time its database is empty. They are opted out, so they are not eligible for outreach, and they do not create revenue. Live mode does not load them.
+
+The app has no Railway config file in the repository. Merging to the connected branch deploys only when that Railway service is set to auto-deploy. The goal and the map read the same SQLite file as the rest of the CRM, so the database needs the persistent disk the app already uses.
+
 ## Prospect map
 
 Imported lists appear on the home page automatically. Click a stage branch or search by name, company, email, or phone. Filter by list or call status, then open a prospect to log a call outcome and notes, check recent messages and bookings, or choose a manual stage. Automatic tracking reflects accepted outreach, customer replies, logged calls, and booked appointments. Choose **Automatic tracking** to clear a manual stage. The map counts every matching prospect and loads individual records in pages.
