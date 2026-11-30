@@ -22,6 +22,10 @@ CALL_OUTCOMES = {
 }
 PAGE_SIZE = 32
 GRAPH_PAGE_SIZE = 2500
+MISSING_NAMES = {
+    "", "-", "–", "—", "n/a", "none", "no name", "not available",
+    "unknown", "unknown prospect", "unnamed", "unnamed prospect",
+}
 
 # Explicit stages take precedence. Automatic stages reflect recorded contact
 # events, rather than scheduled activity or the existence of a phone number.
@@ -66,16 +70,85 @@ def backfill(db, stamp):
         db.execute("INSERT INTO prospect_channels VALUES (?,?)", (contact["id"], prospect))
 
 
-def search_scope(search):
+def known_name(value):
+    name = " ".join((value or "").split())
+    return "" if name.casefold() in MISSING_NAMES else name
+
+
+def add_identity_labels(db, records):
+    candidates = {}
+    for record in records:
+        person = known_name(record["name"])
+        company = known_name(record["company"])
+        record["display_company"] = company
+        if person and person.casefold() != company.casefold():
+            record.update(display_name=person, display_kind="person")
+        else:
+            record.update(display_name=company or f"Prospect #{record['id']}",
+                          display_kind="company" if company else "prospect")
+            candidates[record["id"]] = company.casefold()
+    if not candidates:
+        return
+
+    # Legacy imports can have a name on a linked contact but none on the prospect.
+    # Use it only if the linked names agree, and skip stored business labels.
+    linked = defaultdict(dict)
+    ids = list(candidates)
+    for start in range(0, len(ids), 500):
+        batch = ids[start:start + 500]
+        placeholders = ",".join("?" for _ in batch)
+        for row in db.execute(f"""
+            SELECT pc.prospect_id,c.name,c.address FROM prospect_channels pc
+            JOIN contacts c ON c.id=pc.contact_id WHERE pc.prospect_id IN ({placeholders})
+            ORDER BY pc.contact_id
+            """, batch,
+        ):
+            name = known_name(row["name"])
+            key = name.casefold()
+            identity = row["prospect_id"]
+            if name and key not in {candidates[identity], row["address"].casefold()}:
+                linked[identity].setdefault(key, name)
+    for record in records:
+        available = linked.get(record["id"], {})
+        if len(available) == 1:
+            record.update(display_name=next(iter(available.values())), display_kind="person")
+
+
+def add_contact_methods(db, records):
+    if not records:
+        return
+    placeholders = ",".join("?" for _ in records)
+    addresses = defaultdict(dict)
+    for row in db.execute(f"""
+        WITH methods AS (
+            SELECT pc.prospect_id,c.channel,c.address,
+                   ROW_NUMBER() OVER (PARTITION BY pc.prospect_id,c.channel ORDER BY c.suppressed,c.id) AS position,
+                   COUNT(*) OVER (PARTITION BY pc.prospect_id,c.channel) AS total
+            FROM prospect_channels pc JOIN contacts c ON c.id=pc.contact_id
+            WHERE pc.prospect_id IN ({placeholders})
+        ) SELECT prospect_id,channel,address,total FROM methods WHERE position=1
+        """, [row["id"] for row in records],
+    ):
+        addresses[row["prospect_id"]][row["channel"]] = {"address": row["address"], "total": row["total"]}
+    for record in records:
+        record["methods"] = addresses[record["id"]]
+
+
+def search_scope(search, *, include_location=False):
     digits = "".join(x for x in search if "0" <= x <= "9")
     match_phone = bool(digits) and all(x in "0123456789+-.() " for x in search)
-    clause = """(
+    clause = """
         instr(lower(p.name),?) OR instr(lower(p.company),?) OR EXISTS (
             SELECT 1 FROM prospect_channels pc JOIN contacts c ON c.id=pc.contact_id
-            WHERE pc.prospect_id=p.id AND instr(lower(c.address),?)
+            WHERE pc.prospect_id=p.id AND (instr(lower(c.address),?) OR instr(lower(c.name),?))
         )
-    )"""
-    return clause, (search.lower(), search.lower(), digits if match_phone else search.lower())
+    """
+    needle = search.lower()
+    params = (needle, needle, digits if match_phone else needle, needle)
+    if include_location:
+        clause += " OR instr(lower(pp.city),?) OR instr(lower(pp.location),?)"
+        params += (needle, needle)
+    return f"({clause})", params
 
 
 def graph_matches(db, search):
@@ -94,7 +167,7 @@ def graph_page(db, after, through):
         WHERE p.id>? AND p.id<=? ORDER BY p.id LIMIT ?
         """, (after, through, GRAPH_PAGE_SIZE + 1),
     ).fetchall()
-    page = rows[:GRAPH_PAGE_SIZE]
+    page = [dict(row) for row in rows[:GRAPH_PAGE_SIZE]]
     if not page:
         return {"points": [], "through": through, "next": None}
     members = defaultdict(list)
@@ -108,9 +181,10 @@ def graph_page(db, after, through):
         """, (*span, *span),
     ):
         members[row["prospect_id"]].append(row["list_id"])
+    add_identity_labels(db, page)
     return {
         "points": [[p["id"], p["stage"], p["called"], p["name"], p["company"],
-                    p["niche"], p["location"], members[p["id"]]] for p in page],
+                    p["niche"], p["location"], members[p["id"]], p["display_name"]] for p in page],
         "through": through, "next": page[-1]["id"] if len(rows) > GRAPH_PAGE_SIZE else None,
     }
 
@@ -158,23 +232,10 @@ def snapshot(db, list_id, search, call_filter, stage, after):
         (*params, after, stage, stage, PAGE_SIZE + 1),
     )]
     page = rows[:PAGE_SIZE]
-    if page:
-        placeholders = ",".join("?" for _ in page)
-        addresses = defaultdict(dict)
-        for row in db.execute(f"""
-            WITH methods AS (
-                SELECT pc.prospect_id,c.channel,c.address,
-                       ROW_NUMBER() OVER (PARTITION BY pc.prospect_id,c.channel ORDER BY c.suppressed,c.id) AS position,
-                       COUNT(*) OVER (PARTITION BY pc.prospect_id,c.channel) AS total
-                FROM prospect_channels pc JOIN contacts c ON c.id=pc.contact_id
-                WHERE pc.prospect_id IN ({placeholders})
-            ) SELECT prospect_id,channel,address,total FROM methods WHERE position=1
-            """, [row["id"] for row in page],
-        ):
-            addresses[row["prospect_id"]][row["channel"]] = {"address": row["address"], "total": row["total"]}
-        for row in page:
-            row["methods"] = addresses[row["id"]]
-            row["region_name"] = region_name(row["region"])
+    add_identity_labels(db, page)
+    add_contact_methods(db, page)
+    for row in page:
+        row["region_name"] = region_name(row["region"])
     return {
         "stages": branches,
         "total": sum(x["total"] for x in branches),
@@ -189,6 +250,8 @@ def detail(db, prospect_id):
     row = db.execute(f"SELECT {SUMMARY_COLUMNS} FROM prospects p WHERE p.id=?", (prospect_id,)).fetchone()
     if row is None:
         return None
+    record = dict(row)
+    add_identity_labels(db, [record])
     methods = db.execute(
         """SELECT c.id,c.channel,c.address,c.opted_in,c.suppressed
            FROM prospect_channels pc JOIN contacts c ON c.id=pc.contact_id
@@ -221,7 +284,7 @@ def detail(db, prospect_id):
     )
     place = dict(profile) if profile else {"niche": "", "location": "", "city": "", "region": "", "country": ""}
     return {
-        **dict(row),
+        **record,
         **place,
         "region_name": region_name(place.get("region", "")),
         "last_call": dict(last_call) if last_call else None,
@@ -243,7 +306,7 @@ def _scope(list_id, search, niche):
         )""")
         params.extend([list_id, list_id])
     if search:
-        clause, values = search_scope(search)
+        clause, values = search_scope(search, include_location=True)
         clauses.append(clause)
         params.extend(values)
     if niche:
@@ -351,10 +414,13 @@ def territory_prospects(db, region, list_id, search, niche, call_filter, stage, 
         sql + f"SELECT COUNT(*) AS total FROM base WHERE {call_predicate} AND (?='' OR stage=?)",
         (*params, stage, stage),
     ).fetchone()["total"]
+    page = rows[:PAGE_SIZE]
+    add_identity_labels(db, page)
+    add_contact_methods(db, page)
     return {
         "region": region,
         "name": region_name(region),
         "total": total,
-        "records": rows[:PAGE_SIZE],
+        "records": page,
         "next": rows[PAGE_SIZE - 1]["id"] if len(rows) > PAGE_SIZE else None,
     }

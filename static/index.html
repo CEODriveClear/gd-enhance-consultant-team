@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/premium.css">
   <link rel="stylesheet" href="/prospect-directory.css">
+  <link rel="stylesheet" href="/workspace-brand.css">
   <script defer src="/orbit.js"></script>
   <script defer src="/desk.js"></script>
   <script defer src="/atlas.js"></script>
@@ -131,7 +132,7 @@
       </div>
       <div class="nav-group">
         <p class="nav-label">Pipeline</p>
-        <a href="#overview" data-page="overview"><span class="icon i-layers" aria-hidden="true"></span>Prospect map</a>
+        <a href="#overview" data-page="overview"><span class="icon i-layers" aria-hidden="true"></span>Prospects</a>
         <a href="#lists" data-page="lists" data-private hidden><span class="icon i-users-round" aria-hidden="true"></span>Customer lists</a>
         <a href="#leads" data-page="leads" data-private hidden><span class="icon i-scan-search" aria-hidden="true"></span>Lead Finder</a>
         <a href="#discovery" data-page="discovery" data-private hidden><span class="icon i-mail-search" aria-hidden="true"></span>Email finder</a>
@@ -256,35 +257,42 @@
     </section>
     <section data-view="territory" hidden>
       <header class="page-head map-page-head">
-        <div><p class="eyebrow">United States and Canada</p><h1>Territory</h1><p>Where prospects sit, down to the city when we know it.</p></div>
+        <div><h1>Territory</h1><p>Find prospects by city, state, or province.</p></div>
+        <a class="button secondary" href="#mission"><span class="icon i-orbit" aria-hidden="true"></span>Mission Control</a>
       </header>
-      <div class="territory-layout">
-        <section class="territory-stage glass" aria-label="Prospect map of the United States and Canada">
-          <div class="territory-filters">
+      <div class="territory-filters" role="group" aria-label="Territory filters">
+          <div class="territory-query">
+            <label class="territory-search"><span class="sr-only">Search territory prospects</span><span class="icon i-search" aria-hidden="true"></span><input id="territory-search" type="search" maxlength="120" placeholder="Name, business, email, or city"></label>
+            <button type="button" class="secondary" id="territory-clear" hidden>Clear filters</button>
+          </div>
             <label><span class="sr-only">Customer list</span><select id="territory-list"><option value="0">All lists</option></select></label>
             <label><span class="sr-only">Niche</span><select id="territory-niche"><option value="">All niches</option></select></label>
             <label><span class="sr-only">Stage</span><select id="territory-stage"><option value="">All stages</option><option value="new">New</option><option value="attempted">Attempted</option><option value="engaged">Engaged</option><option value="qualified">Qualified</option><option value="booked">Booked</option><option value="won">Won</option><option value="lost">Closed</option></select></label>
             <label><span class="sr-only">Call status</span><select id="territory-called"><option value="">Any call status</option><option value="called">Called</option><option value="uncalled">Not called</option></select></label>
-          </div>
+      </div>
+      <div class="territory-layout">
+        <section class="territory-stage" aria-labelledby="territory-map-title">
+          <header class="territory-map-head">
+            <div><h2 id="territory-map-title">United States &amp; Canada</h2><p id="territory-coverage" class="hint" role="status">Loading territory…</p></div>
+          </header>
           <div class="atlas-frame territory-frame">
             <svg id="territory-svg" role="img" aria-label="United States and Canada. Choose a state or province from the list, or click the map."></svg>
           </div>
-          <div class="map-legend" aria-hidden="true"><span>Less</span><span class="legend-scale"></span><span>More</span></div>
-          <p id="territory-coverage" class="hint"></p>
+          <div class="map-legend territory-legend" aria-hidden="true"><span>Prospect density</span><span class="legend-scale"></span><span class="territory-city-key">City with prospects</span></div>
         </section>
-        <aside class="territory-panel glass" aria-live="polite">
+        <section class="territory-panel" aria-labelledby="territory-heading">
           <header class="territory-panel-head">
-            <div><p class="eyebrow" id="territory-kicker">All regions</p><h2 id="territory-heading">Prospects by area</h2></div>
+            <div><p class="eyebrow" id="territory-kicker">Territory directory</p><h2 id="territory-heading" tabindex="-1">All regions</h2></div>
             <button type="button" class="secondary" id="territory-back" hidden>All regions</button>
           </header>
-          <div id="territory-summary" class="territory-summary"></div>
-          <div id="territory-results" class="territory-results"></div>
+          <div id="territory-summary" class="territory-summary" role="status"></div>
+          <div id="territory-results" class="territory-results" aria-busy="false"></div>
           <div class="pager" id="territory-pager" hidden>
             <button type="button" class="secondary" id="territory-previous">Previous</button>
             <span id="territory-page"></span>
             <button type="button" class="secondary" id="territory-next">Next</button>
           </div>
-        </aside>
+        </section>
       </div>
     </section>
     <section data-view="campaigns" hidden>
@@ -292,12 +300,12 @@
       <div id="metrics" class="metrics" aria-label="Campaign totals"></div>
       <section class="panel">
         <div class="section-head"><h2>Campaign activity</h2><button id="refresh" class="secondary" type="button">Refresh</button></div>
-        <div class="table-wrap"><table><thead><tr><th>Campaign</th><th>Channel</th><th>Next send</th><th>Accepted</th><th>Replies</th><th>Booked</th><th>Issues</th><th>Next batch ID</th><th>Action</th></tr></thead><tbody id="campaigns"></tbody></table></div>
+        <div class="table-wrap"><table><thead><tr><th>Campaign</th><th>Channel</th><th>Next send</th><th>Accepted</th><th>Replies</th><th>Booked</th><th>Issues</th><th>Next batch ID</th><th>Action</th></tr></thead><tbody id="campaign-rows"></tbody></table></div>
       </section>
     </section>
     <section data-view="planner" hidden>
       <header class="page-head"><p class="eyebrow">Outreach</p><h1>Campaign planner</h1><p>Build an offer, review the messages, and choose when to send.</p></header>
-      <form id="planner" class="stack">
+      <form id="campaign-planner-form" class="stack">
         <section class="panel">
           <div class="section-head"><div><h2>Audience and offer</h2><p>Use these details to draft outreach and answer customer questions.</p></div><button type="button" id="demo-offer" class="secondary" hidden>Use sample offer</button></div>
           <div class="grid">
@@ -356,7 +364,7 @@
       </section>
       <section class="panel spaced">
         <h2>Imported lists</h2>
-        <div class="table-wrap"><table><thead><tr><th>List</th><th>Contact channels</th><th>Eligible email</th><th>Eligible text</th></tr></thead><tbody id="lists"></tbody></table></div>
+        <div class="table-wrap"><table><thead><tr><th>List</th><th>Contact channels</th><th>Eligible email</th><th>Eligible text</th></tr></thead><tbody id="list-rows"></tbody></table></div>
       </section>
     </section>
     <section data-view="leads" hidden>

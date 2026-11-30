@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 import time
 
 from geography import locate_record
-
+from prospects import known_name
 
 
 @dataclass(frozen=True)
@@ -22,9 +22,10 @@ class ContactRecord:
 
 
 COLUMN_ALIASES = {
-    "name": "full_name", "email_address": "email", "e_mail": "email",
+    "name": "full_name", "contact_name": "full_name", "contact_full_name": "full_name",
+    "email_address": "email", "e_mail": "email",
     "phone_number": "phone", "mobile": "phone", "mobile_phone": "phone",
-    "company_name": "company", "business": "company",
+    "company_name": "company", "business": "company", "business_name": "company",
 }
 
 
@@ -59,6 +60,12 @@ def contact_rows(stream, field, read_date, address_for, invalid, yes):
                     location = ", ".join(part for part in (city, state, country) if part)[:180]
                 if any(c in value for c in "\r\n" for value in (name, last_name, company, full_name)):
                     raise invalid("Name and company must be on a single line.")
+                name, last_name, company, full_name = map(known_name, (name, last_name, company, full_name))
+                person = full_name or " ".join(value for value in (name, last_name) if value)
+                if person and person.casefold() == company.casefold():
+                    person = ""
+                    name = ""
+                    full_name = ""
                 first_name = name or (full_name.split()[0] if full_name else "")
             except invalid as exc:
                 yield None, [f"Record {index}: {exc}"]
@@ -83,7 +90,6 @@ def contact_rows(stream, field, read_date, address_for, invalid, yes):
                     errors.append(f"Record {index}, {channel}: {exc}")
             if not contacts and not errors:
                 errors.append(f"Record {index}: no email or phone number.")
-            person = full_name or " ".join(value for value in (name, last_name) if value)
             yield ContactRecord(person, company, tuple(contacts), niche, location, city, state, country) if contacts else None, errors
     except csv.Error as exc:
         raise invalid("The CSV could not be read. Check quoting and field lengths.") from exc

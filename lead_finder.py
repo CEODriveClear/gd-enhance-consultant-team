@@ -311,10 +311,11 @@ class LeadFinder:
                     continue
                 if matches:
                     prospect = next(iter(matches))
+                    db.execute("UPDATE prospects SET company=? WHERE id=? AND trim(company)=''", (item["name"], prospect))
                     existing += 1
                 else:
-                    prospect = db.execute("INSERT INTO prospects(name,company,created) VALUES (?,?,?)",
-                                          (item["name"], item["name"], now())).lastrowid
+                    prospect = db.execute("INSERT INTO prospects(company,created) VALUES (?,?)",
+                                          (item["name"], now())).lastrowid
                     created += 1
                 db.executemany("INSERT OR IGNORE INTO prospect_business_keys VALUES (?,?)",
                                [(key, prospect) for key in keys(item)])

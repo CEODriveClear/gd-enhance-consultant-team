@@ -39,6 +39,7 @@ STATIC = {
     "/mission-globe.js": ("mission-globe.js", "text/javascript; charset=utf-8"),
     "/mission-globe-land.json": ("mission-globe-land.json", "application/json"),
     "/premium.css": ("premium.css", "text/css; charset=utf-8"),
+    "/workspace-brand.css": ("workspace-brand.css", "text/css; charset=utf-8"),
     "/prospect-directory.css": ("prospect-directory.css", "text/css; charset=utf-8"),
     "/territory-atlas.json": ("territory-atlas.json", "application/json"),
     "/sample.csv": ("sample.csv", "text/csv; charset=utf-8"),
@@ -488,7 +489,8 @@ class Handler(BaseHTTPRequestHandler):
             main = f'<main class="public-page panel"><p class="eyebrow">{business}{mode}</p><h1>{title}</h1>{content}</main>'
         self.output(status, f"""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport"
             content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0a0b15">
-            <title>{title}</title><link rel="stylesheet" href="/style.css">{main}</html>""",
+            <title>{title}</title><link rel="stylesheet" href="/style.css">
+            <link rel="stylesheet" href="/workspace-brand.css">{main}</html>""",
             "text/html; charset=utf-8", extra)
 
     def webhook(self, path):

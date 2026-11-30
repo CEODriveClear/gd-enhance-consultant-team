@@ -15,6 +15,8 @@ const territoryCache = new Map();
 let selectedRegion = "";
 let prospectAfter = [0];
 let territoryToken = 0;
+let territorySearchTimer;
+let focusTerritoryHeading = false;
 
 function loadAtlas() {
   atlasPromise ??= fetch("/territory-atlas.json").then(response => {
@@ -31,9 +33,9 @@ function loadAtlas() {
 }
 
 function mixColor(count, max) {
-  if (!count || !max) return "rgba(86, 64, 150, 0.22)";
-  const t = Math.pow(count / max, 0.62);
-  const stops = [[48, 32, 92], [109, 78, 214], [198, 178, 255], [223, 245, 106]];
+  if (!count || !max) return "#171a36";
+  const t = Math.pow(count / max, 0.56);
+  const stops = [[43, 42, 83], [64, 64, 135], [104, 88, 186], [151, 123, 230]];
   const scaled = t * (stops.length - 1);
   const index = Math.min(stops.length - 2, Math.floor(scaled));
   const local = scaled - index;
@@ -73,6 +75,9 @@ function mountAtlas(svg) {
       svg.append(caption);
     }
     return atlas;
+  }).catch(error => {
+    atlasMounts.delete(svg);
+    throw error;
   }));
   return atlasMounts.get(svg);
 }
@@ -95,13 +100,14 @@ function paintMap(svg, data, options = {}) {
   for (const city of data?.cities || []) {
     if (city.x == null || (options.region && city.region !== options.region)) continue;
     const dot = document.createElementNS(SVG_NS, "circle");
-    const scale = Math.min(7.5, 2.2 + Math.sqrt(city.total) * 1.15);
+    const scale = Math.min(5.5, 1.6 + Math.log2(city.total + 1) * 0.62);
     dot.setAttribute("cx", city.x);
     dot.setAttribute("cy", city.y);
     dot.setAttribute("r", scale.toFixed(2));
     dot.dataset.region = city.region;
     dot.dataset.city = city.city;
     dot.dataset.total = String(city.total);
+    dot.classList.toggle("is-selected", city.city.toLowerCase() === options.query?.toLowerCase());
     dots.append(dot);
   }
 }
@@ -138,6 +144,11 @@ function bindMap(svg, handlers) {
   });
   svg.addEventListener("pointerleave", () => { tooltip.hidden = true; });
   svg.addEventListener("click", event => {
+    const dot = event.target.closest("circle");
+    if (dot) {
+      handlers.select?.(dot.dataset.region, dot.dataset.city);
+      return;
+    }
     const path = event.target.closest("path");
     if (path) handlers.select?.(path.dataset.id);
   });
@@ -146,7 +157,7 @@ function bindMap(svg, handlers) {
 function territoryFilters() {
   return {
     list_id: Number($("#territory-list").value || 0),
-    q: "",
+    q: $("#territory-search").value.trim(),
     niche: $("#territory-niche").value,
     called: $("#territory-called").value,
     stage: $("#territory-stage").value,
@@ -157,6 +168,7 @@ async function territoryData(filters, fresh = false) {
   const key = JSON.stringify(filters);
   if (!fresh && territoryCache.has(key)) return territoryCache.get(key);
   const data = await api("/api/territory", filters);
+  if (territoryCache.size >= 16) territoryCache.delete(territoryCache.keys().next().value);
   territoryCache.set(key, data);
   return data;
 }
@@ -182,12 +194,24 @@ function regionRecord(data, id) {
   return data.regions.find(region => region.id === id);
 }
 
+function openTerritoryRegion(region, city) {
+  if (city) $("#territory-search").value = city;
+  focusTerritoryHeading = true;
+  prospectAfter = [0];
+  const target = "#territory/" + region;
+  if (location.hash === target) void showTerritory();
+  else location.hash = target;
+}
+
+function territoryCount(total, singular, plural = singular + "s") {
+  return `${total.toLocaleString()} ${total === 1 ? singular : plural}`;
+}
+
 function renderRegionButtons(data) {
   const box = $("#territory-results");
   box.replaceChildren();
   $("#territory-pager").hidden = true;
-  $("#territory-kicker").textContent = "All regions";
-  $("#territory-heading").textContent = data.total ? "Prospects by area" : "No prospects in this view";
+  $("#territory-heading").textContent = "All regions";
   $("#territory-back").hidden = true;
   const ranked = data.regions.slice().sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
   if (!ranked.length) {
@@ -198,21 +222,24 @@ function renderRegionButtons(data) {
   for (const region of ranked) {
     const button = node("button", undefined, "territory-region");
     button.type = "button";
-    button.append(
-      node("span", region.name, "territory-region-name"),
-      node("strong", region.total.toLocaleString()),
-      node("small", `${region.called.toLocaleString()} called`),
-    );
-    button.addEventListener("click", () => { location.hash = "territory/" + region.id; });
+    const copy = node("span", undefined, "territory-person-copy");
+    copy.append(node("strong", region.name), node("small", `${region.called.toLocaleString()} called`));
+    button.append(copy, node("span", region.total.toLocaleString(), "territory-region-total"), territoryChevron());
+    button.addEventListener("click", () => openTerritoryRegion(region.id));
     box.append(button);
   }
+}
+
+function territoryChevron() {
+  const icon = node("span", undefined, "icon i-chevron-right territory-chevron");
+  icon.setAttribute("aria-hidden", "true");
+  return icon;
 }
 
 function renderProspects(page) {
   const box = $("#territory-results");
   box.replaceChildren();
-  $("#territory-kicker").textContent = page.name;
-  $("#territory-heading").textContent = `${page.total.toLocaleString()} prospect${page.total === 1 ? "" : "s"}`;
+  $("#territory-heading").textContent = page.name;
   $("#territory-back").hidden = false;
   if (!page.records.length) {
     box.append(node("p", "No prospects in this area for the current filters.", "territory-empty"));
@@ -224,17 +251,28 @@ function renderProspects(page) {
     tag.dataset.stage = record.stage;
     const call = node("span", record.called ? (CALL_LABELS[record.last_outcome] || "Called") : "Not called", "call-tag" + (record.called ? " called" : ""));
     const copy = node("span", undefined, "territory-person-copy");
-    copy.append(node("strong", record.name || "Unnamed prospect"), node("small", [record.city, record.company].filter(Boolean).join(" · ") || "No city on file"));
-    button.append(copy, tag, call);
-    button.addEventListener("click", () => document.dispatchEvent(new CustomEvent("gd:open-prospect", {detail: record.id})));
+    const title = record.display_name;
+    const company = record.display_kind === "company" || record.display_company.toLowerCase() === title.toLowerCase() ? "" : record.display_company;
+    const location = [company, record.city].filter(Boolean).join(" · ");
+    const contact = record.methods?.email?.address || record.methods?.sms?.address;
+    const badges = node("span", undefined, "territory-person-badges");
+    badges.append(tag, call);
+    copy.append(node("strong", title));
+    if (location) copy.append(node("small", location));
+    if (contact) copy.append(node("small", contact, "territory-contact"));
+    button.append(copy, badges, territoryChevron());
+    button.addEventListener("click", () => document.dispatchEvent(new CustomEvent("gd:open-prospect", {
+      detail: {id: record.id, trigger: button},
+    })));
     box.append(button);
   }
   const pageNumber = prospectAfter.length;
-  $("#territory-page").textContent = page.next || pageNumber > 1 ? `Page ${pageNumber}` : "";
+  $("#territory-page").textContent = `Page ${pageNumber}`;
   $("#territory-pager").hidden = !page.next && pageNumber === 1;
   $("#territory-previous").disabled = pageNumber === 1;
   $("#territory-next").disabled = !page.next;
   $("#territory-next").dataset.next = page.next || "";
+  box.scrollTop = 0;
 }
 
 async function showTerritory(fresh = false) {
@@ -242,6 +280,8 @@ async function showTerritory(fresh = false) {
   const view = $('[data-view="territory"]');
   if (view.hidden || state?.mode === "locked") return;
   const svg = $("#territory-svg");
+  const results = $("#territory-results");
+  results.setAttribute("aria-busy", "true");
   try {
     await mountAtlas(svg);
     if (token !== territoryToken) return;
@@ -250,30 +290,36 @@ async function showTerritory(fresh = false) {
     if (token !== territoryToken) return;
     syncTerritoryFilters(data);
     const hashRegion = location.hash.replace(/^#/, "").split("/")[1] || "";
-    selectedRegion = data.regions.some(region => region.id === hashRegion) ? hashRegion : "";
-    paintMap(svg, data, {selected: selectedRegion, region: selectedRegion});
+    const knownRegion = /^(US|CA)-[A-Z]{2}$/.test(hashRegion) && svg.querySelector(`[data-id="${hashRegion}"]`);
+    selectedRegion = knownRegion ? hashRegion : "";
+    view.classList.toggle("has-selected-region", Boolean(selectedRegion));
+    $("#territory-clear").hidden = !Object.entries(filters).some(([key, value]) => key === "list_id" ? value > 0 : Boolean(value));
+    paintMap(svg, data, {selected: selectedRegion, region: selectedRegion, query: filters.q});
     const reached = data.regions.length;
-    const sentence = `${data.located.toLocaleString()} placed · ${reached.toLocaleString()} ${reached === 1 ? "area" : "areas"} · ${data.unlocated.toLocaleString()} without a state or province`;
-    $("#territory-coverage").textContent = data.unlocated && !data.located
-      ? "None of these prospects have a state or province yet. Re-import the CSV with City, State, and Country columns, or put “City, State” in the location column."
-      : sentence;
+    const sentence = `${data.located.toLocaleString()} mapped across ${territoryCount(reached, "region")}`;
+    const gap = data.unlocated ? ` · ${data.unlocated.toLocaleString()} without a region` : "";
+    $("#territory-coverage").textContent = data.total ? sentence + gap : "No prospects match these filters.";
     const summary = $("#territory-summary");
     summary.replaceChildren();
     if (selectedRegion) {
       const region = regionRecord(data, selectedRegion);
-      if (region) {
-        summary.append(node("strong", region.total.toLocaleString()), node("span", `${region.called.toLocaleString()} called`));
-      }
       const page = await api("/api/territory/prospects", {...filters, region: selectedRegion, after: prospectAfter.at(-1) || 0});
       if (token !== territoryToken) return;
+      summary.replaceChildren(node("strong", territoryCount(page.total, "prospect")), node("span", `${(region?.called || 0).toLocaleString()} called`));
       renderProspects(page);
     } else {
-      const cities = new Set(data.cities.map(city => city.region + ":" + city.city)).size;
-      summary.append(node("strong", data.total.toLocaleString()), node("span", `${cities.toLocaleString()} cities on the map`));
+      summary.append(node("strong", territoryCount(data.located, "mapped prospect")), node("span", territoryCount(reached, "region")));
       renderRegionButtons(data);
     }
+    if (focusTerritoryHeading) {
+      focusTerritoryHeading = false;
+      // Keep keyboard focus attached to the new directory after a map/list selection.
+      $("#territory-heading").focus({preventScroll: !matchMedia("(max-width: 980px)").matches});
+    }
   } catch (error) {
-    if (token === territoryToken) $("#territory-coverage").textContent = error.message;
+    if (token === territoryToken) results.replaceChildren(node("p", error.message, "territory-empty"));
+  } finally {
+    if (token === territoryToken) results.setAttribute("aria-busy", "false");
   }
 }
 
@@ -289,22 +335,32 @@ bindMap($("#territory-svg"), {
     const called = info?.called || 0;
     placeTooltip(event, path.dataset.name, total ? `${total.toLocaleString()} prospects · ${called.toLocaleString()} called` : "No prospects");
   },
-  select(id) {
-    prospectAfter = [0];
-    location.hash = "territory/" + id;
-  },
+  select: openTerritoryRegion,
 });
 
-for (const id of ["territory-list", "territory-niche", "territory-stage", "territory-called"]) {
-  $("#" + id).addEventListener("change", () => {
-    territoryCache.clear();
-    prospectAfter = [0];
-    if (location.hash.includes("/")) location.hash = "territory";
-    else void showTerritory(true);
-  });
+const territorySelects = $$(".territory-filters select");
+
+function refreshTerritoryFilters() {
+  clearTimeout(territorySearchTimer);
+  prospectAfter = [0];
+  void showTerritory();
 }
+
+for (const select of territorySelects) select.addEventListener("change", refreshTerritoryFilters);
+$("#territory-search").addEventListener("input", () => {
+  clearTimeout(territorySearchTimer);
+  territoryToken += 1;
+  territorySearchTimer = setTimeout(refreshTerritoryFilters, 220);
+});
+$("#territory-clear").addEventListener("click", () => {
+  $("#territory-search").value = "";
+  for (const select of territorySelects) select.selectedIndex = 0;
+  refreshTerritoryFilters();
+  $("#territory-search").focus();
+});
 $("#territory-back").addEventListener("click", () => {
   prospectAfter = [0];
+  focusTerritoryHeading = true;
   location.hash = "territory";
 });
 $("#territory-next").addEventListener("click", () => {
@@ -319,6 +375,9 @@ $("#territory-previous").addEventListener("click", () => {
 });
 document.addEventListener("gd:navigate", event => {
   if (event.detail !== "territory") {
+    clearTimeout(territorySearchTimer);
+    territoryToken += 1;
+    focusTerritoryHeading = false;
     tooltip.hidden = true;
     return;
   }

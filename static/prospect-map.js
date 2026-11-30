@@ -35,6 +35,7 @@
   let next;
   let detail;
   let detailTrigger;
+  let detailPage;
   let callRequest;
   let timer;
   let focusSearch = false;
@@ -65,6 +66,7 @@
     directory.hidden = mapView;
     surface.classList.toggle("directory-mode", !mapView);
     overviewHeading.textContent = mapView ? "Prospect Map" : "Prospect List";
+    if (!overview.hidden) $("#workspace-page").textContent = overviewHeading.textContent;
     panel.setAttribute("aria-label", mapView ? "Prospect stage map" : "Prospect directory");
     $(".map-panel-title h2",panel).textContent = mapView ? "Engagement map" : "Prospect directory";
     feedback.textContent = mapView ? (graphDirty ? "Loading prospect positions…" : count(graphRows.length) + " mapped prospects") : (unavailable || "Contact details and pipeline stages");
@@ -203,7 +205,7 @@
     button.type = "button";
     button.dataset.prospectId = record.id;
     button.dataset.stage = record.stage;
-    const name = record.name || record.company || "Unnamed prospect";
+    const name = record.display_name;
     const nameWords = name.trim().split(/\s+/).filter(Boolean);
     const initials = (nameWords.length > 1 ? nameWords.slice(0,2).map(word => Array.from(word)[0]).join("") :
       Array.from(nameWords[0] || "?").slice(0,2).join("")).toUpperCase();
@@ -214,9 +216,9 @@
     const title = node("strong",name);
     title.title = name;
     label.append(title);
-    if (record.company && record.company !== name) {
-      const company = node("small",record.company);
-      company.title = record.company;
+    if (record.display_company && record.display_kind !== "company") {
+      const company = node("small",record.display_company);
+      company.title = record.display_company;
       label.append(company);
     }
     identity.append(monogram,label);
@@ -320,9 +322,10 @@
 
   function displayDetail(record) {
     detail = record;
-    $("#detail-name").textContent = record.name || record.company || "Unnamed prospect";
+    $("#detail-name").textContent = record.display_name;
     const place = [record.city, record.region_name].filter(Boolean).join(", ");
-    $("#detail-company").textContent = [...new Set([record.company,record.niche,place || record.location,...record.lists].filter(Boolean))].join(" · ");
+    const company = record.display_kind === "company" ? "" : record.display_company;
+    $("#detail-company").textContent = [...new Set([company,record.niche,place || record.location,...record.lists].filter(Boolean))].join(" · ");
     $("#detail-status").replaceChildren(stageTag(record.stage),node("span",record.called ? "Called" : "Not called",record.called ? "call-tag called" : "call-tag"));
     $("#detail-last-call").textContent = record.last_call ?
       "Last call · " + (outcomes[record.last_call.value] || "Call logged") + " · " + campaignDate(record.last_call.created) : "No calls logged";
@@ -365,14 +368,15 @@
 
   async function openDetail(id,trigger) {
     const request = ++detailRequest;
+    const page = location.hash.replace(/^#/, "").split("/")[0];
     if (trigger) trigger.setAttribute("aria-busy","true");
     try {
       const record = await api("/api/prospects/" + id);
-      const page = location.hash.replace(/^#/, "").split("/")[0] || "mission";
-      if (request !== detailRequest || (page !== "overview" && page !== "territory")) return;
+      if (request !== detailRequest || page !== location.hash.replace(/^#/, "").split("/")[0]) return;
       callForm.reset();
       callRequest = crypto.randomUUID();
       detailTrigger = trigger;
+      detailPage = page;
       $("#detail-feedback").hidden = true;
       displayDetail(record);
       if (!modal.open) modal.show();
@@ -457,19 +461,23 @@
   });
   modal.addEventListener("close",() => {
     const row = $$(".prospect-row").find(item => item.dataset.prospectId === String(detail?.id) && item.offsetParent);
-    if (!overview.hidden) (row || detailTrigger)?.focus();
+    const trigger = row || detailTrigger;
+    if (trigger?.getClientRects().length) trigger.focus({preventScroll: true});
     detail = null;
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && modal.open && !$("#command-palette").open) modal.close();
   });
   saveDetail(stageForm,"/api/prospects/stage",e => ({stage:e.stage.value}),"Pipeline stage saved.");
   saveDetail(callForm,"/api/prospects/call",e => ({outcome:e.outcome.value,note:e.note.value,request_id:callRequest}),"Call logged.");
 
   document.addEventListener("gd:open-prospect", event => {
     if (state?.mode === "locked") return;
-    void openDetail(event.detail);
+    void openDetail(event.detail.id, event.detail.trigger);
   });
   document.addEventListener("gd:navigate",event => {
+    if (modal.open && detailPage !== event.detail) modal.close();
     if (event.detail === "overview") { readView(); void loadGraph(); void refreshList(); }
-    else if (modal.open) modal.close();
   });
   document.addEventListener("gd:refresh",() => {
     graphDirty = true;
