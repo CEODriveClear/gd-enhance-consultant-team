@@ -373,7 +373,7 @@
                   <label>Customer list<select name="list_id"></select></label>
                   <label>Pipeline stage<select name="stage"><option value="">All stages</option><option value="new">New</option><option value="attempted">Attempted</option><option value="engaged">Engaged</option><option value="qualified">Qualified</option><option value="booked">Booked</option><option value="won">Won</option><option value="lost">Closed</option></select></label>
                 </div>
-                <p class="campaign-hint">The send includes contacts with permission for the selected channel. <a href="#lists">Manage customer lists</a></p>
+                <p class="campaign-hint">Stage and batch settings apply to the send. <a href="#lists">Manage customer lists</a></p>
                 <details class="campaign-options">
                   <summary>Batch settings</summary>
                   <div class="grid">
@@ -381,6 +381,7 @@
                     <label>Continue after contact ID<input name="after_contact_id" type="number" min="0" max="9007199254740991" value="0"></label>
                   </div>
                 </details>
+                <div id="campaign-planner-roster" hidden></div>
                 <div class="campaign-pane-footer"><button type="button" class="secondary" data-go="sequence">Continue to sequence →</button></div>
               </div>
               <div id="campaign-sequence-pane" class="campaign-tab-pane" role="tabpanel" aria-labelledby="campaign-sequence-tab" hidden>
@@ -500,7 +501,7 @@
       </section>
       <section class="panel spaced">
         <h2>Imported lists</h2>
-        <div class="table-wrap"><table><thead><tr><th>List</th><th>Contact channels</th><th>Eligible email</th><th>Eligible text</th></tr></thead><tbody id="list-rows"></tbody></table></div>
+        <div class="table-wrap"><table><thead><tr><th>List</th><th>Email addresses</th><th>Eligible email</th><th>Phone numbers</th><th>Eligible SMS</th></tr></thead><tbody id="list-rows"></tbody></table></div>
       </section>
     </section>
     <section data-view="leads" hidden>
@@ -628,6 +629,10 @@
         <label class="check"><input name="confirm_consent" type="checkbox" required><span id="detail-permission-confirm"></span></label>
         <div class="actions"><button class="primary" type="submit">Save permission</button><button class="secondary" id="detail-permission-cancel" type="button">Cancel</button></div>
       </form>
+      <section id="detail-profile" aria-labelledby="detail-profile-title" hidden>
+        <h3 id="detail-profile-title">Prospect profile</h3>
+        <dl id="detail-profile-fields" class="detail-profile-fields"></dl>
+      </section>
       <form class="stage-form" id="detail-stage">
         <label>Pipeline stage<select name="stage"></select></label>
         <button class="secondary" type="submit">Save stage</button>
@@ -656,11 +661,26 @@
       <label>Message<textarea rows="4" maxlength="12000" data-follow-body data-copy></textarea></label>
     </fieldset>
   </template>
+  <template id="campaign-roster-template">
+    <section class="campaign-roster" aria-label="Contacts on the selected list">
+      <h3>List contacts</h3>
+      <p class="campaign-hint" data-roster-summary role="status"></p>
+      <div class="campaign-roster-list" data-roster-list tabindex="0" role="region" aria-label="Contact addresses and consent" hidden>
+        <table><thead><tr><th scope="col">Contact</th><th scope="col">Consent status</th></tr></thead><tbody></tbody></table>
+      </div>
+      <div class="campaign-roster-pager" role="group" aria-label="List contact pages" hidden>
+        <button type="button" class="secondary" data-roster-previous>Previous</button>
+        <span data-roster-page></span>
+        <button type="button" class="secondary" data-roster-next>Next</button>
+      </div>
+    </section>
+  </template>
   <dialog id="campaign-review" class="campaign-dialog" aria-labelledby="campaign-review-title">
     <div class="campaign-dialog-head"><div><h2 id="campaign-review-title">Review campaign</h2><p id="campaign-review-audience"></p></div><form method="dialog"><button type="submit" class="secondary" aria-label="Close review">Close</button></form></div>
     <div class="campaign-dialog-body">
       <div class="campaign-review-facts"><div><span>First send</span><strong id="campaign-review-time"></strong></div><div><span>Recipient batch</span><strong id="campaign-review-count"></strong></div></div>
       <p id="campaign-review-excludes" class="campaign-hint"></p>
+      <div id="campaign-review-roster" hidden></div>
       <div class="grid">
         <label>Preview recipient<select id="campaign-review-person"></select></label>
         <label>Message<select id="campaign-review-step"></select></label>

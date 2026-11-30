@@ -385,7 +385,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path.startswith("/api/campaigns/"):
             campaigns = self.server.campaigns
             action = {"draft": campaigns.save_draft, "delete-draft": campaigns.delete_draft,
-                      "preview": campaigns.preview, "test": campaigns.test_send,
+                      "contacts": campaigns.contact_page, "preview": campaigns.preview, "test": campaigns.test_send,
                       "launch": campaigns.launch, "cancel": campaigns.cancel}.get(path.rsplit("/", 1)[-1])
             if action is None:
                 raise Rejected(404, "Action not found.")

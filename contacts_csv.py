@@ -1,12 +1,12 @@
 """CSV parsing used by both sample imports and streaming customer uploads."""
 
 import csv
-from dataclasses import dataclass
+from dataclasses import dataclass, field as dataclass_field
 from datetime import datetime, timezone
 import time
 
 from geography import locate_record
-from prospects import known_name
+from prospects import PROFILE_FIELDS, known_name
 
 
 @dataclass(frozen=True)
@@ -19,6 +19,7 @@ class ContactRecord:
     city: str = ""
     state: str = ""
     country: str = ""
+    profile: dict[str, str] = dataclass_field(default_factory=dict)
 
 
 COLUMN_ALIASES = {
@@ -26,7 +27,19 @@ COLUMN_ALIASES = {
     "email_address": "email", "e_mail": "email",
     "phone_number": "phone", "mobile": "phone", "mobile_phone": "phone",
     "company_name": "company", "business": "company", "business_name": "company",
+    "job_title": "title", "jobtitle": "title", "company_website": "website", "company_url": "website",
+    "linked_in": "linkedin", "verification_status": "email_verification",
 }
+
+PROFILE_UPSERT = f"""
+    INSERT INTO prospect_profiles(prospect_id,niche,location,city,region,country,{','.join(PROFILE_FIELDS)})
+    VALUES (?,?,?,?,?,?,{','.join('?' for _ in PROFILE_FIELDS)})
+    ON CONFLICT(prospect_id) DO UPDATE SET
+        niche=COALESCE(NULLIF(prospect_profiles.niche,''),excluded.niche),
+        location=COALESCE(NULLIF(prospect_profiles.location,''),excluded.location),
+        {','.join(f"{key}=COALESCE(NULLIF(excluded.{key},''),prospect_profiles.{key})"
+                   for key in ('city', 'region', 'country', *PROFILE_FIELDS))}
+"""
 
 
 def contact_rows(stream, field, read_date, address_for, invalid, yes):
@@ -51,7 +64,8 @@ def contact_rows(stream, field, read_date, address_for, invalid, yes):
                 last_name = field(row, "last_name", 80, False)
                 company = field(row, "company", 160, False)
                 full_name = field(row, "full_name", 160, False)
-                niche = " ".join((row.get("niche") or row.get("industry") or "").split())[:120]
+                niche = next((value for key in ("niche", "industry", "category")
+                              if (value := " ".join(row.get(key, "").split()))), "")[:120]
                 city = " ".join((row.get("city") or row.get("town") or "").split())[:80]
                 state = " ".join((row.get("state") or row.get("province") or row.get("state_province") or "").split())[:80]
                 country = " ".join((row.get("country") or "").split())[:60]
@@ -90,7 +104,8 @@ def contact_rows(stream, field, read_date, address_for, invalid, yes):
                     errors.append(f"Record {index}, {channel}: {exc}")
             if not contacts and not errors:
                 errors.append(f"Record {index}: no email or phone number.")
-            yield ContactRecord(person, company, tuple(contacts), niche, location, city, state, country) if contacts else None, errors
+            profile = {key: row.get(key, "").strip() for key in PROFILE_FIELDS}
+            yield ContactRecord(person, company, tuple(contacts), niche, location, city, state, country, profile) if contacts else None, errors
     except csv.Error as exc:
         raise invalid("The CSV could not be read. Check quoting and field lengths.") from exc
 
@@ -142,17 +157,10 @@ def attach_prospect(db, record, contact_ids, stamp):
         "INSERT OR IGNORE INTO prospect_channels VALUES (?,?)", [(contact, prospect) for contact in contact_ids],
     )
     place = locate_record(record.city, record.state, record.country, record.location)
-    if record.niche or record.location or place["city"] or place["region"]:
-        db.execute("""
-            INSERT INTO prospect_profiles(prospect_id,niche,location,city,region,country) VALUES (?,?,?,?,?,?)
-            ON CONFLICT(prospect_id) DO UPDATE SET
-                niche=COALESCE(NULLIF(prospect_profiles.niche,''),excluded.niche),
-                location=COALESCE(NULLIF(prospect_profiles.location,''),excluded.location),
-                city=CASE WHEN excluded.city!='' THEN excluded.city ELSE prospect_profiles.city END,
-                region=CASE WHEN excluded.region!='' THEN excluded.region ELSE prospect_profiles.region END,
-                country=CASE WHEN excluded.country!='' THEN excluded.country ELSE prospect_profiles.country END
-            """, (prospect, record.niche, record.location, place["city"], place["region"], place["country"]),
-        )
+    profile = tuple(record.profile.get(key, "") for key in PROFILE_FIELDS)
+    if record.niche or record.location or place["city"] or place["region"] or any(profile):
+        db.execute(PROFILE_UPSERT, (prospect, record.niche, record.location, place["city"], place["region"],
+                                    place["country"], *profile))
 
 
 def mark_import(db, job_id, status, detail=""):

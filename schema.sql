@@ -151,7 +151,15 @@ CREATE TABLE IF NOT EXISTS prospect_profiles (
     location TEXT NOT NULL DEFAULT '',
     city TEXT NOT NULL DEFAULT '',
     region TEXT NOT NULL DEFAULT '',
-    country TEXT NOT NULL DEFAULT ''
+    country TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    website TEXT NOT NULL DEFAULT '',
+    linkedin TEXT NOT NULL DEFAULT '',
+    email_verification TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    outreach_status TEXT NOT NULL DEFAULT '',
+    owner TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS prospect_lists (
     prospect_id INTEGER NOT NULL REFERENCES prospects(id),

@@ -221,13 +221,9 @@ class Desk:
             db.execute("""CREATE INDEX IF NOT EXISTS message_campaign_attempts ON messages(campaign_id,send_attempted)
                           WHERE send_attempted IS NOT NULL AND kind IN ('initial','followup')""")
             profiles = {row["name"] for row in db.execute("PRAGMA table_info(prospect_profiles)")}
-            for column, definition in {
-                "city": "TEXT NOT NULL DEFAULT ''",
-                "region": "TEXT NOT NULL DEFAULT ''",
-                "country": "TEXT NOT NULL DEFAULT ''",
-            }.items():
+            for column in ("city", "region", "country", *prospects.PROFILE_FIELDS):
                 if column not in profiles:
-                    db.execute(f"ALTER TABLE prospect_profiles ADD COLUMN {column} {definition}")
+                    db.execute(f"ALTER TABLE prospect_profiles ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
             db.execute("CREATE INDEX IF NOT EXISTS prospect_profiles_region ON prospect_profiles(region, prospect_id)")
             db.execute("""CREATE TABLE IF NOT EXISTS mission_goal (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -1067,6 +1063,8 @@ class Desk:
         with self.db() as db:
             lists = db.execute(
                 """SELECT l.id,l.name, COUNT(lm.contact_id) AS total,
+                          COUNT(*) FILTER (WHERE c.channel='sms') AS sms_total,
+                          COUNT(*) FILTER (WHERE c.channel='email') AS email_total,
                           SUM(CASE WHEN c.channel='sms' AND c.opted_in=1 AND c.suppressed=0 THEN 1 ELSE 0 END) AS sms,
                           SUM(CASE WHEN c.channel='email' AND c.opted_in=1 AND c.suppressed=0 THEN 1 ELSE 0 END) AS email
                    FROM lists l LEFT JOIN list_members lm ON lm.list_id=l.id

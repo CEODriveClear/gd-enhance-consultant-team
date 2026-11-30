@@ -77,6 +77,73 @@ def drain(finder):
 
 
 class FeatureTests(unittest.TestCase):
+    def test_prospect_csv_stores_all_fields_and_preserves_consent_on_reimport(self):
+        header = ("Business,Category,Contact Name,Title,Email,Phone,Website,City,State,Country,LinkedIn,"
+                  "Email Verification,Source,Notes,Outreach Status,Owner")
+        csv = '\n'.join([
+            header,
+            'Sample Dental,Dentists & Dental Practices,Avery Quinn,Office Manager,avery@example.test,+19185550101,'
+            'https://sample.example,Tulsa,Oklahoma,United States,https://linkedin.com/in/sample,Verified,'
+            '"leads.csv, leads (2).csv","Private practice; Headcount: 12",Not Contacted,Josh',
+            'No Address,Dentists & Dental Practices,Jamie Smith,Dentist,,,https://no-address.example,Tulsa,'
+            'Oklahoma,United States,,Unknown,leads.csv,,Not Contacted,',
+        ])
+        with TemporaryDirectory() as temp:
+            desk = make_test_desk(Path(temp) / "profiles.sqlite")
+            data = {"list_name": "Prospect import", "confirm_consent": True}
+            result = desk.import_csv({**data, "csv": csv})
+            self.assertEqual((result["valid"], result["error_count"]), (2, 1))
+            self.assertIn("no email or phone", result["errors"][0])
+            expected = {
+                "name": "Avery Quinn", "company": "Sample Dental", "niche": "Dentists & Dental Practices",
+                "title": "Office Manager", "website": "https://sample.example", "city": "Tulsa",
+                "region": "US-OK", "country": "US", "linkedin": "https://linkedin.com/in/sample",
+                "email_verification": "Verified", "source": "leads.csv, leads (2).csv",
+                "notes": "Private practice; Headcount: 12", "outreach_status": "Not Contacted", "owner": "Josh",
+            }
+            record = desk.prospect(1)
+            self.assertEqual({key: record[key] for key in expected}, expected)
+            self.assertEqual([row["address"] for row in record["channels"]], ["avery@example.test", "+19185550101"])
+            self.assertEqual(snapshot(desk)["records"][0]["title"], "Office Manager")
+            self.assertTrue(all(not channel["opted_in"] for channel in record["channels"]))
+            with desk.db(True) as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM contacts WHERE consent_source!=''").fetchone()[0], 0)
+                db.execute("""UPDATE contacts SET opted_in=1,consent_source='web form',consent_at='2025-03-01',
+                              suppressed=1 WHERE channel='email'""")
+                db.execute("UPDATE prospects SET stage='qualified'")
+            update = ("Business,Contact Name,Email,Job Title,Company URL,Linked In,Verification Status,Notes,"
+                      "Outreach Status,Owner\nSample Dental,Avery Quinn,avery@example.test,Director,,"
+                      "linkedin.com/in/updated,Catch All,,Replied,Mark")
+            desk.import_csv({**data, "csv": update})
+            record = desk.prospect(1)
+            self.assertEqual((record["title"], record["linkedin"], record["email_verification"], record["owner"]),
+                             ("Director", "linkedin.com/in/updated", "Catch All", "Mark"))
+            self.assertEqual((record["outreach_status"], record["stage"]), ("Replied", "qualified"))
+            self.assertEqual((record["website"], record["notes"], record["source"], record["niche"]),
+                             tuple(expected[key] for key in ("website", "notes", "source", "niche")))
+            with desk.db() as db:
+                consent = db.execute("SELECT opted_in,consent_source,consent_at,suppressed FROM contacts WHERE channel='email'").fetchone()
+                self.assertEqual(tuple(consent), (1, "web form", "2025-03-01", 1))
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM list_members").fetchone()[0], 2)
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM prospects").fetchone()[0], 1)
+
+    def test_existing_profile_table_migrates_in_place(self):
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "legacy-profile.sqlite"
+            old_database(path, 1)
+            with sqlite3.connect(path) as db:
+                db.execute("""CREATE TABLE prospect_profiles (
+                    prospect_id INTEGER PRIMARY KEY, niche TEXT NOT NULL DEFAULT '', location TEXT NOT NULL DEFAULT '',
+                    city TEXT NOT NULL DEFAULT '', region TEXT NOT NULL DEFAULT '', country TEXT NOT NULL DEFAULT '')""")
+                db.execute("INSERT INTO prospect_profiles VALUES (1,'Dental','Tulsa, Oklahoma','Tulsa','US-OK','US')")
+            desk = make_test_desk(path)
+            record = desk.prospect(1)
+            self.assertEqual((record["niche"], record["region"], record["website"], record["owner"]),
+                             ("Dental", "US-OK", "", ""))
+            self.assertTrue(record["channels"][0]["opted_in"])
+            self.assertTrue(record["channels"][0]["suppressed"])
+            self.assertEqual(make_test_desk(path).prospect(1), record)
+
     def test_full_map_on_copy_of_legacy_database(self):
         with TemporaryDirectory() as temp:
             old, copy = Path(temp) / "old.sqlite3", Path(temp) / "copy.sqlite3"

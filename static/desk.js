@@ -216,7 +216,7 @@ function render() {
     [state.channels.email ? "Email connected" : "Email offline", state.channels.sms ? "SMS connected" : "SMS offline",
       state.ai_ready ? "AI enabled" : "AI offline"].join(" · ");
   $("#demo-import").hidden = state.mode !== "demo";
-  rows("list-rows", state.lists.map(list => [list.name, list.total, list.email, list.sms]), 4, "No lists imported.");
+  rows("list-rows", state.lists.map(list => [list.name, list.email_total, list.email, list.sms_total, list.sms]), 5, "No lists imported.");
   rows("slots", state.slots.map(slot => [
     campaignDate(slot.starts), slot.booked ? "Booked" : "Available", slot.name || "—",
     slot.booked ? (slot.contact_id ? control("Open conversation", async () => {
