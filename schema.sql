@@ -131,8 +131,12 @@ CREATE INDEX IF NOT EXISTS prospect_events_recent ON prospect_events(prospect_id
 CREATE TABLE IF NOT EXISTS prospect_profiles (
     prospect_id INTEGER PRIMARY KEY REFERENCES prospects(id),
     niche TEXT NOT NULL DEFAULT '',
-    location TEXT NOT NULL DEFAULT ''
+    location TEXT NOT NULL DEFAULT '',
+    city TEXT NOT NULL DEFAULT '',
+    region TEXT NOT NULL DEFAULT '',
+    country TEXT NOT NULL DEFAULT ''
 );
+CREATE INDEX IF NOT EXISTS prospect_profiles_region ON prospect_profiles(region, prospect_id);
 CREATE TABLE IF NOT EXISTS prospect_lists (
     prospect_id INTEGER NOT NULL REFERENCES prospects(id),
     list_id INTEGER NOT NULL REFERENCES lists(id),
@@ -178,3 +182,12 @@ CREATE TABLE IF NOT EXISTS lead_enrichments (
     updated INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS lead_enrichments_queue ON lead_enrichments(status, result_id);
+
+CREATE TABLE IF NOT EXISTS mission_goal (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    target_cents INTEGER NOT NULL,
+    start_date TEXT NOT NULL,
+    day_count INTEGER NOT NULL,
+    revenue_mode TEXT NOT NULL CHECK (revenue_mode IN ('auto','manual')),
+    manual_cents INTEGER
+);

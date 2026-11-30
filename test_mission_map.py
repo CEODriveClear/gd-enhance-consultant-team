@@ -1,0 +1,123 @@
+"""Goal settings, place names, and the USA/Canada territory aggregate."""
+
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from desk import Desk, Invalid, Settings
+from geography import locate_record, mission_window
+from providers import Providers
+
+
+def make_desk(path):
+    settings = Settings({
+        "APP_MODE": "demo", "APP_DB": str(path), "PUBLIC_URL": "http://127.0.0.1:8765",
+        "ADMIN_PASSWORD": "synthetic-credential-for-tests",
+    })
+    return Desk(settings, Providers(settings))
+
+
+def import_places(desk, csv):
+    return desk.import_csv({"list_name": "Places", "csv": csv, "confirm_consent": True})
+
+
+class MissionMapTests(unittest.TestCase):
+    def test_place_names_and_abbreviations(self):
+        self.assertEqual(locate_record(state="California")["region"], "US-CA")
+        self.assertEqual(locate_record(state="CA")["region"], "US-CA")
+        self.assertEqual(locate_record(location="Austin, TX")["region"], "US-TX")
+        self.assertEqual(locate_record(location="Toronto, Ontario, Canada")["region"], "CA-ON")
+        self.assertEqual(locate_record(location="Toronto, ON")["city"], "Toronto")
+        self.assertEqual(locate_record(state="QC", country="Canada")["region"], "CA-QC")
+        # A two-letter "CA" with country Canada is Canada, not California.
+        self.assertEqual(locate_record(state="CA", country="Canada")["region"], "")
+        self.assertEqual(locate_record(city="Toronto", country="Canada")["region"], "CA-ON")
+        window = mission_window("2026-11-30", 45, __import__("datetime").date(2026, 11, 30))
+        self.assertEqual((window["remaining_days"], window["elapsed_days"], window["phase"]), (45, 0, "active"))
+
+    def test_csv_city_state_country_and_territory_filters(self):
+        with TemporaryDirectory() as temp:
+            desk = make_desk(Path(temp) / "places.sqlite3")
+            import_places(desk, "\n".join([
+                "first_name,email,city,state,country,niche,email_opt_in",
+                "Ava,ava@example.test,Los Angeles,California,United States,med spa,no",
+                "Noah,noah@example.test,Toronto,Ontario,Canada,legal,no",
+                "Mia,mia@example.test,Austin,TX,USA,med spa,no",
+                "Leo,leo@example.test,,, ,remote,no",
+            ]))
+            report = desk.territory({"list_id": 0, "q": "", "niche": "", "called": "", "stage": ""})
+            counts = {row["id"]: row["total"] for row in report["regions"]}
+            self.assertEqual(counts["US-CA"], 1)
+            self.assertEqual(counts["US-TX"], 1)
+            self.assertEqual(counts["CA-ON"], 1)
+            self.assertEqual(report["unlocated"], 1)
+            self.assertEqual(report["total"], 4)
+            self.assertIn("med spa", report["niches"])
+            los_angeles = next(city for city in report["cities"] if city["city"] == "Los Angeles")
+            self.assertIsNotNone(los_angeles["x"])
+            filtered = desk.territory({"list_id": 0, "q": "", "niche": "legal", "called": "", "stage": ""})
+            self.assertEqual([row["id"] for row in filtered["regions"]], ["CA-ON"])
+            page = desk.territory_prospects({
+                "region": "US-CA", "list_id": 0, "q": "", "niche": "", "called": "", "stage": "", "after": 0,
+            })
+            self.assertEqual(page["name"], "California")
+            self.assertEqual([(row["name"], row["city"]) for row in page["records"]], [("Ava", "Los Angeles")])
+            self.assertEqual(desk.prospect(page["records"][0]["id"])["region_name"], "California")
+
+    def test_location_text_is_backfilled_and_revenue_is_not_invented(self):
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "goal.sqlite3"
+            desk = make_desk(path)
+            with desk.db(True) as db:
+                prospect = db.execute("INSERT INTO prospects(name,created) VALUES ('Blake',1)").lastrowid
+                db.execute(
+                    "INSERT INTO prospect_profiles(prospect_id,location) VALUES (?,?)",
+                    (prospect, "Ottawa, Ontario"),
+                )
+            reopened = make_desk(path)
+            report = reopened.territory({"list_id": 0, "q": "", "niche": "", "called": "", "stage": ""})
+            self.assertEqual(report["regions"][0]["id"], "CA-ON")
+            mission = reopened.mission()
+            self.assertEqual(mission["target_cents"], 10_000_000)
+            self.assertEqual(mission["day_count"], 45)
+            self.assertEqual(mission["revenue_cents"], 0)
+            self.assertEqual(mission["revenue_source"], "none")
+            self.assertEqual(mission["won"], 0)
+            saved = reopened.update_mission({
+                "target_cents": 5_000_000, "day_count": 30, "revenue_mode": "manual",
+                "manual_cents": 125_000, "start_date": mission["start_date"],
+            })
+            self.assertEqual((saved["revenue_cents"], saved["revenue_source"], saved["target_cents"]),
+                             (125_000, "manual", 5_000_000))
+            reopened.update_mission({
+                "target_cents": 10_000_000, "day_count": 45, "revenue_mode": "auto",
+                "start_date": mission["start_date"],
+            })
+            with reopened.db(True) as db:
+                contact = db.execute(
+                    """INSERT INTO contacts(channel,address,name,opted_in,consent_source,consent_at)
+                       VALUES ('email','pay@example.test','Pay',0,'','')"""
+                ).lastrowid
+                campaign = db.execute(
+                    """INSERT INTO campaigns(request_id,name,channel,subject,body,followup,delay_hours,auto_reply,auto_payment,created)
+                       VALUES ('req-pay','Pay','email','Subject','Body','',1,0,0,1)"""
+                ).lastrowid
+                db.execute("INSERT INTO links(token,contact_id,campaign_id,kind) VALUES ('tokpay',?,?,'payment')",
+                           (contact, campaign))
+                db.execute("INSERT INTO payments(session_id,token,amount,currency,created) VALUES ('sess','tokpay',250000,'usd',1)")
+                db.execute("INSERT INTO payments(session_id,token,amount,currency,created) VALUES ('yen','tokpay',5000,'jpy',1)")
+                db.execute("UPDATE prospects SET stage='won' WHERE id=?", (prospect,))
+            counted = reopened.mission()
+            self.assertEqual(counted["revenue_cents"], 250_000)
+            self.assertEqual(counted["revenue_source"], "payments")
+            self.assertEqual(counted["other_payment_count"], 1)
+            self.assertEqual(counted["won"], 1)
+            self.assertEqual(counted["revenue_cents"], 250_000)
+            with self.assertRaises(Invalid):
+                reopened.update_mission({
+                    "target_cents": 0, "day_count": 45, "revenue_mode": "auto", "start_date": mission["start_date"],
+                })
+
+
+if __name__ == "__main__":
+    unittest.main()

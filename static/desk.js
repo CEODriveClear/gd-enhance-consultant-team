@@ -5,7 +5,19 @@ const $$ = (selector, parent = document) => [...parent.querySelectorAll(selector
 const planner = $("#planner");
 const notice = $("#notice");
 const offerKeys = ["outcome", "first_step", "quick_win", "proof", "turnaround", "effort"];
-const pageNames = ["overview", "campaigns", "planner", "lists", "leads", "discovery", "inbox", "appointments"];
+const pageNames = ["mission", "territory", "overview", "campaigns", "planner", "lists", "leads", "discovery", "inbox", "appointments"];
+const commands = [
+  ["mission", "Mission", "45-day goal and the territory map"],
+  ["territory", "Territory", "United States and Canada"],
+  ["overview", "Prospect map", "Pipeline engagement map"],
+  ["lists", "Customer lists", "Import and review lists"],
+  ["leads", "Lead Finder", "Search for businesses"],
+  ["discovery", "Email finder", "Public company emails"],
+  ["inbox", "Inbox", "Conversations"],
+  ["campaigns", "Campaigns", "Sends and replies"],
+  ["planner", "Campaign planner", "Build an offer"],
+  ["appointments", "Appointments", "Open times"],
+];
 let state;
 let discovered = [];
 let importPoll;
@@ -106,15 +118,19 @@ function channelName(value) {
 }
 
 function navigate() {
-  const target = location.hash.slice(1);
-  const page = state?.mode !== "locked" && pageNames.includes(target) ? target : "overview";
+  const id = location.hash.replace(/^#/, "").split("/")[0];
+  const locked = !state || state.mode === "locked";
+  const page = !locked && pageNames.includes(id) ? id : locked ? "overview" : "mission";
+  document.body.classList.toggle("mission-mode", page === "mission");
+  const mission = $("#mission");
+  if (mission) mission.hidden = page !== "mission";
   for (const view of $$("[data-view]")) view.hidden = page !== view.dataset.view;
   for (const tab of $$("[data-page]")) {
-    if (tab.dataset.page === page) {
-      tab.setAttribute("aria-current", "page");
-      $("#workspace-page").textContent = tab.textContent.trim();
-    } else tab.removeAttribute("aria-current");
+    if (tab.dataset.page === page) tab.setAttribute("aria-current", "page");
+    else tab.removeAttribute("aria-current");
   }
+  const side = $(`.sidebar [data-page="${page}"]`);
+  if (side) $("#workspace-page").textContent = side.textContent.trim();
   if (page === "inbox" && contactId) void run(null, () => openThread(contactId));
   if (page === "lists" && state) void run(null, refreshImports);
   document.dispatchEvent(new CustomEvent("gd:navigate", {detail:page}));
@@ -125,13 +141,59 @@ function toggleNavigation(open) {
   $("#nav-toggle").setAttribute("aria-expanded", String(open));
 }
 
-function searchWorkspace() {
+function searchProspects(query = "") {
   if (!state || state.mode === "locked" || $("#prospect-detail").open) return;
-  const focus = () => $("#prospect-search").focus();
+  const focus = () => {
+    const field = $("#prospect-search");
+    if (query) {
+      field.value = query;
+      field.dispatchEvent(new Event("input"));
+    }
+    field.focus();
+  };
   if ($('[data-view="overview"]').hidden) {
     window.addEventListener("hashchange", focus, {once:true});
     location.hash = "overview";
   } else focus();
+}
+
+function renderCommands(query) {
+  const needle = query.trim().toLowerCase();
+  const box = $("#command-results");
+  box.replaceChildren();
+  const matches = commands.filter(([, label, hint]) => !needle || `${label} ${hint}`.toLowerCase().includes(needle));
+  for (const [id, label, hint] of matches) {
+    const button = node("button", undefined, "command-item");
+    button.type = "button";
+    button.setAttribute("role", "option");
+    button.append(node("strong", label), node("small", hint));
+    button.addEventListener("click", () => {
+      $("#command-palette").close();
+      location.hash = id;
+    });
+    box.append(button);
+  }
+  if (needle) {
+    const button = node("button", undefined, "command-item");
+    button.type = "button";
+    button.setAttribute("role", "option");
+    button.append(node("strong", `Search prospects for “${query.trim()}”`), node("small", "Opens the prospect map"));
+    button.addEventListener("click", () => {
+      $("#command-palette").close();
+      searchProspects(query.trim());
+    });
+    box.append(button);
+  }
+  const first = $("button", box);
+  if (first) first.classList.add("is-active");
+}
+
+function openPalette() {
+  if (!state || state.mode === "locked" || $("#prospect-detail").open || $("#command-palette").open) return;
+  $("#command-input").value = "";
+  renderCommands("");
+  $("#command-palette").showModal();
+  $("#command-input").focus();
 }
 
 function selectedList() {
@@ -301,10 +363,14 @@ async function openThread(id) {
 
 async function refresh() {
   const first = !state;
-  state = await api("/api/state");
-  render();
-  if (first || state.mode === "locked") navigate();
-  document.dispatchEvent(new CustomEvent("gd:refresh"));
+  try {
+    state = await api("/api/state");
+    render();
+    if (first || state.mode === "locked") navigate();
+    document.dispatchEvent(new CustomEvent("gd:refresh"));
+  } finally {
+    document.documentElement.classList.remove("booting");
+  }
 }
 
 function offerData() {
@@ -543,17 +609,33 @@ $("#nav-toggle").addEventListener("click", event => toggleNavigation(event.curre
 $("#workspace-nav").addEventListener("click", event => {
   if (event.target.closest("[data-page]")) toggleNavigation(false);
 });
-$("#workspace-search").addEventListener("click", searchWorkspace);
+$("#workspace-search").addEventListener("click", openPalette);
+$("#command-input").addEventListener("input", event => renderCommands(event.target.value));
+$("#command-form").addEventListener("submit", event => {
+  event.preventDefault();
+  $("#command-results .is-active")?.click();
+});
+$("#command-palette").addEventListener("keydown", event => {
+  const items = $$("#command-results button");
+  const index = items.findIndex(item => item.classList.contains("is-active"));
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    const next = items[index + (event.key === "ArrowDown" ? 1 : -1)] || items[event.key === "ArrowDown" ? 0 : items.length - 1];
+    for (const item of items) item.classList.toggle("is-active", item === next);
+    next?.scrollIntoView({block: "nearest"});
+  }
+});
 document.addEventListener("keydown", event => {
   if (event.key === "Escape" && $("#nav-toggle").getAttribute("aria-expanded") === "true") {
     toggleNavigation(false);
     $("#nav-toggle").focus();
   }
-  if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey ||
-      event.target.closest("input,textarea,select,[contenteditable]") || !state || state.mode === "locked" ||
-      $("#prospect-detail").open) return;
-  event.preventDefault();
-  searchWorkspace();
+  if ((event.key === "/" || (event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey))) &&
+      !event.altKey && !event.target.closest("input,textarea,select,[contenteditable]") &&
+      state && state.mode !== "locked" && !$("#prospect-detail").open) {
+    event.preventDefault();
+    openPalette();
+  }
 });
 window.addEventListener("hashchange", navigate);
 navigate();

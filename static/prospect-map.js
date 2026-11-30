@@ -242,7 +242,8 @@
   function displayDetail(record) {
     detail = record;
     $("#detail-name").textContent = record.name || record.company || "Unnamed prospect";
-    $("#detail-company").textContent = [...new Set([record.company,record.niche,record.location,...record.lists].filter(Boolean))].join(" · ");
+    const place = [record.city, record.region_name].filter(Boolean).join(", ");
+    $("#detail-company").textContent = [...new Set([record.company,record.niche,place || record.location,...record.lists].filter(Boolean))].join(" · ");
     $("#detail-status").replaceChildren(stageTag(record.stage),node("span",record.called ? "Called" : "Not called",record.called ? "call-tag called" : "call-tag"));
     $("#detail-last-call").textContent = record.last_call ?
       "Last call · " + (outcomes[record.last_call.value] || "Call logged") + " · " + campaignDate(record.last_call.created) : "No calls logged";
@@ -285,10 +286,11 @@
 
   async function openDetail(id,trigger) {
     const request = ++detailRequest;
-    trigger.setAttribute("aria-busy","true");
+    if (trigger) trigger.setAttribute("aria-busy","true");
     try {
       const record = await api("/api/prospects/" + id);
-      if (request !== detailRequest || overview.hidden) return;
+      const page = location.hash.replace(/^#/, "").split("/")[0] || "mission";
+      if (request !== detailRequest || (page !== "overview" && page !== "territory")) return;
       callForm.reset();
       callRequest = crypto.randomUUID();
       detailTrigger = trigger;
@@ -298,7 +300,7 @@
     } catch (error) {
       flash(error.message,true);
     } finally {
-      trigger.removeAttribute("aria-busy");
+      if (trigger) trigger.removeAttribute("aria-busy");
     }
   }
 
@@ -319,6 +321,7 @@
         graphRows = graphRows.map(row => row[0] === id ? [id,updated.stage,updated.called,...row.slice(3)] : row);
         atlas.setRows(graphRows,group.value,pairLists(),previousStage !== updated.stage ? id : null);
         void refreshList();
+        document.dispatchEvent(new CustomEvent("gd:prospect-updated"));
       } catch (error) {
         if (detail?.id === id && modal.open) detailMessage(error.message,true);
       } finally {
@@ -371,6 +374,10 @@
   saveDetail(stageForm,"/api/prospects/stage",e => ({stage:e.stage.value}),"Pipeline stage saved.");
   saveDetail(callForm,"/api/prospects/call",e => ({outcome:e.outcome.value,note:e.note.value,request_id:callRequest}),"Call logged.");
 
+  document.addEventListener("gd:open-prospect", event => {
+    if (state?.mode === "locked") return;
+    void openDetail(event.detail);
+  });
   document.addEventListener("gd:navigate",event => {
     if (event.detail === "overview") { void loadGraph(); void refreshList(); }
     else if (modal.open) modal.close();

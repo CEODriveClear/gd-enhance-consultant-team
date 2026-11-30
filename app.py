@@ -34,6 +34,10 @@ STATIC = {
     "/atlas.js": ("atlas.js", "text/javascript; charset=utf-8"),
     "/atlas-layout.js": ("atlas-layout.js", "text/javascript; charset=utf-8"),
     "/lead-finder.js": ("lead-finder.js", "text/javascript; charset=utf-8"),
+    "/territory.js": ("territory.js", "text/javascript; charset=utf-8"),
+    "/mission.js": ("mission.js", "text/javascript; charset=utf-8"),
+    "/premium.css": ("premium.css", "text/css; charset=utf-8"),
+    "/territory-atlas.json": ("territory-atlas.json", "application/json"),
     "/sample.csv": ("sample.csv", "text/csv; charset=utf-8"),
 }
 UPLOAD_LIMIT = 250 * 1024 * 1024
@@ -103,7 +107,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.desk.s
 
     def output(self, status, payload, mime="application/json", extra=None):
-        if mime == "application/json":
+        if mime == "application/json" and not isinstance(payload, (bytes, bytearray)):
             payload = json.dumps(payload, ensure_ascii=False).encode()
         elif isinstance(payload, str):
             payload = payload.encode()
@@ -343,6 +347,12 @@ class Handler(BaseHTTPRequestHandler):
             result = desk.prospect_stage(data)
         elif path == "/api/prospects/call":
             result = desk.prospect_call(data)
+        elif path == "/api/territory":
+            result = desk.territory(data)
+        elif path == "/api/territory/prospects":
+            result = desk.territory_prospects(data)
+        elif path == "/api/mission":
+            result = desk.update_mission(data)
         elif path == "/api/import":
             result = desk.import_csv(data)
         elif path == "/api/batch":
@@ -595,6 +605,11 @@ def lead_worker(leads, stop):
 def main():
     settings = load_settings()
     desk = Desk(settings, Providers(settings))
+    if not settings.live:
+        from demo_data import seed_if_empty
+        seeded = seed_if_empty(desk)
+        if seeded:
+            print(f"Loaded {seeded} sample prospects across the United States and Canada.", flush=True)
     stop = threading.Event()
     with ThreadingHTTPServer((settings.host, settings.port), Handler) as server:
         server.desk = desk

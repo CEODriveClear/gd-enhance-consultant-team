@@ -2,6 +2,8 @@
 
 from collections import defaultdict
 
+from geography import city_point, region_name
+
 STAGES = {
     "new": "New",
     "attempted": "Attempted",
@@ -181,7 +183,9 @@ def detail(db, prospect_id):
         ORDER BY 1 LIMIT 25
         """, (prospect_id, prospect_id),
     )
-    profile = db.execute("SELECT niche,location FROM prospect_profiles WHERE prospect_id=?", (prospect_id,)).fetchone()
+    profile = db.execute(
+        "SELECT niche,location,city,region,country FROM prospect_profiles WHERE prospect_id=?", (prospect_id,),
+    ).fetchone()
     last_call = db.execute("""SELECT value,created FROM prospect_events WHERE prospect_id=? AND kind='call'
                               ORDER BY created DESC,id DESC LIMIT 1""", (prospect_id,)).fetchone()
     activity = db.execute(
@@ -196,11 +200,139 @@ def detail(db, prospect_id):
            WHERE pc.prospect_id=? AND s.booked IS NOT NULL
            ORDER BY created DESC,id DESC LIMIT 24""", (prospect_id,) * 3,
     )
+    place = dict(profile) if profile else {"niche": "", "location": "", "city": "", "region": "", "country": ""}
     return {
         **dict(row),
-        **(dict(profile) if profile else {"niche": "", "location": ""}),
+        **place,
+        "region_name": region_name(place.get("region", "")),
         "last_call": dict(last_call) if last_call else None,
         "channels": [dict(x) for x in methods],
         "lists": [x["name"] for x in lists],
         "activity": [dict(x) for x in activity],
+    }
+
+
+def _scope(list_id, search, niche):
+    clauses, params = [], []
+    if list_id:
+        clauses.append("""(
+            EXISTS (SELECT 1 FROM prospect_lists pl WHERE pl.prospect_id=p.id AND pl.list_id=?)
+            OR EXISTS (
+                SELECT 1 FROM prospect_channels pc JOIN list_members lm ON lm.contact_id=pc.contact_id
+                WHERE pc.prospect_id=p.id AND lm.list_id=?
+            )
+        )""")
+        params.extend([list_id, list_id])
+    if search:
+        clause, values = search_scope(search)
+        clauses.append(clause)
+        params.extend(values)
+    if niche:
+        clauses.append("lower(COALESCE(pp.niche,''))=lower(?)")
+        params.append(niche)
+    return clauses, params
+
+
+def _territory_base(list_id, search, niche, region=""):
+    clauses, params = _scope(list_id, search, niche)
+    if region:
+        clauses.append("COALESCE(pp.region,'')=?")
+        params.append(region)
+    scope = " WHERE " + " AND ".join(clauses) if clauses else ""
+    sql = f"""WITH base AS (
+        SELECT {SUMMARY_COLUMNS},
+               COALESCE(pp.region,'') AS region,
+               COALESCE(pp.city,'') AS city,
+               COALESCE(pp.niche,'') AS niche
+        FROM prospects p
+        LEFT JOIN prospect_profiles pp ON pp.prospect_id=p.id
+        {scope}
+    )"""
+    return sql, params
+
+
+def territory(db, list_id, search, niche, call_filter, stage):
+    sql, params = _territory_base(list_id, search, niche)
+    call_predicate = {"called": "called=1", "uncalled": "called=0"}.get(call_filter, "1=1")
+    grouped = db.execute(
+        sql + f"""
+        SELECT region, stage, COUNT(*) AS total, COALESCE(SUM(called),0) AS called
+        FROM base WHERE {call_predicate} AND (?='' OR stage=?)
+        GROUP BY region, stage
+        """,
+        (*params, stage, stage),
+    ).fetchall()
+    regions = {}
+    unlocated = 0
+    for row in grouped:
+        if not row["region"]:
+            unlocated += row["total"]
+            continue
+        bucket = regions.setdefault(row["region"], {
+            "id": row["region"], "name": region_name(row["region"]),
+            "country": row["region"].split("-", 1)[0],
+            "total": 0, "called": 0, "stages": {key: 0 for key in STAGES},
+        })
+        bucket["total"] += row["total"]
+        bucket["called"] += row["called"]
+        if row["stage"] in bucket["stages"]:
+            bucket["stages"][row["stage"]] = row["total"]
+    cities = []
+    for row in db.execute(
+        sql + f"""
+        SELECT region, city, COUNT(*) AS total
+        FROM base
+        WHERE region!='' AND city!='' AND {call_predicate} AND (?='' OR stage=?)
+        GROUP BY region, city
+        ORDER BY total DESC, city
+        LIMIT 500
+        """,
+        (*params, stage, stage),
+    ):
+        point = city_point(row["region"], row["city"])
+        cities.append({
+            "region": row["region"], "city": row["city"], "total": row["total"],
+            "x": point[0] if point else None, "y": point[1] if point else None,
+        })
+    niches = [row["niche"] for row in db.execute(
+        """SELECT niche FROM prospect_profiles WHERE niche!=''
+           GROUP BY niche ORDER BY COUNT(*) DESC, niche LIMIT 60"""
+    )]
+    located = sum(item["total"] for item in regions.values())
+    return {
+        "regions": list(regions.values()),
+        "cities": cities,
+        "unlocated": unlocated,
+        "located": located,
+        "total": located + unlocated,
+        "niches": niches,
+    }
+
+
+def territory_prospects(db, region, list_id, search, niche, call_filter, stage, after):
+    sql, params = _territory_base(list_id, search, niche, region)
+    call_predicate = {"called": "called=1", "uncalled": "called=0"}.get(call_filter, "1=1")
+    rows = [dict(row) for row in db.execute(
+        sql + f"""
+        SELECT page.*,
+          (SELECT e.value FROM prospect_events e WHERE e.prospect_id=page.id AND e.kind='call'
+           ORDER BY e.created DESC, e.id DESC LIMIT 1) AS last_outcome
+        FROM (
+          SELECT id, name, company, stage, called, city, niche FROM base
+          WHERE {call_predicate} AND (?='' OR stage=?) AND id>?
+          ORDER BY id LIMIT ?
+        ) page ORDER BY page.id
+        """,
+        (*params, stage, stage, after, PAGE_SIZE + 1),
+    )]
+    total = db.execute(
+        sql + f"SELECT COUNT(*) AS total FROM base WHERE {call_predicate} AND (?='' OR stage=?)",
+        (*params, stage, stage),
+    ).fetchone()["total"]
+    return {
+        "region": region,
+        "name": region_name(region),
+        "total": total,
+        "records": rows[:PAGE_SIZE],
+        "next": rows[PAGE_SIZE - 1]["id"] if len(rows) > PAGE_SIZE else None,
     }

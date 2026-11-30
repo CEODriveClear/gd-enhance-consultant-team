@@ -6,6 +6,7 @@ import json
 
 from desk import Invalid, address_for, field, now, number
 from discovery import site_host
+from geography import locate_record
 from lead_catalog import normalize
 from lead_sources import DEPARTMENTS, SIZES, LeadSources, ProviderIssue
 
@@ -318,8 +319,12 @@ class LeadFinder:
                 db.executemany("INSERT OR IGNORE INTO prospect_business_keys VALUES (?,?)",
                                [(key, prospect) for key in keys(item)])
                 db.execute("INSERT OR IGNORE INTO prospect_lists VALUES (?,?)", (prospect, list_id))
-                db.execute("INSERT OR IGNORE INTO prospect_profiles VALUES (?,?,?)",
-                           (prospect, item["category"], item["location"]))
+                place = locate_record(location=item["location"] or "")
+                db.execute(
+                    """INSERT OR IGNORE INTO prospect_profiles(prospect_id,niche,location,city,region,country)
+                       VALUES (?,?,?,?,?,?)""",
+                    (prospect, item["category"], item["location"], place["city"], place["region"], place["country"]),
+                )
                 for channel, value in (("email", item["email"] if item["email_status"] != "invalid" else ""),
                                        ("sms", valid_address("sms", item["phone"]))):
                     if not value:
