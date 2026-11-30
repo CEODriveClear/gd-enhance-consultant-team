@@ -136,7 +136,6 @@ CREATE TABLE IF NOT EXISTS prospect_profiles (
     region TEXT NOT NULL DEFAULT '',
     country TEXT NOT NULL DEFAULT ''
 );
-CREATE INDEX IF NOT EXISTS prospect_profiles_region ON prospect_profiles(region, prospect_id);
 CREATE TABLE IF NOT EXISTS prospect_lists (
     prospect_id INTEGER NOT NULL REFERENCES prospects(id),
     list_id INTEGER NOT NULL REFERENCES lists(id),

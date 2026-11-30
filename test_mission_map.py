@@ -1,6 +1,7 @@
 """Goal settings, place names, and the USA/Canada territory aggregate."""
 
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -117,6 +118,46 @@ class MissionMapTests(unittest.TestCase):
                 reopened.update_mission({
                     "target_cents": 0, "day_count": 45, "revenue_mode": "auto", "start_date": mission["start_date"],
                 })
+
+    def test_startup_on_pre_region_database_keeps_rows(self):
+        # The production database was created before city/region/country existed.
+        # schema.sql must not index those columns until migrate() adds them.
+        current = (Path(__file__).resolve().parent / "schema.sql").read_text()
+        start = current.index("CREATE TABLE IF NOT EXISTS prospect_profiles")
+        end = current.index("CREATE TABLE IF NOT EXISTS prospect_lists")
+        legacy = current[:start] + """CREATE TABLE IF NOT EXISTS prospect_profiles (
+    prospect_id INTEGER PRIMARY KEY REFERENCES prospects(id),
+    niche TEXT NOT NULL DEFAULT '',
+    location TEXT NOT NULL DEFAULT ''
+);
+""" + current[end:current.index("CREATE TABLE IF NOT EXISTS mission_goal")]
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "legacy.sqlite3"
+            with sqlite3.connect(path) as db:
+                db.executescript(legacy)
+                db.execute("INSERT INTO prospects(id,name,company,created) VALUES (7,'Ada','Ada Co',1)")
+                db.execute("INSERT INTO prospect_profiles(prospect_id,niche,location) VALUES (7,'roofing','Austin, Texas')")
+                db.commit()
+            desk = make_desk(path)
+            with desk.db() as db:
+                columns = {row["name"] for row in db.execute("PRAGMA table_info(prospect_profiles)")}
+                indexes = {row["name"] for row in db.execute("PRAGMA index_list(prospect_profiles)")}
+                saved = db.execute("SELECT name FROM prospects WHERE id=7").fetchone()["name"]
+                profile = db.execute("SELECT niche,location,region FROM prospect_profiles WHERE prospect_id=7").fetchone()
+            self.assertEqual(saved, "Ada")
+            self.assertEqual((profile["niche"], profile["location"], profile["region"]), ("roofing", "Austin, Texas", "US-TX"))
+            self.assertTrue({"city", "region", "country"} <= columns)
+            self.assertIn("prospect_profiles_region", indexes)
+            self.assertEqual(desk.mission()["target_cents"], 10_000_000)
+            fresh = make_desk(Path(temp) / "fresh.sqlite3")
+            with fresh.db() as db:
+                fresh_columns = {row["name"] for row in db.execute("PRAGMA table_info(prospect_profiles)")}
+                fresh_indexes = {row["name"] for row in db.execute("PRAGMA index_list(prospect_profiles)")}
+                count = db.execute("SELECT COUNT(*) FROM prospects").fetchone()[0]
+            self.assertTrue({"city", "region", "country"} <= fresh_columns)
+            self.assertIn("prospect_profiles_region", fresh_indexes)
+            self.assertEqual(count, 0)
+            self.assertEqual(fresh.mission()["revenue_source"], "none")
 
 
 if __name__ == "__main__":
