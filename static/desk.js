@@ -5,7 +5,7 @@ const $$ = (selector, parent = document) => [...parent.querySelectorAll(selector
 const planner = $("#planner");
 const notice = $("#notice");
 const offerKeys = ["outcome", "first_step", "quick_win", "proof", "turnaround", "effort"];
-const pageNames = ["overview", "campaigns", "planner", "lists", "discovery", "inbox", "appointments"];
+const pageNames = ["overview", "campaigns", "planner", "lists", "leads", "discovery", "inbox", "appointments"];
 let state;
 let discovered = [];
 let importPoll;

@@ -1,0 +1,505 @@
+"use strict";
+
+const atlasStages = [
+  {id:"new", label:"New", x:-593, y:-180, color:"#84d4f5", shape:"●"},
+  {id:"attempted", label:"Attempted", x:-373, y:160, color:"#ffc273", shape:"■"},
+  {id:"engaged", label:"Engaged", x:-184, y:-210, color:"#75d9b2", shape:"◆"},
+  {id:"qualified", label:"Qualified", x:50, y:170, color:"#bdaaff", shape:"▲"},
+  {id:"booked", label:"Booked", x:228, y:-215, color:"#f0e38d", shape:"⬢"},
+  {id:"won", label:"Won", x:446, y:159, color:"#b4ed88", shape:"✦"},
+  {id:"lost", label:"Closed", x:598, y:-154, color:"#f5aebc", shape:"✚"},
+];
+
+const closeZoom = 2.2;
+const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+
+function compileAtlasShader(gl, type, source) {
+  const shader = gl.createShader(type);
+  gl.shaderSource(shader, source.join("\n"));
+  gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw Error("Map shader unavailable.");
+  return shader;
+}
+
+class AtlasPoints {
+  constructor(canvas) {
+    const gl = canvas.getContext("webgl", {alpha:true, antialias:false});
+    if (!gl) throw Error("WebGL unavailable.");
+    this.gl = gl;
+    this.program = gl.createProgram();
+    gl.attachShader(this.program, compileAtlasShader(gl, gl.VERTEX_SHADER, [
+      "attribute vec2 position;",
+      "attribute vec3 color;",
+      "attribute vec2 marker;",
+      "uniform vec2 center, view;",
+      "uniform float zoom, ratio;",
+      "varying vec3 tint;",
+      "varying float shape;",
+      "void main(){",
+      "  vec2 p = (position - center) * zoom / view;",
+      "  gl_Position = vec4(p.x * 2.0, -p.y * 2.0, 0.0, 1.0);",
+      "  gl_PointSize = marker.x * ratio;",
+      "  tint = color; shape = marker.y;",
+      "}",
+    ]));
+    gl.attachShader(this.program, compileAtlasShader(gl, gl.FRAGMENT_SHADER, [
+      "precision mediump float;",
+      "varying vec3 tint;",
+      "varying float shape;",
+      "void main(){",
+      "  vec2 p = gl_PointCoord * 2.0 - 1.0;",
+      "  vec2 q = abs(p);",
+      "  float d = length(p);",
+      "  if (shape > 0.5 && shape < 1.5) d = max(q.x,q.y);",
+      "  if (shape > 1.5 && shape < 2.5) d = q.x+q.y;",
+      "  if (shape > 2.5 && shape < 3.5) d = max(p.y, q.x*1.65-p.y*0.72);",
+      "  if (shape > 3.5 && shape < 4.5) d = max(q.y, q.x*0.87+q.y*0.5);",
+      "  if (shape > 4.5 && shape < 5.5) d = pow(q.x,0.65)+pow(q.y,0.65);",
+      "  if (shape > 5.5) d = min(max(q.x,q.y*2.6),max(q.x*2.6,q.y));",
+      "  float opacity = (1.0-smoothstep(0.75,1.0,d)) * 0.88;",
+      "  if(opacity < 0.02) discard;",
+      "  gl_FragColor = vec4(tint,opacity);",
+      "}",
+    ]));
+    gl.linkProgram(this.program);
+    if (!gl.getProgramParameter(this.program, gl.LINK_STATUS)) throw Error("Map program unavailable.");
+    gl.useProgram(this.program);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    this.buffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
+    for (const [name, components, offset] of [["position",2,0],["color",3,8],["marker",2,20]]) {
+      const location = gl.getAttribLocation(this.program, name);
+      gl.enableVertexAttribArray(location);
+      gl.vertexAttribPointer(location, components, gl.FLOAT, false, 28, offset);
+    }
+    this.uniforms = Object.fromEntries(["center","view","zoom","ratio"].map(name =>
+      [name, gl.getUniformLocation(this.program, name)]));
+    this.count = 0;
+  }
+
+  fill(data) {
+    this.gl.bufferData(this.gl.ARRAY_BUFFER, data, this.gl.DYNAMIC_DRAW);
+    this.count = data.length / 7;
+  }
+
+  draw(view, camera, ratio) {
+    const {gl, uniforms} = this;
+    gl.viewport(0,0,gl.drawingBufferWidth,gl.drawingBufferHeight);
+    gl.clearColor(0,0,0,0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.uniform2f(uniforms.center, camera.x, camera.y);
+    gl.uniform2f(uniforms.view, view.width, view.height);
+    gl.uniform1f(uniforms.zoom, camera.zoom);
+    gl.uniform1f(uniforms.ratio, ratio);
+    gl.drawArrays(gl.POINTS, 0, this.count);
+  }
+}
+
+class ProspectAtlas {
+  constructor(view, hit, stagePick, fallback) {
+    this.view = view;
+    this.ink = view.querySelector("#atlas-labels");
+    this.marks = view.querySelector("#atlas-points");
+    this.layer = view.querySelector("#atlas-regions");
+    this.camera = {x:0,y:0,zoom:1};
+    this.width = this.height = 0;
+    this.ratio = 1;
+    this.motion = matchMedia("(prefers-reduced-motion: reduce)");
+    this.version = 0;
+    this.frame = 0;
+    this.rows = [];
+    this.index = new Map();
+    this.stageIndex = new Map(atlasStages.map((s, i) => [s.id,i]));
+    this.filter = {};
+    this.selected = null;
+    this.hit = hit;
+    this.fallback = fallback;
+    this.rgb = atlasStages.map(s => [1,3,5].map(i => parseInt(s.color.slice(i,i+2),16)/255));
+    this.buttons = atlasStages.map(stage => {
+      const el = node("button", undefined, "atlas-region");
+      el.type = "button";
+      el.dataset.stage = stage.id;
+      el.append(node("span", stage.shape, "region-shape"), node("span", stage.label), node("strong","—"));
+      el.firstElementChild.setAttribute("aria-hidden","true");
+      el.addEventListener("click", () => stagePick(stage.id));
+      this.layer.append(el);
+      return el;
+    });
+    this.ctx = this.ink.getContext("2d");
+    try {
+      this.points = new AtlasPoints(this.marks);
+      view.dataset.renderer = "webgl";
+    } catch {
+      view.dataset.renderer = "canvas";
+      fallback("WebGL is unavailable. Use the list for individual records.");
+    }
+    this.marks.addEventListener("webglcontextlost", event => {
+      event.preventDefault();
+      this.points = null;
+      view.dataset.renderer = "canvas";
+      fallback("Graphics context lost. Use the list for individual records.");
+      this.refresh();
+    });
+    try {
+      this.worker = new Worker("/atlas-layout.js");
+      this.worker.onmessage = event => this.accept(event.data);
+      this.worker.onerror = () => fallback("Map layout unavailable. The list is ready.");
+    } catch {
+      fallback("Map layout unavailable. The list is ready.");
+    }
+    new ResizeObserver(() => this.resize()).observe(view);
+    this.bind();
+  }
+
+  setRows(rows, group, listNames, moved = null) {
+    const previous = moved && this.position(moved);
+    this.rows = rows;
+    this.index = new Map(rows.map((row, i) => [row[0],i]));
+    this.worker?.postMessage({version:++this.version, rows, stages:atlasStages, group, listNames});
+    this.transition = previous ? {id:moved, from:previous} : null;
+  }
+
+  accept(layout) {
+    if (layout.version !== this.version) return;
+    this.layout = layout;
+    this.setFilter(this.filter);
+    const transition = this.transition;
+    if (transition && !this.motion.matches) {
+      this.movement = {...transition, to:this.position(transition.id), start:performance.now()};
+      if (this.selected === transition.id && this.movement.to) {
+        this.fly({...this.movement.to, zoom:Math.min(2.85,this.camera.zoom)},780);
+      }
+    }
+    this.transition = null;
+    if (this.deferredFocus) {
+      this.focus(this.deferredFocus);
+      this.deferredFocus = null;
+    }
+    if (!performance.getEntriesByName("atlas-ready").length) performance.mark("atlas-ready");
+    this.view.dataset.points = String(this.rows.length);
+    this.refresh();
+  }
+
+  setFilter(filter) {
+    this.filter = filter;
+    if (!this.layout || this.rows.length * 2 !== this.layout.pointPositions.length) return;
+    const {stage, list, called, ids} = filter;
+    this.visible = [];
+    this.clusterCounts = new Uint32Array(this.layout.clusters.length);
+    for (const [index,row] of this.rows.entries()) {
+      if ((stage && row[1] !== stage) || (list && !row[7].includes(list)) ||
+          (called === "called" && !row[2]) || (called === "uncalled" && row[2]) ||
+          (ids && !ids.has(row[0]))) continue;
+      this.visible.push(index);
+      this.clusterCounts[this.layout.parent[index]]++;
+    }
+    this.bufferMode = null;
+    this.refresh();
+  }
+
+  setCounts(stages, selected, locked) {
+    for (const [i, button] of this.buttons.entries()) {
+      const stage = stages[i];
+      if (!stage) continue;
+      button.lastElementChild.textContent = stage.total.toLocaleString();
+      button.setAttribute("aria-pressed", String(selected === stage.id));
+      button.setAttribute("aria-label", stage.label + ", " + stage.total.toLocaleString() + " prospects");
+      button.disabled = locked;
+    }
+  }
+
+  position(id) {
+    const index = this.index.get(id);
+    if (index === undefined || !this.layout || this.layout.version !== this.version) return null;
+    const {pointPositions} = this.layout;
+    return {x:pointPositions[index*2],y:pointPositions[index*2+1],stage:this.stageIndex.get(this.rows[index][1]) ?? 0};
+  }
+
+  focus(id) {
+    this.selected = id;
+    const point = this.position(id);
+    if (point) {
+      this.view.removeAttribute("data-focused");
+      this.focused = id;
+      this.fly({...point, zoom:Math.max(this.camera.zoom, 3.6)});
+    }
+    else this.deferredFocus = id;
+  }
+
+  centerStage(id) {
+    const stage = atlasStages.find(item => item.id === id);
+    if (stage) this.fly({x:stage.x,y:stage.y+12,zoom:Math.max(this.fitZoom() * 2.7, 1.15)});
+    else this.fit();
+  }
+
+  fitZoom() {
+    return Math.min(this.width / 1510, this.height / 640);
+  }
+
+  fit() {
+    if (this.width) this.fly({x:0,y:0,zoom:this.fitZoom()});
+  }
+
+  fly(target, duration = 470) {
+    this.flight = this.motion.matches ? null : {from:{...this.camera},to:target,start:performance.now(),duration};
+    if (!this.flight) this.camera = target;
+    this.refresh();
+  }
+
+  zoom(factor, x = this.width/2, y = this.height/2) {
+    const previous = this.camera.zoom;
+    const target = clamp(previous * factor, this.fitZoom() * .7, 26);
+    this.flight = null;
+    this.camera.x += (x - this.width/2) * (1/previous - 1/target);
+    this.camera.y += (y - this.height/2) * (1/previous - 1/target);
+    this.camera.zoom = target;
+    this.refresh();
+  }
+
+  resize() {
+    const width = this.view.clientWidth, height = this.view.clientHeight;
+    if (!width || !height) return;
+    const first = !this.width;
+    const fitted = this.camera.x === 0 && this.camera.y === 0 && Math.abs(this.camera.zoom-this.fitZoom()) < .001;
+    this.width = width;
+    this.height = height;
+    this.ratio = Math.min(2,devicePixelRatio || 1);
+    for (const canvas of [this.ink,this.marks]) {
+      canvas.width = width * this.ratio;
+      canvas.height = height * this.ratio;
+    }
+    if ((first && !this.selected) || fitted) this.camera.zoom = this.fitZoom();
+    this.refresh();
+  }
+
+  refresh() {
+    if (!this.frame) this.frame = requestAnimationFrame(time => this.draw(time));
+  }
+
+  screen(x,y) {
+    return [(x-this.camera.x)*this.camera.zoom + this.width/2,
+            (y-this.camera.y)*this.camera.zoom + this.height/2];
+  }
+
+  bind() {
+    this.view.addEventListener("wheel", event => {
+      if (event.target.closest("button") || !this.width) return;
+      event.preventDefault();
+      const box = this.view.getBoundingClientRect();
+      this.zoom(Math.exp(-clamp(event.deltaY,-200,200)*.002),event.clientX-box.left,event.clientY-box.top);
+    }, {passive:false});
+    this.view.addEventListener("pointerdown", event => {
+      if (event.button !== 0 || event.target.closest("button")) return;
+      this.flight = null;
+      this.drag = {x:event.clientX,y:event.clientY,distance:0};
+      this.view.setPointerCapture(event.pointerId);
+    });
+    this.view.addEventListener("pointermove", event => {
+      if (!this.drag) return;
+      const dx = event.clientX-this.drag.x, dy = event.clientY-this.drag.y;
+      this.drag.distance += Math.abs(dx)+Math.abs(dy);
+      this.drag.x = event.clientX;
+      this.drag.y = event.clientY;
+      this.camera.x -= dx/this.camera.zoom;
+      this.camera.y -= dy/this.camera.zoom;
+      this.view.classList.toggle("panning",this.drag.distance > 4);
+      this.refresh();
+    });
+    this.view.addEventListener("pointerup", event => {
+      if (this.drag && this.drag.distance <= 4) {
+        const rect = this.view.getBoundingClientRect();
+        this.pick(event.clientX-rect.left,event.clientY-rect.top);
+      }
+      this.drag = null;
+      this.view.classList.remove("panning");
+    });
+    this.view.addEventListener("lostpointercapture", () => {
+      this.drag = null;
+      this.view.classList.remove("panning");
+    });
+    this.view.addEventListener("keydown", event => {
+      if (event.target !== this.view) return;
+      const shift = 85/this.camera.zoom;
+      switch (event.key) {
+        case "+": case "=": this.zoom(1.32); break;
+        case "-": this.zoom(1/1.32); break;
+        case "0": this.fit(); break;
+        case "ArrowLeft": this.camera.x -= shift; break;
+        case "ArrowRight": this.camera.x += shift; break;
+        case "ArrowUp": this.camera.y -= shift; break;
+        case "ArrowDown": this.camera.y += shift; break;
+        default: return;
+      }
+      event.preventDefault();
+      this.refresh();
+    });
+  }
+
+  pick(x,y) {
+    if (!this.layout) return;
+    let best, distance = this.camera.zoom < closeZoom || !this.points ? 25**2 : 14**2;
+    const test = (px,py,id) => {
+      const [sx,sy] = this.screen(px,py);
+      const next = (sx-x)**2+(sy-y)**2;
+      if (next < distance) { distance = next; best = id; }
+    };
+    if (this.camera.zoom < closeZoom || !this.points) {
+      this.layout.clusters.forEach((cluster,i) => {
+        if (this.clusterCounts?.[i]) test(cluster.x,cluster.y,i);
+      });
+      if (best !== undefined) {
+        const c = this.layout.clusters[best];
+        this.fly({x:c.x,y:c.y,zoom:Math.max(3.5,this.camera.zoom*1.5)});
+      }
+    } else {
+      const positions = this.layout.pointPositions;
+      for (const index of this.visible) test(positions[2*index],positions[2*index+1],index);
+      if (best !== undefined) {
+        this.selected = this.rows[best][0];
+        this.hit(this.selected,this.view);
+        this.refresh();
+      }
+    }
+  }
+
+  vertices(detail) {
+    const length = detail ? this.visible.length : this.layout.clusters.length;
+    const data = new Float32Array(length * 7);
+    let cursor = 0;
+    const add = (x,y,stage,size) => {
+      data.set([x,y,...this.rgb[stage],size,stage],cursor);
+      cursor += 7;
+    };
+    if (detail) {
+      for (const i of this.visible) {
+        const stage = this.stageIndex.get(this.rows[i][1]) ?? 0;
+        add(this.layout.pointPositions[i*2],this.layout.pointPositions[i*2+1],stage,7.2);
+      }
+    } else {
+      this.layout.clusters.forEach((c,i) => {
+        const sum = this.clusterCounts[i];
+        if (sum) add(c.x,c.y,c.stage,clamp(12+Math.log2(sum+1)*1.6,13,28));
+      });
+    }
+    return data.subarray(0,cursor);
+  }
+
+  draw(now) {
+    this.frame = 0;
+    if (!this.width || !this.ctx) return;
+    if (this.flight) {
+      const {from,to,start,duration} = this.flight;
+      const t = clamp((now-start)/duration,0,1);
+      const ease = 1-(1-t)**3;
+      this.camera = {
+        x:from.x+(to.x-from.x)*ease,y:from.y+(to.y-from.y)*ease,
+        zoom:from.zoom+(to.zoom-from.zoom)*ease,
+      };
+      if (t === 1) this.flight = null;
+      else this.refresh();
+    }
+    const ctx = this.ctx;
+    ctx.setTransform(this.ratio,0,0,this.ratio,0,0);
+    ctx.clearRect(0,0,this.width,this.height);
+    ctx.lineWidth = 1;
+    const root = this.screen(0,0);
+    const detail = this.camera.zoom >= closeZoom && !!this.points;
+    for (const [i, stage] of atlasStages.entries()) {
+      const point = this.screen(stage.x,stage.y);
+      const label = this.screen(stage.x,stage.y-94);
+      this.buttons[i].style.transform = "translate(" + label[0] + "px," + label[1] + "px) translate(-50%,-50%)";
+      ctx.strokeStyle = stage.color + "50";
+      ctx.beginPath();
+      ctx.moveTo(...root);
+      ctx.bezierCurveTo((root[0]+point[0])/2,root[1],(root[0]+point[0])/2,point[1],...point);
+      ctx.stroke();
+    }
+    if (!this.layout || this.layout.version !== this.version || !this.clusterCounts) return;
+    if (this.points && detail !== this.bufferMode) {
+      this.points.fill(this.vertices(detail));
+      this.bufferMode = detail;
+    }
+    this.points?.draw(this,this.camera,this.ratio);
+    ctx.font = "600 12px system-ui";
+    if (!detail) this.drawClusters(ctx);
+    else this.drawNames(ctx);
+    const chosen = this.position(this.selected);
+    if (chosen) this.drawRing(ctx,chosen.x,chosen.y,"#f3ffcd",11);
+    if (this.focused && !this.flight) {
+      this.view.dataset.focused = String(this.focused);
+      this.focused = null;
+    }
+    if (this.movement?.to) {
+      const {from,to,start} = this.movement;
+      const t = clamp((now-start)/780,0,1);
+      const x = from.x+(to.x-from.x)*t;
+      const y = from.y+(to.y-from.y)*t - 210*t*(1-t);
+      ctx.beginPath();
+      ctx.moveTo(...this.screen(from.x,from.y));
+      const midpoint = this.screen((from.x+to.x)/2,(from.y+to.y)/2-105);
+      ctx.quadraticCurveTo(...midpoint,...this.screen(to.x,to.y));
+      ctx.strokeStyle = "#d8f39e88";
+      ctx.stroke();
+      this.drawRing(ctx,x,y,atlasStages[to.stage].color,13);
+      if (t === 1) this.movement = null;
+      else this.refresh();
+    }
+  }
+
+  drawRing(ctx,x,y,color,radius) {
+    const [sx,sy] = this.screen(x,y);
+    ctx.beginPath();
+    ctx.arc(sx,sy,radius,0,2*Math.PI);
+    ctx.strokeStyle = color;
+    ctx.stroke();
+  }
+
+  drawClusters(ctx) {
+    const used = new Set();
+    ctx.textAlign = "center";
+    this.layout.clusters.forEach((c,i) => {
+      const sum = this.clusterCounts[i], [x,y] = this.screen(c.x,c.y);
+      if (!sum || x < 0 || y < 0 || x > this.width || y > this.height) return;
+      if (!this.points) {
+        ctx.fillStyle = atlasStages[c.stage].color;
+        ctx.beginPath();
+        ctx.arc(x,y,6,0,2*Math.PI);
+        ctx.fill();
+      }
+      const tile = Math.round(x/63) + ":" + Math.round(y/32);
+      if (used.has(tile)) return;
+      used.add(tile);
+      ctx.fillStyle = "#e0efe5";
+      ctx.fillText(sum.toLocaleString(),x,y+23);
+      if (this.camera.zoom > 1.12) {
+        ctx.fillStyle = "#92aca2";
+        ctx.fillText(c.label.slice(0,29),x,y+38);
+      }
+    });
+  }
+
+  drawNames(ctx) {
+    const used = new Set();
+    const positions = this.layout.pointPositions;
+    ctx.textAlign = "left";
+    let labelled = 0;
+    for (const i of this.visible) {
+      const [x,y] = this.screen(positions[2*i],positions[2*i+1]);
+      if (x < 8 || y < 12 || x > this.width-90 || y > this.height-12) continue;
+      const selected = this.rows[i][0] === this.selected;
+      if (!selected && this.camera.zoom < 3.45) continue;
+      const tile = Math.floor(x/125) + ":" + Math.floor(y/20);
+      if (!selected && (used.has(tile) || labelled >= 45)) continue;
+      used.add(tile);
+      labelled++;
+      ctx.strokeStyle = "#12241d";
+      ctx.lineWidth = 3;
+      ctx.fillStyle = selected ? "#f3ffcd" : "#b8cec3";
+      const name = (this.rows[i][3] || this.rows[i][4] || "Unnamed prospect").slice(0,25);
+      ctx.strokeText(name,x+7,y-5);
+      ctx.fillText(name,x+7,y-5);
+      ctx.lineWidth = 1;
+    }
+  }
+}

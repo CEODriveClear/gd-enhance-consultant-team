@@ -6,7 +6,9 @@
   <title>GD Enhance Consultant Team</title>
   <link rel="stylesheet" href="/style.css">
   <script defer src="/desk.js"></script>
+  <script defer src="/atlas.js"></script>
   <script defer src="/prospect-map.js"></script>
+  <script defer src="/lead-finder.js"></script>
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to content</a>
@@ -18,6 +20,7 @@
       <a href="#inbox" data-page="inbox" data-private><span class="nav-icon" aria-hidden="true">▤</span>Inbox</a>
       <a href="#campaigns" data-page="campaigns" data-private><span class="nav-icon" aria-hidden="true">↗</span>Campaigns</a>
       <a href="#planner" data-page="planner" data-private><span class="nav-icon" aria-hidden="true">▣</span>Campaign planner</a>
+      <a href="#leads" data-page="leads" data-private><span class="nav-icon" aria-hidden="true">◎</span>Lead Finder</a>
       <a href="#discovery" data-page="discovery" data-private><span class="nav-icon" aria-hidden="true">◎</span>Email finder</a>
       <a href="#appointments" data-page="appointments" data-private><span class="nav-icon" aria-hidden="true">▫</span>Appointments</a>
     </nav>
@@ -43,34 +46,36 @@
         <div class="metric"><span>Engaged or further</span><strong id="count-engaged">—</strong></div>
         <div class="metric"><span>Booked</span><strong id="count-booked">—</strong></div>
       </div>
-      <div class="map-filters" data-private>
+      <div class="atlas-surface" id="atlas-surface" data-private>
+      <div class="map-filters">
         <label class="prospect-search"><span class="sr-only">Search prospects</span><span class="search-mark" aria-hidden="true">⌕</span><input id="prospect-search" type="search" placeholder="Search name, company, email, or phone" maxlength="120"></label>
         <label><span class="sr-only">Customer list</span><select id="prospect-list"><option value="0">All lists</option></select></label>
         <label><span class="sr-only">Call status</span><select id="prospect-called"><option value="">Any call status</option><option value="called">Called</option><option value="uncalled">Not called</option></select></label>
         <button type="button" class="secondary" id="map-refresh">Refresh</button>
       </div>
-      <div class="map-layout">
+      <div class="atlas-layout">
         <section class="map-panel" aria-label="Prospect stage map">
           <header class="map-panel-head">
-            <div><h2 id="graph-title">Engagement stages</h2><p id="graph-hint">Choose a branch to open its prospects.</p></div>
+            <div><h2>Engagement stages</h2><p id="atlas-feedback" role="status">Loading prospect positions…</p></div>
             <div class="map-tools" aria-label="Map view controls">
-              <button class="map-back" type="button" id="map-back" hidden>All stages</button>
+              <label><span class="sr-only">Group prospects by</span><select id="map-group"><option value="list">Group by list</option><option value="niche">Group by niche</option><option value="location">Group by location</option></select></label>
+              <button type="button" id="map-mode" aria-pressed="false">List view</button>
+              <button type="button" id="map-expand" aria-pressed="false">Expand map</button>
+              <button type="button" id="map-back" hidden>Back to overview</button>
+              <button type="button" id="map-reset">Fit all</button>
               <button type="button" id="map-zoom-out" aria-label="Zoom out">−</button>
               <button type="button" id="map-zoom-in" aria-label="Zoom in">+</button>
-              <button type="button" id="map-reset" aria-label="Reset map view">↺</button>
             </div>
           </header>
-          <div class="map-viewport" id="map-viewport">
-            <div class="map-world" id="map-world">
-              <canvas id="map-wires" aria-hidden="true"></canvas>
-              <button type="button" class="map-hub" id="map-hub" title="Show all stages"><strong id="map-hub-count">—</strong><span>Prospects</span></button>
-              <div id="map-branches"></div>
-              <div id="cluster-prospects" class="cluster-prospects" hidden></div>
-            </div>
+          <div class="atlas-legend" id="atlas-legend" aria-label="Stage legend"></div>
+          <div class="map-viewport atlas-viewport" id="map-viewport" tabindex="0" aria-label="Prospect map. Use arrow keys to pan, plus or minus to zoom, and zero to fit.">
+            <canvas id="atlas-points" aria-hidden="true"></canvas>
+            <canvas id="atlas-labels" aria-hidden="true"></canvas>
+            <div id="atlas-regions"></div>
           </div>
-          <footer class="map-footer"><span id="map-selection">All stages</span><span>Drag to pan <span aria-hidden="true">·</span> + / − to zoom</span></footer>
+          <footer class="map-footer"><span id="map-selection">All stages</span><span id="map-keyboard">Drag to pan · Scroll to zoom · / to search</span></footer>
         </section>
-        <section class="panel prospect-panel" aria-labelledby="prospect-heading">
+        <section class="panel prospect-panel" id="prospect-list-view" aria-labelledby="prospect-heading" hidden>
           <header class="prospect-panel-head"><h2 id="prospect-heading">All prospects</h2><p id="prospect-summary" aria-live="polite">Loading prospects…</p></header>
           <div id="prospect-results" class="prospect-results"></div>
           <div class="pager" id="prospect-pager" hidden>
@@ -79,6 +84,7 @@
             <button type="button" class="secondary" id="prospect-next">Next</button>
           </div>
         </section>
+      </div>
       </div>
     </section>
     <section data-view="campaigns" hidden>
@@ -153,6 +159,64 @@
         <div class="table-wrap"><table><thead><tr><th>List</th><th>Contact channels</th><th>Eligible email</th><th>Eligible text</th></tr></thead><tbody id="lists"></tbody></table></div>
       </section>
     </section>
+    <section data-view="leads" hidden>
+      <header class="page-head"><p class="eyebrow">Prospecting</p><h1>Lead Finder</h1><p>Find businesses by niche and location, then review and save them to a list.</p></header>
+      <form id="lead-search" class="panel stack compact">
+        <p class="lead-setup" id="lead-setup" role="status" hidden></p>
+        <div class="lead-search-fields">
+          <label>Niche<input required name="niche" maxlength="100" placeholder="Roofing contractors"></label>
+          <label>Location<input required name="location" maxlength="120" placeholder="Dallas–Fort Worth, TX"></label>
+          <button type="submit" class="primary">Find businesses</button>
+        </div>
+        <details id="lead-filters">
+          <summary>Search filters</summary>
+          <div class="grid spaced">
+            <label>Directory<select name="source"></select></label>
+            <label>Keywords<input name="keywords" maxlength="100" placeholder="Commercial"></label>
+            <label id="lead-radius-filter">Radius (mi)<input name="radius" type="number" min="0" max="100" placeholder="Any in selected area"><small>Measured from the installed catalog’s center for the selected area.</small></label>
+            <label id="lead-size-filter" hidden>Company size<select name="size"><option value="">Any size</option></select></label>
+          </div>
+        </details>
+      </form>
+      <section class="panel spaced" id="lead-workspace">
+        <div class="section-head">
+          <div><h2>Businesses</h2><p id="lead-progress" role="status">Start a search to see businesses here.</p></div>
+          <div class="actions">
+            <label class="lead-history">Recent searches<select id="lead-run"><option value="">Choose a search</option></select></label>
+            <button type="button" id="lead-cancel" class="secondary" hidden>Cancel</button>
+            <button type="button" id="lead-resume" class="secondary" hidden>Resume search</button>
+            <a id="lead-export" class="button secondary" hidden>Export CSV</a>
+          </div>
+        </div>
+        <div class="lead-actions" id="lead-actions" hidden>
+          <div class="actions">
+            <button type="button" class="secondary" id="lead-select-all">Select all</button>
+            <button type="button" class="secondary" id="lead-clear">Clear</button>
+            <strong id="lead-selected">0 selected</strong>
+          </div>
+          <div class="lead-action-forms">
+            <form id="lead-enrich" class="stack compact">
+              <h3>Enrich selected</h3>
+              <p class="hint">Look for publicly listed business emails on the business website.</p>
+              <label class="check" id="lead-hunter-fallback"><input name="use_hunter" type="checkbox"> Search with Hunter if needed</label>
+              <label class="check" id="lead-hunter-verify"><input name="verify" type="checkbox"> Verify emails with Hunter</label>
+              <label id="lead-department" hidden>Hunter department<select name="department"><option value="">Any business inbox</option></select></label>
+              <p id="lead-quote" class="hint" role="status" hidden></p>
+              <button type="submit" class="secondary">Enrich selected</button>
+            </form>
+            <form id="lead-save" class="stack compact">
+              <h3>Save to CRM</h3>
+              <label>Customer list<select name="list_id"><option value="0">New list</option></select></label>
+              <label id="lead-list-name">New list name<input name="list_name" maxlength="100" placeholder="DFW roofing prospects"></label>
+              <button type="submit" class="primary">Save selected</button>
+            </form>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table aria-label="Businesses found"><thead><tr><th scope="col">Select</th><th scope="col">Business</th><th scope="col">Location</th><th scope="col">Website and phone</th><th scope="col">Work email</th><th scope="col">CRM</th></tr></thead><tbody id="lead-results"></tbody></table>
+        </div>
+      </section>
+    </section>
     <section data-view="discovery" hidden>
       <header class="page-head"><p class="eyebrow">Prospecting</p><h1>Email finder</h1><p>Find public company emails and compare them with your customer lists.</p></header>
       <form id="discover" class="panel stack compact">
@@ -206,6 +270,7 @@
     <div class="drawer-body">
       <p id="detail-feedback" class="detail-feedback" role="status" hidden></p>
       <div id="detail-status" class="detail-status"></div>
+      <p id="detail-last-call" class="hint"></p>
       <div id="detail-channels" class="detail-channels"></div>
       <form class="stage-form" id="detail-stage">
         <label>Pipeline stage<select name="stage"></select></label>
