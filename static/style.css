@@ -297,12 +297,15 @@ legend { font-size: .89rem; font-weight: 690; padding: 0 .22rem; }
 .thread form { border-top: 1px solid var(--edge); padding-top: 11px; margin-top: 13px; }
 .public-page { margin: clamp(25px,8vh,90px) auto; max-width: 630px; padding: 24px; }
 .public-page p, .public-page form { margin: .85rem 0; }
-.public-page button { background: var(--lime); color: var(--forest); }
+.public-page button:not(.secondary) { background: var(--lime); color: var(--forest); }
 .login-page { max-width: 420px; width: calc(100% - 32px); padding: clamp(22px, 5vw, 34px); }
 .login-page h1 { font-size: clamp(2.2rem, 6vw, 3.3rem); }
 .login-page > p:not([class]) { color: var(--muted); }
 .login-page .notice { position: static; font-size: .9rem; }
 .login-page a { font-size: .86rem; }
+.password-field { display: grid; gap: 6px; }
+.password-entry { display: flex; gap: 8px; }
+.password-entry button { flex: none; }
 .schedule-preview { margin: 9px 0 16px; }
 .schedule-preview ol { margin: 9px 0; padding-left: 1.3rem; font-size: .86rem; color: var(--muted); }
 .schedule-preview li { margin-top: 4px; }
