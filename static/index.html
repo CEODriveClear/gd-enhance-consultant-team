@@ -3,8 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#0a0b15">
   <title>GD Enhance Consultant Team</title>
   <link rel="stylesheet" href="/style.css">
+  <script defer src="/orbit.js"></script>
   <script defer src="/desk.js"></script>
   <script defer src="/atlas.js"></script>
   <script defer src="/prospect-map.js"></script>
@@ -13,82 +15,138 @@
 <body>
   <a class="skip-link" href="#main-content">Skip to content</a>
   <aside class="sidebar">
-    <a class="brand" href="#overview"><span class="monogram" aria-hidden="true">GD</span><span><strong>GD Enhance</strong><small>Consultant Team</small></span></a>
-    <nav aria-label="Workspace">
-      <a href="#overview" data-page="overview"><span class="nav-icon" aria-hidden="true">⌘</span>Prospect map</a>
-      <a href="#lists" data-page="lists" data-private><span class="nav-icon" aria-hidden="true">◫</span>Customer lists</a>
-      <a href="#inbox" data-page="inbox" data-private><span class="nav-icon" aria-hidden="true">▤</span>Inbox</a>
-      <a href="#campaigns" data-page="campaigns" data-private><span class="nav-icon" aria-hidden="true">↗</span>Campaigns</a>
-      <a href="#planner" data-page="planner" data-private><span class="nav-icon" aria-hidden="true">▣</span>Campaign planner</a>
-      <a href="#leads" data-page="leads" data-private><span class="nav-icon" aria-hidden="true">◎</span>Lead Finder</a>
-      <a href="#discovery" data-page="discovery" data-private><span class="nav-icon" aria-hidden="true">◎</span>Email finder</a>
-      <a href="#appointments" data-page="appointments" data-private><span class="nav-icon" aria-hidden="true">▫</span>Appointments</a>
+    <div class="sidebar-header">
+      <a class="brand" href="#overview"><span class="monogram" aria-hidden="true"><span class="icon i-orbit"></span></span><span><strong>GD Enhance</strong><small>Consultant Team</small></span></a>
+      <button type="button" class="icon-button" id="nav-toggle" aria-label="Toggle navigation" aria-controls="workspace-nav" aria-expanded="false"><span class="icon i-menu" aria-hidden="true"></span></button>
+    </div>
+    <nav id="workspace-nav" aria-label="CRM workspace">
+      <div class="nav-group">
+        <p class="nav-label">Pipeline</p>
+        <a href="#overview" data-page="overview"><span class="icon i-map" aria-hidden="true"></span>Prospect map</a>
+        <a href="#lists" data-page="lists" data-private hidden><span class="icon i-users-round" aria-hidden="true"></span>Customer lists</a>
+        <a href="#leads" data-page="leads" data-private hidden><span class="icon i-scan-search" aria-hidden="true"></span>Lead Finder</a>
+        <a href="#discovery" data-page="discovery" data-private hidden><span class="icon i-mail-search" aria-hidden="true"></span>Email finder</a>
+      </div>
+      <div class="nav-group" data-private hidden>
+        <p class="nav-label">Outreach</p>
+        <a href="#inbox" data-page="inbox"><span class="icon i-inbox" aria-hidden="true"></span>Inbox</a>
+        <a href="#campaigns" data-page="campaigns"><span class="icon i-send" aria-hidden="true"></span>Campaigns</a>
+        <a href="#planner" data-page="planner"><span class="icon i-workflow" aria-hidden="true"></span>Campaign planner</a>
+        <a href="#appointments" data-page="appointments"><span class="icon i-calendar-days" aria-hidden="true"></span>Appointments</a>
+      </div>
     </nav>
     <div class="connection">
       <strong id="mode">Connecting…</strong><small id="connection"></small>
-      <button type="button" id="sign-out" hidden>Sign out</button>
+      <button type="button" id="sign-out" hidden><span class="icon i-log-out" aria-hidden="true"></span>Sign out</button>
     </div>
   </aside>
+  <div class="workspace-shell">
+  <header class="workspace-bar">
+    <div class="workspace-path"><span class="icon i-panels-top-left" aria-hidden="true"></span><span>Workspace</span><span class="icon i-chevron-right" aria-hidden="true"></span><strong id="workspace-page">Prospect map</strong></div>
+    <button type="button" class="workspace-search" id="workspace-search" data-private hidden><span class="icon i-search" aria-hidden="true"></span><span>Search prospects</span><kbd aria-hidden="true">/</kbd></button>
+  </header>
   <main class="workspace" id="main-content" tabindex="-1">
     <p id="notice" class="notice" role="status" hidden></p>
     <section data-view="overview">
       <header class="page-head map-page-head">
-        <div><p class="eyebrow">Pipeline</p><h1>Prospect map</h1><p>See who you’ve called and where each prospect stands.</p></div>
-        <div class="actions" data-private><a class="button secondary" href="#planner">New campaign</a><a class="button primary" href="#lists"><span aria-hidden="true">+</span> Import list</a></div>
+        <div><h1>Prospect Map</h1><p>Track every prospect from first contact to closed deal.</p></div>
+        <div class="actions" data-private hidden><a class="button secondary" href="#planner"><span class="icon i-send" aria-hidden="true"></span>New campaign</a><a class="button primary" href="#lists"><span class="icon i-plus" aria-hidden="true"></span>Import list</a></div>
       </header>
       <div class="access-gate panel" id="access-gate" hidden>
-        <div><h2>Prospect records are private</h2><p id="access-message"></p></div>
-        <a class="button primary" id="admin-link" href="/login" hidden>Sign in</a>
+        <canvas class="access-orbit" data-orbit aria-hidden="true"></canvas>
+        <div class="access-copy">
+          <span class="metric-icon" aria-hidden="true"><span class="icon i-lock-keyhole"></span></span>
+          <h2>Open your CRM workspace</h2>
+          <p id="access-message"></p>
+          <a class="button primary" id="admin-link" href="/login" hidden>Sign in <span class="icon i-arrow-up-right" aria-hidden="true"></span></a>
+        </div>
       </div>
-      <div class="metrics map-stats" id="map-stats" aria-label="Prospect totals">
-        <div class="metric"><span>Prospects</span><strong id="count-prospects">—</strong></div>
-        <div class="metric"><span>Called</span><strong id="count-called">—</strong></div>
-        <div class="metric"><span>Engaged or further</span><strong id="count-engaged">—</strong></div>
-        <div class="metric"><span>Booked</span><strong id="count-booked">—</strong></div>
+      <div class="metrics map-stats" id="map-stats" aria-label="Prospect totals" data-private hidden>
+        <article class="metric" data-metric="prospects">
+          <div class="metric-head"><span>Prospects</span><span class="metric-icon" aria-hidden="true"><span class="icon i-users-round"></span></span></div>
+          <strong id="count-prospects">—</strong>
+          <div id="pipeline-strip" class="pipeline-strip" aria-hidden="true"></div>
+          <small id="pipeline-summary">Across the pipeline</small>
+        </article>
+        <article class="metric" data-metric="called">
+          <div class="metric-head"><span>Called</span><span class="metric-icon" aria-hidden="true"><span class="icon i-phone"></span></span></div>
+          <strong id="count-called">—</strong>
+          <div class="metric-track" aria-hidden="true"><span id="called-track"></span></div>
+          <small id="called-context">Of matching prospects</small>
+        </article>
+        <article class="metric" data-metric="engaged">
+          <div class="metric-head"><span>Engaged or further</span><span class="metric-icon" aria-hidden="true"><span class="icon i-message-square"></span></span></div>
+          <strong id="count-engaged">—</strong>
+          <div class="metric-track" aria-hidden="true"><span id="engaged-track"></span></div>
+          <small id="engaged-context">Of matching prospects</small>
+        </article>
+        <article class="metric" data-metric="booked">
+          <div class="metric-head"><span>Booked</span><span class="metric-icon" aria-hidden="true"><span class="icon i-calendar-check"></span></span></div>
+          <strong id="count-booked">—</strong>
+          <div class="metric-track" aria-hidden="true"><span id="booked-track"></span></div>
+          <small id="booked-context">Of matching prospects</small>
+        </article>
       </div>
-      <div class="atlas-surface" id="atlas-surface" data-private>
-      <div class="map-filters">
-        <label class="prospect-search"><span class="sr-only">Search prospects</span><span class="search-mark" aria-hidden="true">⌕</span><input id="prospect-search" type="search" placeholder="Search name, company, email, or phone" maxlength="120"></label>
-        <label><span class="sr-only">Customer list</span><select id="prospect-list"><option value="0">All lists</option></select></label>
-        <label><span class="sr-only">Call status</span><select id="prospect-called"><option value="">Any call status</option><option value="called">Called</option><option value="uncalled">Not called</option></select></label>
-        <button type="button" class="secondary" id="map-refresh">Refresh</button>
-      </div>
-      <div class="atlas-layout">
-        <section class="map-panel" aria-label="Prospect stage map">
-          <header class="map-panel-head">
-            <div><h2>Engagement stages</h2><p id="atlas-feedback" role="status">Loading prospect positions…</p></div>
-            <div class="map-tools" aria-label="Map view controls">
-              <label><span class="sr-only">Group prospects by</span><select id="map-group"><option value="list">Group by list</option><option value="niche">Group by niche</option><option value="location">Group by location</option></select></label>
-              <button type="button" id="map-mode" aria-pressed="false">List view</button>
-              <button type="button" id="map-expand" aria-pressed="false">Expand map</button>
-              <button type="button" id="map-back" hidden>Back to overview</button>
-              <button type="button" id="map-reset">Fit all</button>
-              <button type="button" id="map-zoom-out" aria-label="Zoom out">−</button>
-              <button type="button" id="map-zoom-in" aria-label="Zoom in">+</button>
+      <div class="atlas-surface" id="atlas-surface" data-private hidden>
+        <div class="atlas-layout">
+          <section class="map-panel" aria-label="Prospect stage map">
+            <header class="map-panel-head">
+              <div class="map-panel-title"><span class="surface-icon" aria-hidden="true"><span class="icon i-orbit"></span></span><div><h2>Engagement map</h2><p id="atlas-feedback" role="status">Loading prospect positions…</p></div></div>
+              <div class="map-tools" aria-label="Map view controls">
+                <button type="button" id="map-mode" aria-pressed="false"><span class="icon i-list" aria-hidden="true"></span><span class="tool-label">List view</span></button>
+                <button type="button" id="map-expand" class="icon-button" aria-label="Expand map" title="Expand map" aria-pressed="false"><span class="icon i-maximize" aria-hidden="true"></span></button>
+              </div>
+            </header>
+            <div class="map-filters">
+              <label class="prospect-search"><span class="sr-only">Search prospects</span><span class="icon i-search search-mark" aria-hidden="true"></span><input id="prospect-search" type="search" placeholder="Search name, company, email, or phone" maxlength="120"></label>
+              <label><span class="sr-only">Customer list</span><select id="prospect-list"><option value="0">All lists</option></select></label>
+              <label><span class="sr-only">Call status</span><select id="prospect-called"><option value="">Any call status</option><option value="called">Called</option><option value="uncalled">Not called</option></select></label>
+              <button type="button" class="icon-button" id="map-refresh" aria-label="Refresh" title="Refresh"><span class="icon i-refresh-cw" aria-hidden="true"></span></button>
             </div>
-          </header>
-          <div class="atlas-legend" id="atlas-legend" aria-label="Stage legend"></div>
-          <div class="map-viewport atlas-viewport" id="map-viewport" tabindex="0" aria-label="Prospect map. Use arrow keys to pan, plus or minus to zoom, and zero to fit.">
-            <canvas id="atlas-points" aria-hidden="true"></canvas>
-            <canvas id="atlas-labels" aria-hidden="true"></canvas>
-            <div id="atlas-regions"></div>
-          </div>
-          <footer class="map-footer"><span id="map-selection">All stages</span><span id="map-keyboard">Drag to pan · Scroll to zoom · / to search</span></footer>
-        </section>
-        <section class="panel prospect-panel" id="prospect-list-view" aria-labelledby="prospect-heading" hidden>
-          <header class="prospect-panel-head"><h2 id="prospect-heading">All prospects</h2><p id="prospect-summary" aria-live="polite">Loading prospects…</p></header>
-          <div id="prospect-results" class="prospect-results"></div>
-          <div class="pager" id="prospect-pager" hidden>
-            <button type="button" class="secondary" id="prospect-previous">Previous</button>
-            <span id="prospect-page"></span>
-            <button type="button" class="secondary" id="prospect-next">Next</button>
-          </div>
-        </section>
-      </div>
+            <div class="map-viewport atlas-viewport" id="map-viewport" tabindex="0" aria-label="Prospect map. Use arrow keys to pan, plus or minus to zoom, and zero to fit.">
+              <canvas id="atlas-field" aria-hidden="true"></canvas>
+              <canvas id="atlas-points" aria-hidden="true"></canvas>
+              <canvas id="atlas-labels" aria-hidden="true"></canvas>
+              <div id="atlas-regions"></div>
+            </div>
+            <section class="prospect-panel" id="prospect-list-view" aria-labelledby="prospect-heading" hidden>
+              <header class="prospect-panel-head"><h2 id="prospect-heading">All prospects</h2><p id="prospect-summary" aria-live="polite">Loading prospects…</p></header>
+              <div id="prospect-results" class="prospect-results"></div>
+              <div class="pager" id="prospect-pager" hidden>
+                <button type="button" class="secondary" id="prospect-previous">Previous</button>
+                <span id="prospect-page"></span>
+                <button type="button" class="secondary" id="prospect-next">Next</button>
+              </div>
+            </section>
+            <footer class="map-footer">
+              <div class="map-scope"><span class="icon i-layers" aria-hidden="true"></span><span id="map-selection">All stages</span><button class="map-back" type="button" id="map-back" hidden>Back to overview</button></div>
+              <div class="map-tools">
+                <label><span class="sr-only">Group prospects by</span><select id="map-group"><option value="list">Group by list</option><option value="niche">Group by niche</option><option value="location">Group by location</option></select></label>
+                <button type="button" class="icon-button" id="map-reset" aria-label="Fit all" title="Fit all"><span class="icon i-scan" aria-hidden="true"></span></button>
+                <button type="button" class="icon-button" id="map-zoom-out" aria-label="Zoom out" title="Zoom out"><span class="icon i-minus" aria-hidden="true"></span></button>
+                <button type="button" class="icon-button" id="map-zoom-in" aria-label="Zoom in" title="Zoom in"><span class="icon i-plus" aria-hidden="true"></span></button>
+              </div>
+            </footer>
+          </section>
+          <aside class="atlas-summary" aria-label="Pipeline analytics">
+            <section class="panel stage-panel">
+              <header class="summary-heading"><span class="surface-icon" aria-hidden="true"><span class="icon i-chart-no-axes-column"></span></span><div><h2>Stage breakdown</h2><p id="stage-scope">Current pipeline</p></div></header>
+              <div class="atlas-legend" id="atlas-legend" aria-label="Filter by stage"></div>
+            </section>
+            <section class="panel coverage-panel">
+              <h2>Call coverage</h2>
+              <div class="coverage-body">
+                <div class="coverage-ring" id="coverage-ring" aria-label="0 percent called"><strong id="coverage-value">—</strong></div>
+                <div><strong id="uncalled-count">—</strong><p>Still to call</p></div>
+              </div>
+              <button type="button" id="show-uncalled" class="secondary" aria-pressed="false">View uncalled <span class="icon i-arrow-up-right" aria-hidden="true"></span></button>
+            </section>
+          </aside>
+        </div>
       </div>
     </section>
     <section data-view="campaigns" hidden>
-      <header class="page-head map-page-head"><div><p class="eyebrow">Outreach</p><h1>Campaigns</h1><p>Review your sends, replies, and booked appointments.</p></div><a href="#planner" class="button primary">New campaign</a></header>
+      <header class="page-head map-page-head"><div><h1>Campaigns</h1><p>Review your sends, replies, and booked appointments.</p></div><a href="#planner" class="button primary">New campaign</a></header>
       <div id="metrics" class="metrics" aria-label="Campaign totals"></div>
       <section class="panel">
         <div class="section-head"><h2>Campaign activity</h2><button id="refresh" class="secondary" type="button">Refresh</button></div>
@@ -96,7 +154,7 @@
       </section>
     </section>
     <section data-view="planner" hidden>
-      <header class="page-head"><p class="eyebrow">Outreach</p><h1>Campaign planner</h1><p>Build an offer, review the messages, and choose when to send.</p></header>
+      <header class="page-head"><h1>Campaign planner</h1><p>Build an offer, review the messages, and choose when to send.</p></header>
       <form id="planner" class="stack">
         <section class="panel">
           <div class="section-head"><div><h2>Audience and offer</h2><p>Use these details to draft outreach and answer customer questions.</p></div><button type="button" id="demo-offer" class="secondary" hidden>Use sample offer</button></div>
@@ -142,8 +200,8 @@
       </form>
     </section>
     <section data-view="lists" hidden>
-      <header class="page-head"><p class="eyebrow">Contacts</p><h1>Customer lists</h1><p>Imported records appear on the prospect map as they’re processed.</p></header>
-      <form id="import" class="panel stack compact">
+      <header class="page-head"><h1>Customer lists</h1><p>Imported records appear on the prospect map as they’re processed.</p></header>
+      <form id="import" class="panel search-panel stack compact">
         <div class="section-head"><h2>Import a list</h2><a href="/sample.csv">Download CSV template</a></div>
         <label>List name<input name="list_name" required maxlength="80" placeholder="Past inquiries"></label>
         <label>Customer CSV<input name="file" type="file" accept=".csv,text/csv" required><small>UTF-8 CSV up to 250 MB. Include an email or phone column. Keep this window open until the upload finishes.</small></label>
@@ -160,13 +218,13 @@
       </section>
     </section>
     <section data-view="leads" hidden>
-      <header class="page-head"><p class="eyebrow">Prospecting</p><h1>Lead Finder</h1><p>Find businesses by niche and location, then review and save them to a list.</p></header>
-      <form id="lead-search" class="panel stack compact">
+      <header class="page-head"><h1>Lead Finder</h1><p>Find businesses by niche and location, then review and save them to a list.</p></header>
+      <form id="lead-search" class="panel search-panel stack compact">
         <p class="lead-setup" id="lead-setup" role="status" hidden></p>
         <div class="lead-search-fields">
           <label>Niche<input required name="niche" maxlength="100" placeholder="Roofing contractors"></label>
           <label>Location<input required name="location" maxlength="120" placeholder="Dallas–Fort Worth, TX"></label>
-          <button type="submit" class="primary">Find businesses</button>
+          <button type="submit" class="primary"><span class="icon i-scan-search" aria-hidden="true"></span>Find businesses</button>
         </div>
         <details id="lead-filters">
           <summary>Search filters</summary>
@@ -218,8 +276,8 @@
       </section>
     </section>
     <section data-view="discovery" hidden>
-      <header class="page-head"><p class="eyebrow">Prospecting</p><h1>Email finder</h1><p>Find public company emails and compare them with your customer lists.</p></header>
-      <form id="discover" class="panel stack compact">
+      <header class="page-head"><h1>Email finder</h1><p>Find public company emails and compare them with your customer lists.</p></header>
+      <form id="discover" class="panel search-panel stack compact">
         <label>Company websites<textarea name="websites" rows="5" required maxlength="3000" placeholder="One public company website per line, up to five"></textarea></label>
         <label class="check"><input name="include_named" type="checkbox"> Include named business email addresses published on the company site.</label>
         <div><button type="submit" class="primary">Find business emails</button></div>
@@ -231,7 +289,7 @@
       </section>
     </section>
     <section data-view="inbox" hidden>
-      <header class="page-head"><p class="eyebrow">Conversations</p><h1>Inbox</h1><p>Read responses and take over conversations that need a person.</p></header>
+      <header class="page-head"><h1>Inbox</h1><p>Read responses and take over conversations that need a person.</p></header>
       <div class="inbox-layout">
         <section id="conversations" class="panel conversations" aria-label="Conversations"></section>
         <section class="panel thread" aria-label="Selected conversation">
@@ -250,8 +308,8 @@
       </div>
     </section>
     <section data-view="appointments" hidden>
-      <header class="page-head"><p class="eyebrow">Availability</p><h1>Appointments</h1><p>Offer open times for customers to book from an automated reply.</p></header>
-      <form id="slot" class="panel compact stack">
+      <header class="page-head"><h1>Appointments</h1><p>Offer open times for customers to book from an automated reply.</p></header>
+      <form id="slot" class="panel search-panel compact stack">
         <h2>Add an available time</h2>
         <label>Date and time<input type="datetime-local" name="starts" required><small>Enter the time in your device’s local time.</small></label>
         <button type="submit" class="primary">Add time</button>
@@ -262,6 +320,7 @@
       </section>
     </section>
   </main>
+  </div>
   <dialog class="prospect-drawer" id="prospect-detail" aria-labelledby="detail-name">
     <header class="drawer-head">
       <div><p class="eyebrow">Prospect record</p><h2 id="detail-name"></h2><p id="detail-company"></p></div>

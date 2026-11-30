@@ -1,13 +1,13 @@
 "use strict";
 
 const atlasStages = [
-  {id:"new", label:"New", x:-593, y:-180, color:"#84d4f5", shape:"●"},
-  {id:"attempted", label:"Attempted", x:-373, y:160, color:"#ffc273", shape:"■"},
-  {id:"engaged", label:"Engaged", x:-184, y:-210, color:"#75d9b2", shape:"◆"},
-  {id:"qualified", label:"Qualified", x:50, y:170, color:"#bdaaff", shape:"▲"},
-  {id:"booked", label:"Booked", x:228, y:-215, color:"#f0e38d", shape:"⬢"},
-  {id:"won", label:"Won", x:446, y:159, color:"#b4ed88", shape:"✦"},
-  {id:"lost", label:"Closed", x:598, y:-154, color:"#f5aebc", shape:"✚"},
+  {id:"new", label:"New", x:-554, y:-106, color:"#85a3ff", shape:"●"},
+  {id:"attempted", label:"Attempted", x:-382, y:168, color:"#b894ff", shape:"■"},
+  {id:"engaged", label:"Engaged", x:-205, y:-178, color:"#66daf8", shape:"◆"},
+  {id:"qualified", label:"Qualified", x:39, y:184, color:"#f094e0", shape:"▲"},
+  {id:"booked", label:"Booked", x:225, y:-173, color:"#ffcd89", shape:"⬢"},
+  {id:"won", label:"Won", x:428, y:155, color:"#77e8b5", shape:"✦"},
+  {id:"lost", label:"Closed", x:563, y:-102, color:"#a9acc7", shape:"✚"},
 ];
 
 const closeZoom = 2.2;
@@ -100,6 +100,8 @@ class ProspectAtlas {
   constructor(view, hit, stagePick, fallback) {
     this.view = view;
     this.ink = view.querySelector("#atlas-labels");
+    this.field = view.querySelector("#atlas-field");
+    this.fieldContext = this.field.getContext("2d");
     this.marks = view.querySelector("#atlas-points");
     this.layer = view.querySelector("#atlas-regions");
     this.camera = {x:0,y:0,zoom:1};
@@ -265,7 +267,7 @@ class ProspectAtlas {
     this.width = width;
     this.height = height;
     this.ratio = Math.min(2,devicePixelRatio || 1);
-    for (const canvas of [this.ink,this.marks]) {
+    for (const canvas of [this.field,this.ink,this.marks]) {
       canvas.width = width * this.ratio;
       canvas.height = height * this.ratio;
     }
@@ -403,29 +405,19 @@ class ProspectAtlas {
     ctx.setTransform(this.ratio,0,0,this.ratio,0,0);
     ctx.clearRect(0,0,this.width,this.height);
     ctx.lineWidth = 1;
-    const root = this.screen(0,0);
     const detail = this.camera.zoom >= closeZoom && !!this.points;
-    for (const [i, stage] of atlasStages.entries()) {
-      const point = this.screen(stage.x,stage.y);
-      const label = this.screen(stage.x,stage.y-94);
-      this.buttons[i].style.transform = "translate(" + label[0] + "px," + label[1] + "px) translate(-50%,-50%)";
-      ctx.strokeStyle = stage.color + "50";
-      ctx.beginPath();
-      ctx.moveTo(...root);
-      ctx.bezierCurveTo((root[0]+point[0])/2,root[1],(root[0]+point[0])/2,point[1],...point);
-      ctx.stroke();
-    }
+    this.drawField(detail);
     if (!this.layout || this.layout.version !== this.version || !this.clusterCounts) return;
     if (this.points && detail !== this.bufferMode) {
       this.points.fill(this.vertices(detail));
       this.bufferMode = detail;
     }
     this.points?.draw(this,this.camera,this.ratio);
-    ctx.font = "600 12px system-ui";
+    ctx.font = "600 12px Geist, system-ui";
     if (!detail) this.drawClusters(ctx);
     else this.drawNames(ctx);
     const chosen = this.position(this.selected);
-    if (chosen) this.drawRing(ctx,chosen.x,chosen.y,"#f3ffcd",11);
+    if (chosen) this.drawRing(ctx,chosen.x,chosen.y,"#ece3ff",11);
     if (this.focused && !this.flight) {
       this.view.dataset.focused = String(this.focused);
       this.focused = null;
@@ -439,11 +431,42 @@ class ProspectAtlas {
       ctx.moveTo(...this.screen(from.x,from.y));
       const midpoint = this.screen((from.x+to.x)/2,(from.y+to.y)/2-105);
       ctx.quadraticCurveTo(...midpoint,...this.screen(to.x,to.y));
-      ctx.strokeStyle = "#d8f39e88";
+      ctx.strokeStyle = "#ae94ffad";
       ctx.stroke();
       this.drawRing(ctx,x,y,atlasStages[to.stage].color,13);
       if (t === 1) this.movement = null;
       else this.refresh();
+    }
+  }
+
+  drawField(detail) {
+    const field = this.fieldContext;
+    if (!field) return;
+    field.setTransform(this.ratio,0,0,this.ratio,0,0);
+    field.clearRect(0,0,this.width,this.height);
+    const root = this.screen(0,0);
+    const orbitSize = Math.min(238*this.camera.zoom,this.height*.42);
+    if (!detail) drawOrbit(field,...root,orbitSize,this.filter.stage ? .58 : .85);
+    for (const [i,stage] of atlasStages.entries()) {
+      const point = this.screen(stage.x,stage.y);
+      const label = this.screen(stage.x,stage.y-91);
+      const button = this.buttons[i];
+      button.style.transform = "translate(" + label[0] + "px," + label[1] + "px) translate(-50%,-50%)";
+      const inView = label[0] >= 44 && label[0] <= this.width-44 && label[1] >= 15 && label[1] <= this.height-15;
+      button.hidden = !inView;
+      if (detail && this.filter.stage && this.filter.stage !== stage.id) continue;
+      const selected = this.filter.stage === stage.id;
+      const line = field.createLinearGradient(root[0],root[1],point[0],point[1]);
+      line.addColorStop(0,"#8274ff18");
+      line.addColorStop(.54,stage.color + (selected ? "aa" : "52"));
+      line.addColorStop(1,stage.color + (selected ? "ee" : "82"));
+      field.strokeStyle = line;
+      field.lineWidth = selected ? 1.9 : 1.05;
+      const center = (root[0]+point[0])/2;
+      field.beginPath();
+      field.moveTo(...root);
+      field.bezierCurveTo(center,root[1],center,point[1],...point);
+      field.stroke();
     }
   }
 
@@ -470,10 +493,16 @@ class ProspectAtlas {
       const tile = Math.round(x/63) + ":" + Math.round(y/32);
       if (used.has(tile)) return;
       used.add(tile);
-      ctx.fillStyle = "#e0efe5";
+      const stage = atlasStages[c.stage];
+      ctx.beginPath();
+      ctx.moveTo(...this.screen(stage.x,stage.y));
+      ctx.lineTo(x,y);
+      ctx.strokeStyle = stage.color + "35";
+      ctx.stroke();
+      ctx.fillStyle = "#e3e5fb";
       ctx.fillText(sum.toLocaleString(),x,y+23);
       if (this.camera.zoom > 1.12) {
-        ctx.fillStyle = "#92aca2";
+        ctx.fillStyle = "#9ca8cb";
         ctx.fillText(c.label.slice(0,29),x,y+38);
       }
     });
@@ -493,9 +522,9 @@ class ProspectAtlas {
       if (!selected && (used.has(tile) || labelled >= 45)) continue;
       used.add(tile);
       labelled++;
-      ctx.strokeStyle = "#12241d";
+      ctx.strokeStyle = "#0b0e1d";
       ctx.lineWidth = 3;
-      ctx.fillStyle = selected ? "#f3ffcd" : "#b8cec3";
+      ctx.fillStyle = selected ? "#ece3ff" : "#c1c9e5";
       const name = (this.rows[i][3] || this.rows[i][4] || "Unnamed prospect").slice(0,25);
       ctx.strokeText(name,x+7,y-5);
       ctx.fillText(name,x+7,y-5);

@@ -35,19 +35,22 @@
 
   function expand(enabled) {
     surface.classList.toggle("expanded",enabled);
-    $("#map-expand").textContent = enabled ? "Exit expanded map" : "Expand map";
-    $("#map-expand").setAttribute("aria-pressed",String(enabled));
+    const control = $("#map-expand");
+    control.title = enabled ? "Exit expanded map" : "Expand map";
+    control.setAttribute("aria-label",control.title);
+    control.setAttribute("aria-pressed",String(enabled));
+    control.replaceChildren(icon(enabled ? "minimize" : "maximize"));
   }
 
   function setView(showMap) {
     mapView = showMap;
     viewport.hidden = !mapView;
     $("#prospect-list-view").hidden = mapView;
-    $("#map-mode").textContent = mapView ? "List view" : "Map view";
+    $("#map-mode").replaceChildren(icon(mapView ? "list" : "map"),
+      node("span",mapView ? "List view" : "Map view","tool-label"));
     $("#map-mode").setAttribute("aria-pressed",String(!mapView));
     for (const id of ["map-zoom-in","map-zoom-out","map-reset","map-group","map-expand"]) $("#" + id).disabled = !mapView;
     if (!mapView) expand(false);
-    $("#map-keyboard").textContent = mapView ? "Drag to pan · Scroll to zoom · / to search" : "/ to search";
   }
 
   const atlas = new ProspectAtlas(viewport, openDetail, pickStage, message => {
@@ -63,10 +66,14 @@
     const symbol = node("span",info.shape,"region-shape");
     symbol.setAttribute("aria-hidden","true");
     const number = node("strong","—");
-    button.append(symbol,node("span",info.label),number);
+    const bar = node("span",undefined,"stage-track");
+    const fill = node("span");
+    bar.setAttribute("aria-hidden","true");
+    bar.append(fill);
+    button.append(symbol,node("span",info.label,"stage-name"),number,bar);
     button.addEventListener("click",() => pickStage(info.id));
     $("#atlas-legend").append(button);
-    legend.set(info.id,{button,number});
+    legend.set(info.id,{button,number,fill});
   }
 
   function pairLists() {
@@ -148,17 +155,42 @@
 
   function renderList(result) {
     const totals = Object.fromEntries(result.stages.map(item => [item.id,item.total]));
+    const fraction = value => result.total ? value / result.total : 0;
     for (const branch of result.stages) {
-      const {button,number} = legend.get(branch.id);
+      const {button,number,fill} = legend.get(branch.id);
       number.textContent = count(branch.total);
+      fill.style.width = (fraction(branch.total) * 100) + "%";
       button.setAttribute("aria-pressed",String(stage === branch.id));
       button.setAttribute("aria-label","Filter " + branch.label + ", " + count(branch.total) + " prospects");
     }
     atlas.setCounts(result.stages,stage,false);
+    const engaged = ["engaged","qualified","booked","won"].reduce((n,key) => n+(totals[key] || 0),0);
+    const booked = totals.booked || 0;
     $("#count-prospects").textContent = count(result.total);
     $("#count-called").textContent = count(result.called);
-    $("#count-engaged").textContent = count(["engaged","qualified","booked","won"].reduce((n,key) => n+(totals[key] || 0),0));
-    $("#count-booked").textContent = count(totals.booked || 0);
+    $("#count-engaged").textContent = count(engaged);
+    $("#count-booked").textContent = count(booked);
+    const segments = result.stages.filter(branch => branch.total).map(branch => {
+      const cell = node("span");
+      cell.dataset.stage = branch.id;
+      cell.style.flexGrow = String(branch.total);
+      return cell;
+    });
+    $("#pipeline-strip").replaceChildren(...segments);
+    $("#pipeline-summary").textContent = segments.length ? segments.length + " stages with prospects" : "No matching prospects";
+    for (const [key,value] of [["called",result.called],["engaged",engaged],["booked",booked]]) {
+      $("#" + key + "-track").style.width = fraction(value) * 100 + "%";
+      $("#" + key + "-context").textContent = Math.round(fraction(value) * 100) + "% of matching prospects";
+    }
+    const coverage = Math.round(fraction(result.called) * 100);
+    $("#coverage-value").textContent = coverage + "%";
+    $("#coverage-ring").style.setProperty("--coverage", coverage + "%");
+    $("#coverage-ring").setAttribute("aria-label", coverage + " percent called");
+    $("#uncalled-count").textContent = count(result.total - result.called);
+    $("#stage-scope").textContent = list.value !== "0" ? list.selectedOptions[0].textContent : "All matching prospects";
+    $("#show-uncalled").setAttribute("aria-pressed", String(calls.value === "uncalled"));
+    $("#show-uncalled").replaceChildren(node("span",calls.value === "uncalled" ? "Clear call filter" : "View uncalled"),
+      icon("arrow-up-right"));
     $("#prospect-heading").textContent = stage ? stageLabels[stage] : "All prospects";
     $("#map-selection").textContent = stage ? stageLabels[stage] + " selected" : "All stages";
     $("#prospect-summary").textContent = count(result.matched) + (result.matched === 1 ? " prospect" : " prospects");
@@ -310,13 +342,13 @@
     if (overview.hidden || state?.mode === "locked") return;
     if (event.key === "Escape" && modal.open) { modal.close(); return; }
     if (event.key === "Escape" && surface.classList.contains("expanded")) { expand(false); return; }
-    if (event.key === "/" && !modal.open && !event.target.closest("input,textarea,select,[contenteditable]")) {
-      event.preventDefault();
-      search.focus();
-    }
   });
   list.addEventListener("change",resetPages);
   calls.addEventListener("change",resetPages);
+  $("#show-uncalled").addEventListener("click",() => {
+    calls.value = calls.value === "uncalled" ? "" : "uncalled";
+    resetPages();
+  });
   group.addEventListener("change",() => atlas.setRows(graphRows,group.value,pairLists()));
   $("#map-mode").addEventListener("click",() => setView(!mapView));
   $("#map-expand").addEventListener("click",() => expand(!surface.classList.contains("expanded")));

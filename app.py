@@ -25,6 +25,9 @@ from providers import Providers, basic, twilio_signature
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/geist.woff2": ("geist.woff2", "font/woff2"),
+    "/workspace-icons.woff2": ("workspace-icons.woff2", "font/woff2"),
+    "/orbit.js": ("orbit.js", "text/javascript; charset=utf-8"),
     "/desk.js": ("desk.js", "text/javascript; charset=utf-8"),
     "/login.js": ("login.js", "text/javascript; charset=utf-8"),
     "/prospect-map.js": ("prospect-map.js", "text/javascript; charset=utf-8"),
@@ -182,10 +185,11 @@ class Handler(BaseHTTPRequestHandler):
               </div>
               <button class="primary" type="submit">Sign in</button>
             </form>
-            <a href="/">Back to dashboard</a>
+            <a class="login-return" href="/">Back to dashboard</a>
+            <script src="/orbit.js" defer></script>
             <script src="/login.js" defer></script>""", status,
             extra={"Set-Cookie": secure_cookie(LOGIN_COOKIE, token, LOGIN_SECONDS, "Strict")},
-            classes="public-page login-page panel")
+            auth_layout=True)
 
     def read_body(self, mime, limit):
         try:
@@ -456,12 +460,22 @@ class Handler(BaseHTTPRequestHandler):
             content = content or "<p>All available times are booked. Reply to your original message for help.</p>"
         self.public_page(title, content)
 
-    def public_page(self, title, content, status=200, *, extra=None, classes="public-page"):
+    def public_page(self, title, content, status=200, *, extra=None, auth_layout=False):
         business = html.escape(self.settings.business)
         mode = " · Demo" if not self.settings.live else ""
+        if auth_layout:
+            main = f"""<main class="auth-shell">
+                <section class="login-page">
+                    <div class="login-brand"><span class="monogram" aria-hidden="true"><span class="icon i-orbit"></span></span>{business}</div>
+                    <h1>{title}</h1>{content}
+                </section>
+                <div class="login-art" aria-hidden="true"><canvas data-orbit></canvas></div>
+            </main>"""
+        else:
+            main = f'<main class="public-page panel"><p class="eyebrow">{business}{mode}</p><h1>{title}</h1>{content}</main>'
         self.output(status, f"""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport"
-            content="width=device-width,initial-scale=1"><title>{title}</title><link rel="stylesheet" href="/style.css">
-            <main class="{classes}"><p class="eyebrow">{business}{mode}</p><h1>{title}</h1>{content}</main></html>""",
+            content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0a0b15">
+            <title>{title}</title><link rel="stylesheet" href="/style.css">{main}</html>""",
             "text/html; charset=utf-8", extra)
 
     def webhook(self, path):
