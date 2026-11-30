@@ -127,6 +127,8 @@ class Settings:
         self.hours = get("BUSINESS_HOURS", "" if self.live else "Monday through Friday, 9 a.m. to 5 p.m. Central")
         self.admin_password = get("ADMIN_PASSWORD", "")
         self.admin_configured = len(self.admin_password) >= 24
+        self.lead_places_file = get("LEAD_PLACES_FILE", "").strip()
+        self.hunter_key = get("HUNTER_API_KEY", "").strip()
         self.twilio_sid = get("TWILIO_ACCOUNT_SID", "")
         self.twilio_token = get("TWILIO_AUTH_TOKEN", "")
         self.twilio_service = get("TWILIO_MESSAGING_SERVICE_SID", "")
@@ -719,6 +721,14 @@ class Desk:
         if detail is None:
             raise Invalid("This prospect was not found.")
         return detail
+
+    def prospect_graph(self, data):
+        search = field(data, "q", 120, False)
+        with self.db() as db:
+            db.execute("BEGIN")
+            if search:
+                return prospects.graph_matches(db, search)
+            return prospects.graph_page(db, number(data, "after", 0), number(data, "through", 0))
 
     def prospect_stage(self, data):
         prospect_id = number(data, "prospect_id")

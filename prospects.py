@@ -1,5 +1,7 @@
 """Prospect identity, current pipeline stage and engagement history."""
 
+from collections import defaultdict
+
 STAGES = {
     "new": "New",
     "attempted": "Attempted",
@@ -17,6 +19,7 @@ CALL_OUTCOMES = {
     "wrong_number": "Wrong number",
 }
 PAGE_SIZE = 32
+GRAPH_PAGE_SIZE = 2500
 
 # Explicit stages take precedence. Automatic stages reflect recorded contact
 # events, rather than scheduled activity or the existence of a phone number.
@@ -61,25 +64,71 @@ def backfill(db, stamp):
         db.execute("INSERT INTO prospect_channels VALUES (?,?)", (contact["id"], prospect))
 
 
+def search_scope(search):
+    digits = "".join(x for x in search if "0" <= x <= "9")
+    match_phone = bool(digits) and all(x in "0123456789+-.() " for x in search)
+    clause = """(
+        instr(lower(p.name),?) OR instr(lower(p.company),?) OR EXISTS (
+            SELECT 1 FROM prospect_channels pc JOIN contacts c ON c.id=pc.contact_id
+            WHERE pc.prospect_id=p.id AND instr(lower(c.address),?)
+        )
+    )"""
+    return clause, (search.lower(), search.lower(), digits if match_phone else search.lower())
+
+
+def graph_matches(db, search):
+    clause, values = search_scope(search)
+    return {"ids": [row["id"] for row in db.execute(
+        f"SELECT p.id FROM prospects p WHERE {clause} ORDER BY p.id", values,
+    )]}
+
+
+def graph_page(db, after, through):
+    if not through:
+        through = db.execute("SELECT COALESCE(MAX(id),0) FROM prospects").fetchone()[0]
+    rows = db.execute(f"""
+        SELECT {SUMMARY_COLUMNS}, COALESCE(pp.niche,'') AS niche, COALESCE(pp.location,'') AS location
+        FROM prospects p LEFT JOIN prospect_profiles pp ON pp.prospect_id=p.id
+        WHERE p.id>? AND p.id<=? ORDER BY p.id LIMIT ?
+        """, (after, through, GRAPH_PAGE_SIZE + 1),
+    ).fetchall()
+    page = rows[:GRAPH_PAGE_SIZE]
+    if not page:
+        return {"points": [], "through": through, "next": None}
+    members = defaultdict(list)
+    span = (after, page[-1]["id"])
+    for row in db.execute("""
+        SELECT pc.prospect_id, lm.list_id FROM prospect_channels pc
+        JOIN list_members lm ON lm.contact_id=pc.contact_id WHERE pc.prospect_id>? AND pc.prospect_id<=?
+        UNION
+        SELECT prospect_id,list_id FROM prospect_lists WHERE prospect_id>? AND prospect_id<=?
+        ORDER BY 1,2
+        """, (*span, *span),
+    ):
+        members[row["prospect_id"]].append(row["list_id"])
+    return {
+        "points": [[p["id"], p["stage"], p["called"], p["name"], p["company"],
+                    p["niche"], p["location"], members[p["id"]]] for p in page],
+        "through": through, "next": page[-1]["id"] if len(rows) > GRAPH_PAGE_SIZE else None,
+    }
+
+
 def snapshot(db, list_id, search, call_filter, stage, after):
     clauses = []
     params = []
     if list_id:
-        clauses.append("""EXISTS (
-            SELECT 1 FROM prospect_channels pc JOIN list_members lm ON lm.contact_id=pc.contact_id
-            WHERE pc.prospect_id=p.id AND lm.list_id=?
-        )""")
-        params.append(list_id)
-    if search:
-        digits = "".join(x for x in search if "0" <= x <= "9")
-        match_phone = bool(digits) and all(x in "0123456789+-.() " for x in search)
         clauses.append("""(
-            instr(lower(p.name),?) OR instr(lower(p.company),?) OR EXISTS (
-                SELECT 1 FROM prospect_channels pc JOIN contacts c ON c.id=pc.contact_id
-                WHERE pc.prospect_id=p.id AND instr(lower(c.address),?)
+            EXISTS (SELECT 1 FROM prospect_lists pl WHERE pl.prospect_id=p.id AND pl.list_id=?)
+            OR EXISTS (
+                SELECT 1 FROM prospect_channels pc JOIN list_members lm ON lm.contact_id=pc.contact_id
+                WHERE pc.prospect_id=p.id AND lm.list_id=?
             )
         )""")
-        params.extend([search.lower(), search.lower(), digits if match_phone else search.lower()])
+        params.extend([list_id, list_id])
+    if search:
+        clause, values = search_scope(search)
+        clauses.append(clause)
+        params.extend(values)
     scope = " WHERE " + " AND ".join(clauses) if clauses else ""
     sql = f"WITH base AS (SELECT {SUMMARY_COLUMNS} FROM prospects p {scope})"
     call_predicate = {"called": "called=1", "uncalled": "called=0"}.get(call_filter, "1=1")
@@ -124,10 +173,17 @@ def detail(db, prospect_id):
            FROM prospect_channels pc JOIN contacts c ON c.id=pc.contact_id
            WHERE pc.prospect_id=? ORDER BY c.channel,c.id""", (prospect_id,),
     )
-    lists = db.execute(
-        """SELECT DISTINCT l.name FROM prospect_channels pc JOIN list_members lm ON lm.contact_id=pc.contact_id
-           JOIN lists l ON l.id=lm.list_id WHERE pc.prospect_id=? ORDER BY l.name LIMIT 25""", (prospect_id,),
+    lists = db.execute("""
+        SELECT l.name FROM prospect_lists pl JOIN lists l ON l.id=pl.list_id WHERE pl.prospect_id=?
+        UNION
+        SELECT l.name FROM prospect_channels pc JOIN list_members lm ON lm.contact_id=pc.contact_id
+          JOIN lists l ON l.id=lm.list_id WHERE pc.prospect_id=?
+        ORDER BY 1 LIMIT 25
+        """, (prospect_id, prospect_id),
     )
+    profile = db.execute("SELECT niche,location FROM prospect_profiles WHERE prospect_id=?", (prospect_id,)).fetchone()
+    last_call = db.execute("""SELECT value,created FROM prospect_events WHERE prospect_id=? AND kind='call'
+                              ORDER BY created DESC,id DESC LIMIT 1""", (prospect_id,)).fetchone()
     activity = db.execute(
         """SELECT e.kind,e.value,e.note,e.created,e.id FROM prospect_events e WHERE e.prospect_id=?
            UNION ALL
@@ -142,6 +198,8 @@ def detail(db, prospect_id):
     )
     return {
         **dict(row),
+        **(dict(profile) if profile else {"niche": "", "location": ""}),
+        "last_call": dict(last_call) if last_call else None,
         "channels": [dict(x) for x in methods],
         "lists": [x["name"] for x in lists],
         "activity": [dict(x) for x in activity],

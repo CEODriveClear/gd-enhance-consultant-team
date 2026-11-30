@@ -127,3 +127,54 @@ CREATE TABLE IF NOT EXISTS prospect_events (
     request_id TEXT UNIQUE
 );
 CREATE INDEX IF NOT EXISTS prospect_events_recent ON prospect_events(prospect_id, kind, created DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS prospect_profiles (
+    prospect_id INTEGER PRIMARY KEY REFERENCES prospects(id),
+    niche TEXT NOT NULL DEFAULT '',
+    location TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS prospect_lists (
+    prospect_id INTEGER NOT NULL REFERENCES prospects(id),
+    list_id INTEGER NOT NULL REFERENCES lists(id),
+    PRIMARY KEY (prospect_id, list_id)
+);
+CREATE INDEX IF NOT EXISTS prospect_lists_by_list ON prospect_lists(list_id, prospect_id);
+CREATE TABLE IF NOT EXISTS prospect_business_keys (
+    identity TEXT PRIMARY KEY,
+    prospect_id INTEGER NOT NULL REFERENCES prospects(id)
+);
+CREATE TABLE IF NOT EXISTS lead_runs (
+    id INTEGER PRIMARY KEY,
+    request TEXT NOT NULL,
+    status TEXT NOT NULL,
+    cursor INTEGER NOT NULL DEFAULT 0,
+    partial INTEGER NOT NULL DEFAULT 0,
+    detail TEXT NOT NULL DEFAULT '',
+    created INTEGER NOT NULL,
+    updated INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS lead_runs_queue ON lead_runs(status, id);
+CREATE TABLE IF NOT EXISTS lead_results (
+    id INTEGER PRIMARY KEY,
+    run_id INTEGER NOT NULL REFERENCES lead_runs(id),
+    provider_id TEXT NOT NULL,
+    identity TEXT NOT NULL,
+    business TEXT NOT NULL,
+    email TEXT NOT NULL DEFAULT '',
+    email_status TEXT NOT NULL DEFAULT 'unavailable',
+    email_source TEXT NOT NULL DEFAULT '',
+    email_source_url TEXT NOT NULL DEFAULT '',
+    UNIQUE(run_id, provider_id),
+    UNIQUE(run_id, identity)
+);
+CREATE TABLE IF NOT EXISTS lead_enrichments (
+    result_id INTEGER PRIMARY KEY REFERENCES lead_results(id),
+    status TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    use_hunter INTEGER NOT NULL,
+    verify INTEGER NOT NULL,
+    department TEXT NOT NULL DEFAULT '',
+    detail TEXT NOT NULL DEFAULT '',
+    updated INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS lead_enrichments_queue ON lead_enrichments(status, result_id);

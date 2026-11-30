@@ -12,6 +12,8 @@ class ContactRecord:
     name: str
     company: str
     channels: tuple
+    niche: str = ""
+    location: str = ""
 
 
 COLUMN_ALIASES = {
@@ -43,6 +45,8 @@ def contact_rows(stream, field, read_date, address_for, invalid, yes):
                 last_name = field(row, "last_name", 80, False)
                 company = field(row, "company", 160, False)
                 full_name = field(row, "full_name", 160, False)
+                niche = " ".join((row.get("niche") or row.get("industry") or "").split())[:120]
+                location = " ".join(row.get("location", "").split())[:180]
                 if any(c in value for c in "\r\n" for value in (name, last_name, company, full_name)):
                     raise invalid("Name and company must be on a single line.")
                 first_name = name or (full_name.split()[0] if full_name else "")
@@ -70,7 +74,7 @@ def contact_rows(stream, field, read_date, address_for, invalid, yes):
             if not contacts and not errors:
                 errors.append(f"Record {index}: no email or phone number.")
             person = full_name or " ".join(value for value in (name, last_name) if value)
-            yield ContactRecord(person, company, tuple(contacts)) if contacts else None, errors
+            yield ContactRecord(person, company, tuple(contacts), niche, location) if contacts else None, errors
     except csv.Error as exc:
         raise invalid("The CSV could not be read. Check quoting and field lengths.") from exc
 
@@ -121,6 +125,14 @@ def attach_prospect(db, record, contact_ids, stamp):
     db.executemany(
         "INSERT OR IGNORE INTO prospect_channels VALUES (?,?)", [(contact, prospect) for contact in contact_ids],
     )
+    if record.niche or record.location:
+        db.execute("""
+            INSERT INTO prospect_profiles(prospect_id,niche,location) VALUES (?,?,?)
+            ON CONFLICT(prospect_id) DO UPDATE SET
+                niche=COALESCE(NULLIF(prospect_profiles.niche,''),excluded.niche),
+                location=COALESCE(NULLIF(prospect_profiles.location,''),excluded.location)
+            """, (prospect, record.niche, record.location),
+        )
 
 
 def mark_import(db, job_id, status, detail=""):
