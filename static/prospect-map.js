@@ -5,6 +5,8 @@
   const viewport = $("#map-viewport");
   const surface = $("#atlas-surface");
   const panel = $(".map-panel",surface);
+  const mapControls = $(".map-panel-head .map-tools", panel);
+  const mapToggle = $("#map-mode");
   const search = $("#prospect-search");
   const list = $("#prospect-list");
   const calls = $("#prospect-called");
@@ -12,6 +14,18 @@
   const feedback = $("#atlas-feedback");
   const directory = $("#prospect-list-view");
   const results = $("#prospect-results");
+  const heading = $("#prospect-heading");
+  const summary = $("#prospect-summary");
+  const pager = $("#prospect-pager");
+  const previousPage = $("#prospect-previous");
+  const nextPage = $("#prospect-next");
+  const stageStrip = $("#prospect-stage-strip");
+  const stageLegend = $("#atlas-legend");
+  const mapLegend = stageLegend.parentElement;
+  const quickControls = $(".prospect-quick-controls", directory);
+  const filterPanel = $("#prospect-filter-panel");
+  const filterToggle = $("#prospect-filters-toggle");
+  const columnToggle = $("#prospect-columns");
   const stageSelect = node("select");
   const overviewHeading = $(".map-page-head h1", overview);
   const modal = $("#prospect-detail");
@@ -32,6 +46,7 @@
   let graphRequest;
   let listRequest;
   let listKey;
+  let facetRequest;
   let matchingSearch;
   let listNames = {};
   let detailRequest = 0;
@@ -56,18 +71,19 @@
   const filterMenus = SegmentUI.filterMenus($("#prospect-filters"), (key, values) => {
     filters = SegmentUI.withFilter({filters}, key, values).filters;
     resetPages();
-  });
+  }, undefined, loadFacet);
   const columns = [
-    ["name", "Name"], ["company", "Business"], ["title", "Title"], ["niche", "Niche"], ["sub_niche", "Sub-niche"],
-    ["city", "City"], ["region", "State / Province"], ["country", "Country"], ["email", "Email"],
+    ["name", "Name"], ["company", "Business"], ["email", "Email"], ["niche", "Niche"],
+    ["city", "City"], ["region", "State / Province"], ["stage", "Stage"],
+    ["title", "Title"], ["sub_niche", "Sub-niche"], ["country", "Country"],
     ["email_verification", "Email verification"], ["outreach_status", "Outreach status"], ["owner", "Owner"],
-    ["headcount", "Headcount"], ["stage", "Pipeline stage"],
+    ["headcount", "Headcount"],
   ];
 
   const stageLabel = node("label",undefined,"directory-filter");
   stageSelect.append(new Option("All stages", ""), ...atlasStages.map(info => new Option(info.label, info.id)));
   stageLabel.append(node("span","Filter prospects by stage","sr-only"),stageSelect);
-  $(".prospect-panel-head", directory).append(stageLabel);
+  quickControls.prepend(stageLabel);
   stageSelect.addEventListener("change",() => pickStage(stageSelect.value));
 
   function expand(enabled) {
@@ -84,15 +100,23 @@
     viewport.hidden = !mapView;
     directory.hidden = mapView;
     surface.classList.toggle("directory-mode", !mapView);
+    overview.classList.toggle("overview-directory", !mapView && state?.mode !== "locked");
+    stageStrip.hidden = mapView;
+    const legendHome = mapView ? mapLegend : stageStrip;
+    if (stageLegend.parentElement !== legendHome) legendHome.append(stageLegend);
+    if (mapView && mapToggle.parentElement !== mapControls) mapControls.prepend(mapToggle);
+    if (!mapView && mapToggle.parentElement !== quickControls) quickControls.append(mapToggle);
     overviewHeading.textContent = mapView ? "Prospect Map" : "Prospect List";
     if (!overview.hidden) $("#workspace-page").textContent = overviewHeading.textContent;
     panel.setAttribute("aria-label", mapView ? "Prospect stage map" : "Prospect directory");
     $(".map-panel-title h2",panel).textContent = mapView ? "Engagement map" : "Prospect directory";
     feedback.textContent = mapView ? (graphDirty || graphRequest ? "Loading prospect positions…" : count(atlas?.rows.length || 0) + " mapped prospects") : (unavailable || "Contact details and pipeline stages");
-    $("#map-mode").replaceChildren(icon(mapView ? "list" : "map"),
-      node("span",mapView ? "List view" : "Map view","tool-label"));
-    $("#map-mode").setAttribute("aria-pressed",String(!mapView));
-    $("#map-mode").disabled = Boolean(unavailable);
+    const viewLabel = mapView ? "List view" : "Map view";
+    mapToggle.replaceChildren(icon(mapView ? "list" : "map"), node("span",viewLabel,"tool-label"));
+    mapToggle.setAttribute("aria-label",viewLabel);
+    mapToggle.title = viewLabel;
+    mapToggle.setAttribute("aria-pressed",String(!mapView));
+    mapToggle.disabled = Boolean(unavailable);
     for (const id of ["map-zoom-in","map-zoom-out","map-reset","map-group","map-expand"]) $("#" + id).disabled = !mapView;
     if (!mapView) {
       expand(false);
@@ -146,6 +170,8 @@
   function clearDirectory() {
     abortGroups();
     viewsRequest?.abort();
+    facetRequest?.abort();
+    filterMenus.close();
     results.replaceChildren();
   }
 
@@ -155,6 +181,21 @@
 
   function directorySettings() {
     return {...prospectCriteria(), ...sorting, grouped:grouped.checked};
+  }
+
+  async function loadFacet(key) {
+    facetRequest?.abort();
+    if (!key || mapView || filterPanel.hidden) return;
+    const request = new AbortController();
+    facetRequest = request;
+    filterMenus.status(key, "Loading options…", {keepOptions:true});
+    try {
+      const data = await api("/api/prospects", {...prospectCriteria(), directory:true, facets_only:true, facet:key},
+                             {signal:request.signal});
+      if (!request.signal.aborted) filterMenus.render(data.options, filters);
+    } catch (error) {
+      if (!request.signal.aborted) filterMenus.status(key, error.message);
+    }
   }
 
   async function loadViews(selection = savedView.value) {
@@ -207,7 +248,7 @@
     bar.append(fill);
     button.append(symbol,node("span",info.label,"stage-name"),number,bar);
     button.addEventListener("click",() => pickStage(info.id));
-    $("#atlas-legend").append(button);
+    stageLegend.append(button);
     legend.set(info.id,{button,number,fill});
   }
 
@@ -233,8 +274,15 @@
   function resetPages() {
     clearTimeout(timer);
     pageCursors = [{offset:0}];
+    next = null;
     abortGroups();
+    filterMenus.render({}, filters);
+    const selected = Object.values(filters).reduce((total, values) => total + values.length, 0);
+    const badge = $("#prospect-filter-count");
+    badge.textContent = selected;
+    badge.hidden = !selected;
     void refreshList();
+    void loadFacet(filterMenus.openKey());
   }
 
   const GRAPH_DRAW_LIMIT = 20_000;
@@ -286,13 +334,22 @@
     if (!state || state.mode === "locked" || overview.hidden) return;
     const filter = mapView ?
       {list_id:Number(list.value), called:calls.value, q:search.value.trim(), stage, after:0} :
-      {...directorySettings(), directory:true, ...pageCursors.at(-1)};
+      {...directorySettings(), directory:true, options:false, ...pageCursors.at(-1)};
     const key = JSON.stringify([mapView,filter,graphThrough]);
     if (listRequest && !listRequest.signal.aborted && key === listKey) return;
     listRequest?.abort();
     const request = new AbortController();
     listRequest = request;
     listKey = key;
+    const tableView = !mapView;
+    const sortFocus = document.activeElement?.dataset.sort;
+    if (tableView) {
+      heading.textContent = list.value === "0" ? "All prospects" : list.selectedOptions[0]?.textContent || "Prospects";
+      summary.textContent = pageCursors.length > 1 ? "Loading page…" : "Loading prospects…";
+      results.setAttribute("aria-busy", "true");
+      results.inert = true;
+      previousPage.disabled = nextPage.disabled = true;
+    }
     const cachedIds = matchingSearch?.query === filter.q && matchingSearch.through === graphThrough ? matchingSearch.ids : null;
     const through = graphThrough;
     try {
@@ -310,9 +367,26 @@
       }
       renderList(response);
     } catch (error) {
-      if (!request.signal.aborted) $(mapView ? "#atlas-feedback" : "#prospect-summary").textContent = error.message;
+      if (request.signal.aborted) return;
+      if (!tableView) feedback.textContent = error.message;
+      else {
+        summary.textContent = "Prospects could not load";
+        const message = node("div", undefined, "prospect-empty");
+        message.append(node("p", error.message), control("Retry", refreshList));
+        results.replaceChildren(message);
+        pager.hidden = true;
+      }
     } finally {
-      if (request === listRequest) listRequest = null;
+      if (request === listRequest) {
+        listRequest = null;
+        if (tableView) {
+          results.setAttribute("aria-busy", "false");
+          results.inert = false;
+          if (sortFocus && document.activeElement === document.body) {
+            $(`.prospect-sort[data-sort="${sortFocus}"]`, results)?.focus({preventScroll:true});
+          }
+        }
+      }
     }
   }
 
@@ -332,10 +406,12 @@
     for (const [key, label] of columns) {
       const heading = node("th");
       heading.scope = "col";
+      heading.dataset.column = key;
       const active = sorting.sort === key || (sorting.sort === "default" && key === "niche");
       if (active) heading.setAttribute("aria-sort", sorting.direction === "asc" ? "ascending" : "descending");
       const button = node("button", undefined, "prospect-sort");
       button.type = "button";
+      button.dataset.sort = key;
       const icon = node("span", active ? (sorting.direction === "asc" ? "↑" : "↓") : "↕");
       icon.setAttribute("aria-hidden", "true");
       button.append(node("span", label), icon);
@@ -362,6 +438,7 @@
     name.dataset.prospectId = record.id;
     const identity = node("th");
     identity.scope = "row";
+    identity.dataset.column = "name";
     identity.append(name);
     const email = record.methods?.email;
     const address = node("span", email?.address || "—", "prospect-table-email");
@@ -371,13 +448,20 @@
       address.append(more);
     }
     const country = {US: "United States", CA: "Canada"}[record.country] || record.country;
-    const fields = [
-      record.display_company, record.title, record.niche || "Unassigned", record.sub_niche || "Unassigned",
-      record.city, record.region_name || "No state", country, address, record.email_verification,
-      record.outreach_status, record.owner || "Unassigned", record.headcount || "Unassigned", stageTag(record.stage),
-    ];
-    row.append(identity, ...fields.map(value => {
+    if (record.display_company && record.display_company !== record.display_name) {
+      identity.append(node("span", record.display_company, "prospect-identity-company"));
+    }
+    if (email?.address) identity.append(node("span", email.address, "prospect-identity-email"));
+    const fields = {
+      company:record.display_company, email:address, niche:record.niche || "Unassigned", city:record.city,
+      region:record.region_name || "No state", stage:stageTag(record.stage), title:record.title,
+      sub_niche:record.sub_niche || "Unassigned", country, email_verification:record.email_verification,
+      outreach_status:record.outreach_status, owner:record.owner || "Unassigned", headcount:record.headcount || "Unassigned",
+    };
+    row.append(identity, ...columns.slice(1).map(([key]) => {
       const cell = node("td");
+      cell.dataset.column = key;
+      const value = fields[key];
       if (value instanceof Node) cell.append(value);
       else cell.textContent = value || "—";
       return cell;
@@ -411,6 +495,8 @@
     const request = new AbortController();
     groupRequests.set(section, request);
     container.setAttribute("aria-busy", "true");
+    if (!container.childElementCount) container.append(node("p", "Loading prospects…", "hint"));
+    for (const button of $$(".pager button", container)) button.disabled = true;
     try {
       const data = await api("/api/prospects", {...directorySettings(), group:niche, ...pages.at(-1), directory:true, options:false},
         {signal:request.signal});
@@ -430,7 +516,11 @@
         container.append(pager);
       }
     } catch (error) {
-      if (!request.signal.aborted) container.replaceChildren(node("p", error.message, "hint"));
+      if (!request.signal.aborted) {
+        const message = node("p", error.message + " ", "hint");
+        message.append(control("Retry", () => openGroup(section, container, niche, pages)));
+        container.replaceChildren(message);
+      }
     } finally {
       if (groupRequests.get(section) === request) {
         groupRequests.delete(section);
@@ -477,14 +567,17 @@
     $("#show-uncalled").setAttribute("aria-pressed", String(calls.value === "uncalled"));
     $("#show-uncalled").replaceChildren(node("span",calls.value === "uncalled" ? "Clear call filter" : "View uncalled"),
       icon("arrow-up-right"));
-    $("#prospect-heading").textContent = stage ? stageLabels[stage] : "All prospects";
     $("#map-selection").textContent = stage ? stageLabels[stage] + " selected" : "All stages";
     $("#map-back").hidden = !stage;
     if (mapView) return;
-    filterMenus.render(result.options, filters);
+    $("#prospect-active-stages").textContent = `${segments.length} of ${atlasStages.length} stages with prospects`;
+    for (const [key, value] of [["total", result.total], ["called", result.called], ["engaged", engaged], ["booked", booked]]) {
+      $("#prospect-pipeline-" + key).textContent = count(value);
+    }
     const matched = count(result.matched) + (result.matched === 1 ? " prospect" : " prospects");
-    $("#prospect-summary").textContent = grouped.checked || result.matched <= result.records.length ?
+    summary.textContent = grouped.checked || result.matched <= result.records.length ?
       matched : count(result.records.length) + " shown · " + matched;
+    results.classList.toggle("is-grouped", result.groups.length > 0);
     if (result.groups.length) directoryGroups(result.groups);
     else if (result.records.length) results.replaceChildren(directoryTable(result.records));
     else {
@@ -501,9 +594,9 @@
     }
     results.scrollTop = 0;
     next = pageAfter(result);
-    $("#prospect-pager").hidden = grouped.checked || (!next && pageCursors.length === 1);
-    $("#prospect-previous").disabled = pageCursors.length === 1;
-    $("#prospect-next").disabled = !next;
+    pager.hidden = grouped.checked || (!next && pageCursors.length === 1);
+    previousPage.disabled = pageCursors.length === 1;
+    nextPage.disabled = !next;
     $("#prospect-page").textContent = "Page " + pageCursors.length;
   }
 
@@ -689,12 +782,27 @@
     resetPages();
   });
   group.addEventListener("change",() => { if (atlas?.rows.length) atlas.setRows(atlas.rows,group.value,listNames); });
-  $("#map-mode").addEventListener("click",() => {
+  mapToggle.addEventListener("click",() => {
     const hash = mapView ? "#overview/list" : "#overview/map";
     if (location.hash !== hash) location.hash = hash;
     else syncOverview();
   });
   grouped.addEventListener("change", resetPages);
+  filterToggle.addEventListener("click", () => {
+    filterPanel.hidden = !filterPanel.hidden;
+    filterToggle.setAttribute("aria-expanded", String(!filterPanel.hidden));
+    if (filterPanel.hidden) {
+      filterMenus.close();
+      facetRequest?.abort();
+    }
+  });
+  columnToggle.addEventListener("click", () => {
+    const all = directory.classList.toggle("show-all-columns");
+    columnToggle.setAttribute("aria-pressed", String(all));
+    columnToggle.textContent = all ? "Compact columns" : "All columns";
+    columnToggle.title = all ? "Show compact columns" : "Show all columns";
+    if (!all) for (const table of $$(".prospect-table-scroll", results)) table.scrollLeft = 0;
+  });
   $("#prospect-clear-filters").addEventListener("click", () => {
     filters = {};
     search.value = "";
@@ -748,10 +856,10 @@
   $("#map-reset").addEventListener("click",() => pickStage(""));
   $("#map-zoom-in").addEventListener("click",() => atlas?.zoom(1.32));
   $("#map-zoom-out").addEventListener("click",() => atlas?.zoom(1/1.32));
-  $("#prospect-next").addEventListener("click",() => {
+  nextPage.addEventListener("click",() => {
     if (next) { pageCursors.push(next); next = null; void refreshList(); }
   });
-  $("#prospect-previous").addEventListener("click",() => {
+  previousPage.addEventListener("click",() => {
     if (pageCursors.length > 1) { pageCursors.pop(); void refreshList(); }
   });
   modal.addEventListener("close",() => {

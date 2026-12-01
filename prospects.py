@@ -23,6 +23,7 @@ CALL_OUTCOMES = {
     "wrong_number": "Wrong number",
 }
 PAGE_SIZE = 32
+DIRECTORY_ORDER_WINDOW = 8192
 GRAPH_PAGE_SIZE = 2500
 CSV_PROFILE_FIELDS = ("title", "website", "linkedin", "email_verification", "source", "notes", "outreach_status", "owner")
 PROFILE_FIELDS = (*CSV_PROFILE_FIELDS, *segments.DERIVED_FIELDS)
@@ -307,9 +308,12 @@ def detail(db, prospect_id):
     }
 
 
-def _scope(list_id, search, niche, *, indexed=False):
+def _scope(list_id, search, niche, *, indexed=False, indexed_membership=False):
     clauses, params = [], []
-    if list_id:
+    if list_id and indexed_membership:
+        clauses.append("EXISTS(SELECT 1 FROM scale_contributions c WHERE c.prospect_id=p.id AND c.list_id=?)")
+        params.append(list_id)
+    elif list_id:
         clauses.append("""p.id IN (
             SELECT prospect_id FROM prospect_lists WHERE list_id=?
             UNION SELECT pc.prospect_id FROM list_members lm JOIN prospect_channels pc ON pc.contact_id=lm.contact_id
@@ -326,8 +330,8 @@ def _scope(list_id, search, niche, *, indexed=False):
     return clauses, params
 
 
-def criteria_scope(criteria, *, include_stage=True, indexed=False):
-    clauses, params = _scope(criteria["list_id"], criteria["q"], "", indexed=indexed)
+def criteria_scope(criteria, *, include_stage=True, indexed=False, indexed_membership=False):
+    clauses, params = _scope(criteria["list_id"], criteria["q"], "", indexed=indexed, indexed_membership=indexed_membership)
     call_filter = criteria["called"]
     if call_filter:
         clauses.append(CALLED_SQL if call_filter == "called" else "NOT " + CALLED_SQL)
@@ -337,10 +341,21 @@ def criteria_scope(criteria, *, include_stage=True, indexed=False):
     return clauses, params
 
 
+def directory_options(db, criteria, keys, *, available_only=False):
+    if not keys:
+        return {}
+    if scale.ready(db) and not criteria["q"]:
+        scope = {key: criteria[key] for key in ("list_id", "called", "stage", "filters")}
+        return scale.facets(db, scope, keys, available_only=available_only)
+    indexed_search = bool(criteria["q"] and scale.indexed_search(db))
+    clauses, args = criteria_scope(criteria, indexed=indexed_search, indexed_membership=indexed_search)
+    return segments.facet_options(db, clauses, args, criteria["filters"], keys, available_only=available_only)
+
+
 def directory(db, criteria, sort, direction, offset, *, grouped=False, group=None, cursor=None, facet_keys=segments.FACETS):
     indexed = scale.ready(db)
     search_index = bool(criteria["q"] and scale.indexed_search(db))
-    clauses, params = criteria_scope(criteria, include_stage=False, indexed=search_index)
+    clauses, params = criteria_scope(criteria, include_stage=False, indexed=search_index, indexed_membership=search_index)
     rollup = {k: criteria[k] for k in ("list_id", "called", "stage", "filters")} if indexed and not criteria["q"] else None
     filters = criteria["filters"]
     filter_where, filter_params = segments.predicates(filters)
@@ -356,9 +371,7 @@ def directory(db, criteria, sort, direction, offset, *, grouped=False, group=Non
                          {row["stage"]: row for row in stage_rows})
         branches = [{"id": key, "label": label, "total": branch_counts[key]["total"] if key in branch_counts else 0,
                      "called": branch_counts[key]["called"] if key in branch_counts else 0} for key, label in STAGES.items()]
-        facet_clauses, facet_args = criteria_scope(criteria, indexed=search_index)
-        options = (scale.facets(db, rollup, facet_keys) if rollup is not None else
-                   segments.facet_options(db, facet_clauses, facet_args, filters, facet_keys))
+        options = directory_options(db, criteria, facet_keys)
     if criteria["stage"]:
         scoped.append(f"{STAGE_SQL}=?")
         values.append(criteria["stage"])
@@ -366,8 +379,19 @@ def directory(db, criteria, sort, direction, offset, *, grouped=False, group=Non
         scoped.append(f"{segments.expression('niche')}=?")
         values.append(group)
     source = segments.PROSPECT_SOURCE + segments.where(scoped)
+    if group is None:
+        matched = sum(row["total"] for stage, row in branch_counts.items()
+                      if not criteria["stage"] or stage == criteria["stage"])
+    elif rollup is None:
+        matched = db.execute(f"SELECT COUNT(*) {source}", values).fetchone()[0]
+    elif "niche" not in filters or group in filters["niche"]:
+        matched = scale.total(db, **{**rollup, "filters": {**filters, "niche": [group]}})
+    else:
+        matched = 0
+
     groups = []
-    if grouped and group is None:
+    records, next_page, next_cursor = [], None, None
+    if matched and grouped and group is None:
         group_rows = scale.niche_counts(db, **rollup) if rollup is not None else db.execute(
             f"""SELECT {segments.expression('niche')} AS value, MIN(NULLIF(pp.niche,'')) AS label,COUNT(*) AS total
                 {source} GROUP BY 1 ORDER BY total DESC, COALESCE(label,'Unassigned') COLLATE NOCASE, value""", values)
@@ -376,28 +400,26 @@ def directory(db, criteria, sort, direction, offset, *, grouped=False, group=Non
              "count": row["total"]}
             for row in group_rows
         ]
-        records, next_page, next_cursor = [], None, None
-    else:
+    elif matched:
+        use_order = indexed and not criteria["q"] and sort in {"default", "name"}
+        list_id = criteria["list_id"]
+        window_scope = None
+        if list_id and use_order and direction == "ASC" and (not offset or cursor):
+            # The rollup records both direct and channel-linked memberships.
+            membership = "EXISTS(SELECT 1 FROM scale_contributions c WHERE c.prospect_id=d.id AND c.list_id=?)"
+            window_scope = (segments.where([membership, *scoped[1:]]), [list_id, *values[2:]])
         records, next_page, next_cursor = directory_page(
-            db, source, values, sort, direction, offset, cursor=cursor,
-            use_order=indexed and not criteria["q"] and sort in {"default", "name"},
+            db, source, values, sort, direction, offset, cursor=cursor, use_order=use_order,
+            list_scoped=bool(list_id), window_scope=window_scope, matched=matched,
         )
     total = sum(branch["total"] for branch in branches)
-    if rollup is not None:
-        if group is not None:
-            filtered = dict(rollup["filters"])
-            filtered["niche"] = [group] if "niche" not in filtered or group in filtered["niche"] else []
-            matched = scale.total(db, **{**rollup, "filters": filtered}) if filtered["niche"] else 0
-        else:
-            matched = scale.total(db, **rollup)
-    else:
-        matched = db.execute(f"SELECT COUNT(*) {source}", values).fetchone()[0]
     return {"records": records, "next": next_page, "total": total, "matched": matched, "stages": branches,
             "called": sum(branch["called"] for branch in branches),
             "options": options, "groups": groups, **({"cursor": next_cursor} if next_cursor else {})}
 
 
-def directory_page(db, source, values, sort, direction, offset, *, cursor=None, use_order=False):
+def directory_page(db, source, values, sort, direction, offset, *, cursor=None, use_order=False,
+                   list_scoped=False, window_scope=None, matched=0):
     db.create_function("region_label", 1, lambda code: region_name(code) or "No state", deterministic=True)
     db.create_function("country_label", 1, lambda code: segments.COUNTRIES.get(code, "Unassigned"), deterministic=True)
     bands = {value: index for index, value in enumerate(segments.DEFAULT_VALUES["headcount"])}
@@ -406,25 +428,40 @@ def directory_page(db, source, values, sort, direction, offset, *, cursor=None, 
     order = ", ".join(f"{DIRECTORY_FIELDS[key]} COLLATE NOCASE {direction}" for key in dict.fromkeys(keys))
     sort_columns = ("d.niche", "d.region", "d.name") if sort == "default" else ("d.name",)
     cursor_columns = ""
+    seek = bool(cursor and use_order and direction == "ASC" and len(cursor) == len(sort_columns) + 1)
+    seek_clause = ""
     if use_order:
-        # Driving the join with the covering order index avoids sorting the entire catalog.
         index = "scale_default_order" if sort == "default" else "scale_name_order"
-        source = source.replace("FROM prospects p", f"FROM scale_directory d INDEXED BY {index} CROSS JOIN prospects p ON p.id=d.id")
+        # Selective lists can start from membership instead of scanning the global order.
+        ordered_source = f"FROM scale_directory d INDEXED BY {index} CROSS JOIN prospects p ON p.id=d.id"
+        source = source.replace("FROM prospects p", "FROM prospects p JOIN scale_directory d ON d.id=p.id"
+                                if list_scoped else ordered_source)
         order = ", ".join(f"{col} {direction}" for col in sort_columns)
         cursor_columns = "," + ", ".join(f"{col} AS _sort_{i}" for i, col in enumerate(sort_columns))
-        if cursor and direction == "ASC" and len(cursor) == len(sort_columns) + 1:
-            source += (" AND " if " WHERE " in source else " WHERE ") + (
-                f"({', '.join((*sort_columns, 'd.id'))}) > ({','.join('?' for _ in cursor)})"
-            )
+        if seek:
+            seek_clause = f"({', '.join((*sort_columns, 'd.id'))}) > ({','.join('?' for _ in cursor)})"
+            source += (" AND " if " WHERE " in source else " WHERE ") + seek_clause
             values += cursor
-    seek = bool(cursor and use_order and direction == "ASC" and len(cursor) == len(sort_columns) + 1)
     fields = ("title", "niche", "niche_slug", "sub_niche", "city", "region", "country", "location",
               "email_verification", "outreach_status", "owner", "headcount")
     columns = ",".join(f"COALESCE(pp.{key},'') AS {key}" for key in fields)
-    rows = [dict(row) for row in db.execute(
-        f"SELECT {SUMMARY_COLUMNS},{columns}{cursor_columns} {source} ORDER BY {order},{'d.id' if use_order else 'p.id'} LIMIT ? OFFSET ?",
-        (*values, PAGE_SIZE + 1, 0 if seek else offset),
-    )]
+    select = f"SELECT {SUMMARY_COLUMNS},{columns}{cursor_columns}"
+    sorted_by = f"ORDER BY {order},{'d.id' if use_order else 'p.id'}"
+    rows = []
+    if offset and not seek:
+        window_scope = None
+    page_minimum = min(PAGE_SIZE + 1, matched) if not offset and not seek else PAGE_SIZE + 1
+    if window_scope:
+        where, args = window_scope
+        window = (f"SELECT d.* FROM scale_directory d INDEXED BY {index}"
+                  + (" WHERE " + seek_clause if seek else "") + f" {sorted_by} LIMIT ?")
+        candidate_source = segments.PROSPECT_SOURCE.replace("FROM prospects p", f"FROM ({window}) d CROSS JOIN prospects p ON p.id=d.id")
+        rows = db.execute(f"{select} {candidate_source}{where} {sorted_by} LIMIT ?",
+                          (*(cursor if seek else ()), DIRECTORY_ORDER_WINDOW, *args, PAGE_SIZE + 1)).fetchall()
+    if not window_scope or len(rows) < page_minimum:
+        rows = db.execute(f"{select} {source} {sorted_by} LIMIT ? OFFSET ?",
+                          (*values, PAGE_SIZE + 1, 0 if seek else offset)).fetchall()
+    rows = [dict(row) for row in rows]
     page = rows[:PAGE_SIZE]
     add_identity_labels(db, page)
     add_contact_methods(db, page)

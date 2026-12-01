@@ -165,7 +165,7 @@
     <section data-view="overview">
       <header class="page-head map-page-head">
         <div><p class="eyebrow">Pipeline</p><h1>Prospect Map</h1><p>Track every prospect from first contact to closed deal.</p></div>
-        <div class="actions" data-private hidden><a class="button secondary" href="#planner"><span class="icon i-send" aria-hidden="true"></span>New campaign</a><a class="button primary" href="#lists"><span class="icon i-plus" aria-hidden="true"></span>Import list</a></div>
+        <div class="actions" data-private hidden><a class="button secondary prospect-new-campaign" href="#planner" aria-label="New campaign" title="New campaign"><span class="icon i-send" aria-hidden="true"></span><span>New campaign</span></a><a class="button primary" href="#lists"><span class="icon i-plus" aria-hidden="true"></span>Import list</a></div>
       </header>
       <div class="access-gate panel" id="access-gate" hidden>
         <canvas class="access-orbit" data-orbit aria-hidden="true"></canvas>
@@ -203,6 +203,17 @@
         </article>
       </div>
       <div class="atlas-surface" id="atlas-surface" data-private hidden>
+        <section class="prospect-stage-strip" id="prospect-stage-strip" aria-label="Pipeline totals" hidden>
+          <header class="prospect-stage-heading">
+            <div><h2>Pipeline</h2><span id="prospect-active-stages">—</span></div>
+            <dl>
+              <div><dt>Total</dt><dd id="prospect-pipeline-total">—</dd></div>
+              <div><dt>Called</dt><dd id="prospect-pipeline-called">—</dd></div>
+              <div><dt><abbr title="Engaged or further">Engaged+</abbr></dt><dd id="prospect-pipeline-engaged">—</dd></div>
+              <div><dt>Booked</dt><dd id="prospect-pipeline-booked">—</dd></div>
+            </dl>
+          </header>
+        </section>
         <div class="atlas-layout">
           <section class="map-panel" aria-label="Prospect stage map">
             <header class="map-panel-head">
@@ -225,8 +236,14 @@
               <div id="atlas-regions"></div>
             </div>
             <section class="prospect-panel" id="prospect-list-view" aria-labelledby="prospect-heading" hidden>
-              <header class="prospect-panel-head"><h2 id="prospect-heading">All prospects</h2><p id="prospect-summary" aria-live="polite">Loading prospects…</p></header>
-              <div class="prospect-filter-bar">
+              <header class="prospect-panel-head">
+                <div class="prospect-scope"><h2 id="prospect-heading">All prospects</h2><p id="prospect-summary" role="status">Loading prospects…</p></div>
+                <div class="prospect-quick-controls">
+                  <button class="secondary" type="button" id="prospect-filters-toggle" aria-expanded="false" aria-controls="prospect-filter-panel">Filters<span id="prospect-filter-count" hidden></span></button>
+                  <button class="secondary" type="button" id="prospect-columns" aria-pressed="false" title="Show all columns">All columns</button>
+                </div>
+              </header>
+              <div class="prospect-filter-bar" id="prospect-filter-panel" hidden>
                 <div class="filter-actions">
                   <label class="check"><input type="checkbox" id="prospect-group-niche"> Group by niche</label>
                   <label class="sr-only" for="prospect-saved-view">Saved view</label><select id="prospect-saved-view"><option value="">Saved views</option></select>
@@ -236,7 +253,7 @@
                 </div>
                 <div id="prospect-filters" class="facet-grid"></div>
               </div>
-              <div id="prospect-results" class="prospect-results"></div>
+              <div id="prospect-results" class="prospect-results" aria-busy="true"></div>
               <div class="pager" id="prospect-pager" hidden>
                 <button type="button" class="secondary" id="prospect-previous">Previous</button>
                 <span id="prospect-page"></span>

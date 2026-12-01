@@ -110,6 +110,40 @@ class ScaleTests(unittest.TestCase):
             """, ("Dental", "Ontario", "Shared office 0031"))]
             self.assertTrue(any("SEARCH" in line and "scale_default_order" in line for line in plan), plan)
 
+    def test_list_pages_include_both_membership_types_and_keep_order(self):
+        desk = make_desk(self.path)
+        desk.import_csv({"confirm_consent": True, "list_name": "Everyone", "csv": rows(110)})
+        with desk.db(True) as db:
+            list_id = db.execute("INSERT INTO lists(name) VALUES ('Selected offices')").lastrowid
+            db.execute("INSERT INTO prospect_lists SELECT id,? FROM prospects WHERE id BETWEEN 41 AND 75", (list_id,))
+            db.execute("INSERT INTO list_members SELECT ?,id FROM contacts WHERE id BETWEEN 75 AND 110", (list_id,))
+        criteria = {"directory": True, "list_id": list_id, "options": False}
+        for sort in ("default", "name"):
+            request = {**criteria, "sort": sort}
+            first = desk.prospect_map(request)
+            second = desk.prospect_map({**request, "offset": first["next"], "cursor": first["cursor"]})
+            third = desk.prospect_map({**request, "offset": second["next"], "cursor": second["cursor"]})
+            self.assertEqual(first["matched"], 70)
+            self.assertEqual(sorted(row["id"] for page in (first, second, third) for row in page["records"]), list(range(41, 111)))
+            with patch("prospects.DIRECTORY_ORDER_WINDOW", 1):
+                self.assertEqual(desk.prospect_map(request), first)
+                self.assertEqual(desk.prospect_map({**request, "offset": first["next"], "cursor": first["cursor"]}), second)
+        result = desk.prospect_map({**criteria, "q": "office109@"})
+        self.assertEqual([row["id"] for row in result["records"]], [110])
+        with patch("prospects.directory_page", side_effect=AssertionError("Empty lists should skip the page query")):
+            self.assertEqual(desk.prospect_map({**criteria, "list_id": 999})["matched"], 0)
+
+    def test_lazy_facet_is_scoped_and_preserves_selected_options(self):
+        desk = make_desk(self.path)
+        desk.import_csv({"confirm_consent": True, "list_name": "Two regions", "csv": rows(40)})
+        request = {"directory": True, "facets_only": True, "facet": "region", "list_id": 1,
+                   "filters": {"region": ["US-CA"]}}
+        with patch("prospects.directory_page", side_effect=AssertionError("Facet request should skip the page query")):
+            result = desk.prospect_map(request)
+        self.assertEqual(set(result), {"options"})
+        self.assertEqual({row["value"]: row["count"] for row in result["options"]["region"]},
+                         {"US-CA": 0, "US-TX": 20, "CA-ON": 20})
+
     def test_existing_database_backfills_in_restartable_batches(self):
         old_database(self.path, 75)
         desk = make_desk(self.path)

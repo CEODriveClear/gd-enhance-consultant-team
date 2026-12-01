@@ -23,7 +23,7 @@ const SegmentUI = (() => {
     return node("span", label, "campaign-badge campaign-badge-" + tone);
   }
 
-  function filterMenus(container, onChange, keys = Object.keys(labels)) {
+  function filterMenus(container, onChange, keys = Object.keys(labels), onOpen) {
     const entries = new Map();
     const selectedValues = key => selections[key] || [];
     let selections = {};
@@ -38,9 +38,11 @@ const SegmentUI = (() => {
       container.append(menu);
       entries.set(key, {menu, count, pane});
       menu.addEventListener("toggle", () => {
-        if (menu.open) for (const entry of entries.values()) {
+        if (!menu.open) return;
+        for (const entry of entries.values()) {
           if (entry.menu !== menu) entry.menu.open = false;
         }
+        onOpen?.(key);
       });
       pane.addEventListener("change", event => {
         const option = event.target;
@@ -68,6 +70,7 @@ const SegmentUI = (() => {
         for (const [key, {count, pane}] of entries) {
           const selected = selectedValues(key);
           count.textContent = selected.length ? selected.length + " selected" : "All";
+          if (onOpen && !Object.hasOwn(options, key)) continue;
           const active = pane.contains(document.activeElement) ? document.activeElement.value : null;
           const scroll = pane.scrollTop;
           const result = [];
@@ -87,6 +90,11 @@ const SegmentUI = (() => {
           pane.scrollTop = scroll;
           if (active !== null) $$("input", pane).find(input => input.value === active)?.focus({preventScroll: true});
         }
+      },
+      openKey() { return [...entries].find(([, {menu}]) => menu.open)?.[0]; },
+      status(key, message, {keepOptions = false} = {}) {
+        const {pane} = entries.get(key);
+        if (!keepOptions || !$("input", pane)) pane.replaceChildren(node("p", message, "facet-group"));
       },
       close() { for (const {menu} of entries.values()) menu.open = false; },
     };
