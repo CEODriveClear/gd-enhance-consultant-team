@@ -266,3 +266,34 @@
 #segment-form, #prospect-view-form { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; }
 #segment-form .facet-popover { position: static; width: 100%; margin-top: 4px; }
 #segment-preview-roster .campaign-roster-list { max-height: 185px; }
+
+.bulk-dialog {
+  width: min(54rem, calc(100% - 2rem));
+}
+.bulk-dialog-body {
+  padding: 1.25rem;
+  overflow-wrap: anywhere;
+}
+.bulk-fields, .bulk-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: .9rem;
+}
+.bulk-facts {
+  margin: 0;
+}
+.bulk-facts dd {
+  margin: .15rem 0 0;
+  font-weight: 600;
+}
+.bulk-dialog progress {
+  width: 100%;
+}
+#bulk-ai-options pre {
+  white-space: pre-wrap;
+  font: inherit;
+  margin: .25rem 0 0;
+}
+#bulk-notice[data-error="true"] {
+  color: var(--danger, #fca5a5);
+}

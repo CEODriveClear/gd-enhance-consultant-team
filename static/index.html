@@ -14,6 +14,7 @@
   <script defer src="/desk.js"></script>
   <script defer src="/segments.js"></script>
   <script defer src="/campaigns.js"></script>
+  <script defer src="/bulk-campaigns.js"></script>
   <script defer src="/atlas.js"></script>
   <script defer src="/prospect-map.js"></script>
   <script defer src="/lead-finder.js"></script>
@@ -335,7 +336,7 @@
       <div id="campaign-home">
         <header class="page-head map-page-head">
           <div><h1>Campaigns</h1><p>Run outreach sequences and see how people respond.</p></div>
-          <div class="actions"><a class="button secondary" href="#campaigns/setup">Sender setup</a><a class="button primary" href="#planner"><span class="icon i-plus" aria-hidden="true"></span>New campaign</a></div>
+          <div class="actions"><a class="button secondary" href="#campaigns/setup">Sender setup</a><button id="bulk-email-open" class="secondary" type="button">Bulk email</button><a class="button primary" href="#planner"><span class="icon i-plus" aria-hidden="true"></span>New campaign</a></div>
         </header>
         <div id="campaign-summary" class="campaign-metrics" aria-label="Campaign totals"></div>
         <section class="panel campaign-table-panel">
@@ -895,6 +896,98 @@
       <div class="campaign-dialog-footer"><button class="secondary danger-text" id="segment-delete" type="button" hidden>Delete segment</button><button class="primary" id="segment-save" type="submit">Save segment</button></div>
     </form>
   </dialog>
+  <dialog id="bulk-email" class="campaign-dialog bulk-dialog" aria-labelledby="bulk-title">
+    <div class="campaign-dialog-head">
+      <div><h2 id="bulk-title">Bulk email</h2><p id="bulk-connection" role="status"></p></div>
+      <form method="dialog"><button type="submit" class="secondary">Close</button></form>
+    </div>
+    <div class="bulk-dialog-body campaign-dialog-body stack">
+      <p id="bulk-notice" role="status" hidden></p>
+      <section id="bulk-home" class="stack">
+        <div class="actions">
+          <button id="bulk-new" class="primary" type="button">New bulk campaign</button>
+          <button id="bulk-home-refresh" class="secondary" type="button">Refresh</button>
+          <a class="button secondary" href="https://docs.aws.amazon.com/ses/latest/dg/request-production-access.html" target="_blank" rel="noopener">SES setup</a>
+        </div>
+        <div class="table-wrap campaign-table">
+          <table><thead><tr><th scope="col">Campaign</th><th scope="col">Status</th><th scope="col">Recipients processed</th><th scope="col">Accepted</th><th scope="col">Issues</th></tr></thead><tbody id="bulk-runs"></tbody></table>
+        </div>
+      </section>
+      <section id="bulk-compose" class="stack" hidden>
+        <div class="actions"><button class="secondary" type="button" data-bulk-back>Bulk campaigns</button></div>
+        <form id="bulk-form" class="stack">
+          <div class="bulk-fields">
+            <label>Audience<select name="audience" required></select></label>
+            <label>Start time <small>(your device time)</small><input name="starts" type="datetime-local"></label>
+          </div>
+          <p class="campaign-hint">Only contacts with documented email permission can enter the queue. Leave the start time blank to start when you schedule.</p>
+          <details class="campaign-options" id="bulk-claude">
+            <summary>Draft with Claude</summary>
+            <p class="campaign-hint" id="bulk-ai-status"></p>
+            <div class="stack compact">
+              <label>Offer and call to action<textarea name="brief" maxlength="2200" rows="3" placeholder="What are you offering, and what should the reader do next?"></textarea></label>
+              <label>Audience description<input name="ai_audience" maxlength="300" placeholder="e.g. Homeowners who requested an estimate"></label>
+              <div class="bulk-fields">
+                <label>Tone<select name="tone"><option value="direct">Direct</option><option value="friendly" selected>Friendly</option><option value="professional">Professional</option></select></label>
+                <label>Follow-ups<select name="ai_followups"><option>0</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
+              </div>
+              <div class="actions"><button id="bulk-generate" class="secondary" type="button">Generate draft</button></div>
+              <div id="bulk-suggestion" class="stack compact" hidden>
+                <div id="bulk-ai-options" class="stack compact"></div>
+                <button id="bulk-apply" class="secondary" type="button">Apply selected fields</button>
+              </div>
+            </div>
+          </details>
+          <label>Campaign name<input name="name" maxlength="100" required></label>
+          <label>Subject<input name="subject" maxlength="130" required></label>
+          <label>Message<textarea name="body" rows="6" maxlength="12000" required></textarea></label>
+          <div id="bulk-steps" class="stack compact"></div>
+          <div class="actions">
+            <button id="bulk-add-step" class="secondary" type="button">Add follow-up</button>
+            <button id="bulk-preview" class="primary" type="submit">Review bulk campaign</button>
+          </div>
+        </form>
+        <section id="bulk-review" class="panel stack compact" aria-labelledby="bulk-review-title" hidden>
+          <h3 id="bulk-review-title" tabindex="-1">Review and schedule</h3>
+          <dl id="bulk-facts" class="bulk-facts"></dl>
+          <p class="campaign-hint">The estimate is SES base sending cost. Add-ons are billed separately.</p>
+          <label class="check"><input id="bulk-confirm" type="checkbox"> I reviewed the audience, messages, and start time.</label>
+          <div class="actions"><button id="bulk-schedule" class="primary" type="button" disabled>Schedule</button></div>
+        </section>
+      </section>
+      <section id="bulk-report" class="stack" hidden>
+        <div class="actions">
+          <button class="secondary" type="button" data-bulk-back>Bulk campaigns</button>
+          <button id="bulk-report-refresh" class="secondary" type="button">Refresh</button>
+          <button id="bulk-pause" class="secondary" type="button" hidden>Pause</button>
+          <button id="bulk-cancel" class="secondary danger-text" type="button" hidden>Cancel campaign</button>
+        </div>
+        <div><h3 id="bulk-report-name"></h3><p id="bulk-report-state" class="campaign-hint"></p></div>
+        <progress id="bulk-progress" aria-label="Recipients processed"></progress>
+        <dl id="bulk-report-stats" class="bulk-facts"></dl>
+        <h3>Batches</h3>
+        <div class="table-wrap campaign-table">
+          <table><thead><tr><th scope="col">Batch</th><th scope="col">Recipients</th><th scope="col">First email processed</th><th scope="col">Fully processed</th></tr></thead><tbody id="bulk-batches"></tbody></table>
+        </div>
+        <div class="actions"><button id="bulk-previous" class="secondary" type="button">Previous batches</button><button id="bulk-next" class="secondary" type="button">Next batches</button></div>
+        <h3>Recent send activity</h3>
+        <div class="table-wrap campaign-table">
+          <table><thead><tr><th scope="col">Address</th><th scope="col">Batch</th><th scope="col">Message</th><th scope="col">Status</th><th scope="col">Time</th></tr></thead><tbody id="bulk-activity"></tbody></table>
+        </div>
+      </section>
+    </div>
+  </dialog>
+
+  <template id="bulk-step-template">
+    <fieldset class="campaign-step stack compact">
+      <legend>Follow-up</legend>
+      <label>Hours after first message<input data-bulk-step="hours" type="number" min="1" max="1440" step="1" required></label>
+      <label>Subject <small>(optional)</small><input data-bulk-step="subject" maxlength="130"></label>
+      <label>Message<textarea data-bulk-step="body" rows="4" maxlength="12000" required></textarea></label>
+      <button class="secondary" type="button" data-remove>Remove follow-up</button>
+    </fieldset>
+  </template>
+
   <template id="campaign-step-template">
     <fieldset class="campaign-step">
       <legend></legend>
