@@ -245,6 +245,13 @@ class Desk:
                              "delivery": "TEXT NOT NULL DEFAULT ''", "delivery_detail": "TEXT NOT NULL DEFAULT ''",
                              "send_attempted": "INTEGER", "clicked": "INTEGER",
                              "unsubscribe": "INTEGER NOT NULL DEFAULT 0", "niche_slug": "TEXT NOT NULL DEFAULT ''"},
+                "bulk_runs": {"variant_b": "TEXT NOT NULL DEFAULT '{}'",
+                              "sender_domain": "TEXT NOT NULL DEFAULT ''",
+                              "from_email": "TEXT NOT NULL DEFAULT ''",
+                              "from_name": "TEXT NOT NULL DEFAULT ''",
+                              "reply_to": "TEXT NOT NULL DEFAULT ''"},
+                "bulk_members": {"variant": "TEXT NOT NULL DEFAULT 'A'"},
+                "bulk_attempts": {"variant": "TEXT NOT NULL DEFAULT 'A'"},
             }.items():
                 existing = {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
                 for column, definition in columns.items():

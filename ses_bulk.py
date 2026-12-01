@@ -120,19 +120,187 @@ class SesBulk:
                         return ""
         return "Confirm the SNS subscription to the SES feedback queue with raw delivery and filtering disabled."
 
-    def send(self, address, subject, body, unsubscribe_url, attempt_id):
+    def dns_records_for(self, domain, mail_from="", dkim_tokens=None):
+        region = self.s.ses_region or "us-east-1"
+        mail_domain = (mail_from or f"mail.{domain}").lower()
+        tokens = list(dkim_tokens or [])
+        records = []
+        if tokens:
+            for token in tokens[:3]:
+                records.append({
+                    "purpose": "DKIM",
+                    "type": "CNAME",
+                    "host": f"{token}._domainkey.{domain}",
+                    "value": f"{token}.dkim.amazonses.com",
+                })
+        else:
+            records.append({
+                "purpose": "DKIM (3 records)",
+                "type": "CNAME",
+                "host": f"<token>._domainkey.{domain}",
+                "value": "<token>.dkim.amazonses.com (generated when AWS SES is connected)",
+            })
+        records.extend([
+            {
+                "purpose": "Custom MAIL FROM (MX)",
+                "type": "MX",
+                "host": mail_domain,
+                "value": f"10 feedback-smtp.{region}.amazonses.com",
+            },
+            {
+                "purpose": "SPF (MAIL FROM)",
+                "type": "TXT",
+                "host": mail_domain,
+                "value": "v=spf1 include:amazonses.com ~all",
+            },
+            {
+                "purpose": "DMARC",
+                "type": "TXT",
+                "host": f"_dmarc.{domain}",
+                "value": f"v=DMARC1; p=quarantine; rua=mailto:dmarc@{domain}",
+            },
+        ])
+        return records
+
+    def provision_domain(self, domain, mail_from=""):
+        domain = domain.strip().lower()
+        mail_domain = (mail_from or f"mail.{domain}").strip().lower()
+        if not self.s.live:
+            tokens = [f"demo1{domain.split('.')[0][:8]}", f"demo2{domain.split('.')[0][:8]}", f"demo3{domain.split('.')[0][:8]}"]
+            checks = {"ses_verified": True, "dkim": True, "mail_from": True, "spf": True, "dmarc": True}
+            return {
+                "status": "demo",
+                "dkim_tokens": tokens,
+                "checks": checks,
+                "detail": "Demo mode: domain is ready for simulated sends. DNS records shown below are what you publish for live SES.",
+                "dns_records": self.dns_records_for(domain, mail_domain, tokens),
+            }
+        if not self.s.ses_region:
+            checks = {"ses_verified": False, "dkim": False, "mail_from": False, "spf": False, "dmarc": False}
+            return {
+                "status": "pending",
+                "dkim_tokens": [],
+                "checks": checks,
+                "detail": "Set AWS_REGION and AWS credentials on the server to auto-generate DKIM tokens from Amazon SES.",
+                "dns_records": self.dns_records_for(domain, mail_domain, []),
+            }
+        try:
+            ses = self.client("sesv2")
+            try:
+                identity = ses.create_email_identity(EmailIdentity=domain)
+                tokens = identity.get("DkimAttributes", {}).get("Tokens", [])
+            except Exception:
+                identity = ses.get_email_identity(EmailIdentity=domain)
+                tokens = identity.get("DkimAttributes", {}).get("Tokens", [])
+            try:
+                ses.put_email_identity_mail_from_attributes(
+                    EmailIdentity=domain,
+                    MailFromDomain=mail_domain,
+                    BehaviorOnMxFailure="REJECT_MESSAGE",
+                )
+            except Exception:
+                pass
+            checked = self.check_domain(domain, f"hello@{domain}", mail_domain)
+            if tokens and not checked["dkim_tokens"]:
+                checked["dkim_tokens"] = tokens
+                checked["dns_records"] = self.dns_records_for(domain, mail_domain, tokens)
+            return checked
+        except Exception:
+            checks = {"ses_verified": False, "dkim": False, "mail_from": False, "spf": False, "dmarc": False}
+            return {
+                "status": "pending",
+                "dkim_tokens": [],
+                "checks": checks,
+                "detail": "Domain saved locally. Connect AWS SES credentials on the server, then verify DNS.",
+                "dns_records": self.dns_records_for(domain, mail_domain, []),
+            }
+
+    def check_domain(self, domain, from_email, mail_from=""):
+        domain = domain.strip().lower()
+        mail_domain = (mail_from or f"mail.{domain}").strip().lower()
+        if not self.s.live:
+            tokens = [f"demo1{domain.split('.')[0][:8]}", f"demo2{domain.split('.')[0][:8]}", f"demo3{domain.split('.')[0][:8]}"]
+            checks = {"ses_verified": True, "dkim": True, "mail_from": True, "spf": True, "dmarc": True}
+            return {
+                "status": "demo",
+                "dkim_tokens": tokens,
+                "checks": checks,
+                "detail": "Demo mode: verified for simulated sends.",
+                "dns_records": self.dns_records_for(domain, mail_domain, tokens),
+            }
+        checks = {"ses_verified": False, "dkim": False, "mail_from": False, "spf": False, "dmarc": False}
+        tokens = []
+        detail = ""
+        from_domain = (from_email or "").rsplit("@", 1)[-1].lower()
+        if from_domain != domain:
+            detail = "From email address must match the sending domain."
+        else:
+            try:
+                import dns.resolver
+
+                def txt(name):
+                    try:
+                        records = dns.resolver.resolve(name, "TXT", lifetime=3)
+                        return [b"".join(record.strings).decode("ascii", errors="replace") for record in records]
+                    except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer, Exception):
+                        return []
+
+                if self.s.ses_region:
+                    identity = self.client("sesv2").get_email_identity(EmailIdentity=domain)
+                    dkim = identity.get("DkimAttributes", {})
+                    tokens = list(dkim.get("Tokens", []) or [])
+                    checks["ses_verified"] = bool(identity.get("VerifiedForSendingStatus"))
+                    checks["dkim"] = dkim.get("Status") == "SUCCESS" and bool(dkim.get("SigningEnabled"))
+                    mf = identity.get("MailFromAttributes", {})
+                    mf_dom = (mf.get("MailFromDomain") or mail_domain).lower()
+                    if mf_dom.endswith("." + domain):
+                        mail_domain = mf_dom
+                    checks["mail_from"] = (mf.get("MailFromDomainStatus") == "SUCCESS" and
+                                           mf.get("BehaviorOnMxFailure") == "REJECT_MESSAGE" and
+                                           mail_domain.endswith("." + domain))
+                spf = [value.lower().split() for value in txt(mail_domain) if value.lower().startswith("v=spf1 ")]
+                checks["spf"] = len(spf) == 1 and bool({"include:amazonses.com", "+include:amazonses.com"}.intersection(spf[0]))
+                dmarc = txt("_dmarc." + domain)
+                policies = [record for record in dmarc if re.match(r"^v=DMARC1\s*;", record, re.I)]
+                checks["dmarc"] = len(policies) == 1 and bool(
+                    re.search(r"(?:^|;)\s*p\s*=\s*(?:none|quarantine|reject)\s*(?:;|$)", policies[0], re.I)
+                )
+                if all(checks.values()):
+                    detail = "All DNS records and Amazon SES checks passed."
+                else:
+                    missing = [label for key, label in (
+                        ("ses_verified", "SES verification"), ("dkim", "DKIM"), ("mail_from", "Custom MAIL FROM"),
+                        ("spf", "SPF"), ("dmarc", "DMARC"),
+                    ) if not checks[key]]
+                    detail = "Waiting for: " + ", ".join(missing) + "."
+            except Exception:
+                detail = "Could not query AWS SES or DNS right now. Publish the DNS records below and try again."
+        return {
+            "status": "verified" if all(checks.values()) else "pending",
+            "dkim_tokens": tokens,
+            "checks": checks,
+            "detail": detail,
+            "dns_records": self.dns_records_for(domain, mail_domain, tokens),
+        }
+
+    def send(self, address, subject, body, unsubscribe_url, attempt_id,
+             from_email=None, from_name=None, reply_to=None):
         if not self.s.live:
             return f"demo-bulk-{attempt_id}"
         from botocore.exceptions import BotoCoreError, ClientError, EndpointConnectionError, NoCredentialsError
 
+        sender_email = (from_email or self.s.ses_from).strip()
+        clean_name = re.sub(r"[\r\n<>\"\\]", "", (from_name or "").strip())[:80]
+        from_header = f"{clean_name} <{sender_email}>" if clean_name else sender_email
+        reply_addr = (reply_to or self.s.ses_reply_to).strip()
         copy = {"Subject": {"Data": subject, "Charset": "UTF-8"},
                 "Body": {"Text": {"Data": body, "Charset": "UTF-8"}},
                 "Headers": [{"Name": "List-Unsubscribe", "Value": f"<{unsubscribe_url}>"},
                             {"Name": "List-Unsubscribe-Post", "Value": "List-Unsubscribe=One-Click"}]}
-        reply = {"ReplyToAddresses": [self.s.ses_reply_to]} if self.s.ses_reply_to else {}
+        reply = {"ReplyToAddresses": [reply_addr]} if reply_addr else {}
         try:
             response = self.client("sesv2").send_email(
-                FromEmailAddress=self.s.ses_from, Destination={"ToAddresses": [address]},
+                FromEmailAddress=from_header, Destination={"ToAddresses": [address]},
                 Content={"Simple": copy}, ConfigurationSetName=self.s.ses_config_set,
                 EmailTags=[{"Name": "crm_bulk_attempt", "Value": str(attempt_id)}], **reply,
             )

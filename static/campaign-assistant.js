@@ -5,65 +5,253 @@
   const endpoint = base + "/assistant";
   const request = $("#assistant-request");
   const plan = $("#assistant-plan");
-  const choice = $("#assistant-audience-choice");
   const message = $("#assistant-draft");
   const steps = $("#assistant-steps");
   const timing = $("#assistant-timing-form");
   const confirm = $("#assistant-confirm");
   const send = $("#assistant-send");
+  const abToggle = $("#assistant-ab-toggle");
+  const domainDialog = $("#domain-setup-dialog");
+  const domainForm = $("#domain-setup-form");
+
   const prompts = [];
   let catalog;
-  let selected = "";
-  let approved = false;
-  let prepared = false;
-  let hasDraft = false;
-  let busy = "";
-  let quote;
-  let scheduled;
-  let requestId;
+  let domains = [];
+  let selectedDomainId = 0;
 
-  const count = value => Number(value).toLocaleString();
+  let workspaceOpen = false;
+  let audienceMode = "criteria"; // "criteria" | "segment"
+  let segmentId = 0;
+  let criteria = emptyCriteria();
+  let audiencePreview = null;
+  let previewIndex = 0;
+  let activeVariantTab = "A";
+  let previewVariant = "A";
+  let lastFocusedField = null;
+
+  let audienceConfirmed = false;
+  let messageConfirmed = false;
+  let followupsConfirmed = false;
+  let busy = "";
+  let quote = null;
+  let scheduled = null;
+  let requestId = null;
+  let audienceTimer = null;
+  let audienceSeq = 0;
+
+  const count = value => Number(value || 0).toLocaleString();
   const money = new Intl.NumberFormat("en-US", {
     style: "currency", currency: "USD", maximumFractionDigits: 4,
   });
 
-  function showError(message = "") {
+  function emptyCriteria() {
+    return {list_id: 0, q: "", stage: "", called: "", filters: {}};
+  }
+
+  function cloneCriteria(src) {
+    const raw = src || {};
+    const filters = {};
+    for (const [k, vals] of Object.entries(raw.filters || {})) {
+      if (Array.isArray(vals) && vals.length) filters[k] = [...vals];
+    }
+    return {
+      list_id: Number(raw.list_id || 0),
+      q: String(raw.q || ""),
+      stage: String(raw.stage || ""),
+      called: String(raw.called || ""),
+      filters,
+    };
+  }
+
+  function hasCriteria(c) {
+    return Boolean(c.list_id || c.q.trim() || c.stage || c.called || Object.keys(c.filters || {}).length);
+  }
+
+  function audiencePayload() {
+    if (audienceMode === "segment") {
+      return segmentId ? {segment_id: segmentId} : null;
+    }
+    return hasCriteria(criteria) ? {criteria: cloneCriteria(criteria)} : null;
+  }
+
+  function showError(text = "") {
     const error = $("#assistant-error");
-    error.textContent = message;
-    error.hidden = !message;
+    error.textContent = text;
+    error.hidden = !text;
+  }
+
+  function showDomainNotice(text = "", isError = false) {
+    const el = $("#domain-dialog-notice");
+    el.textContent = text;
+    el.dataset.error = String(isError);
+    el.hidden = !text;
+  }
+
+  function selectedDomain() {
+    return domains.find(d => d.id === selectedDomainId) || domains.find(d => d.is_default) || domains[0] || null;
+  }
+
+  function currentStage() {
+    if (!workspaceOpen || !audienceConfirmed) return "audience";
+    if (!messageConfirmed) return "message";
+    if (!followupsConfirmed) return "followups";
+    return "delivery";
+  }
+
+  function clearQuote() {
+    quote = null;
+    confirm.checked = false;
+  }
+
+  function invalidateDelivery() {
+    clearQuote();
+    sync();
+  }
+
+  function formatLabel(key, value) {
+    const list = catalog?.facets?.[key] || [];
+    const hit = list.find(item => item.value === value);
+    return hit ? hit.label : value;
+  }
+
+  function listNameById(id) {
+    return catalog?.lists?.find(item => item.id === Number(id))?.name || "";
   }
 
   function sync() {
-    const current = !prepared || !selected ? "audience" : !approved ? "message" : "delivery";
+    const active = currentStage();
+    const hasAud = Boolean(audiencePayload());
+    const abOn = abToggle.checked;
+    const stepCount = steps.childElementCount;
+    const dom = selectedDomain();
+
     for (const item of $$("#assistant-progress li")) {
-      const active = !scheduled && item.dataset.step === current;
-      if (active) item.setAttribute("aria-current", "step");
+      const step = item.dataset.step;
+      const isCurrent = !scheduled && workspaceOpen && step === active;
+      if (isCurrent) item.setAttribute("aria-current", "step");
       else item.removeAttribute("aria-current");
-      const done = !!scheduled || (item.dataset.step === "audience" && !!selected) ||
-        (item.dataset.step === "message" && approved);
+      const done = Boolean(
+        scheduled ||
+        (step === "audience" && audienceConfirmed) ||
+        (step === "message" && messageConfirmed) ||
+        (step === "followups" && followupsConfirmed)
+      );
       item.classList.toggle("is-complete", done);
     }
-    $("#assistant-audience-state").textContent = selected ? choice.selectedOptions[0]?.textContent : "Choose who receives it";
-    $("#assistant-message-state").textContent = approved ? "Approved" : "Review the draft and follow-ups";
-    $("#assistant-delivery-state").textContent = scheduled ? "Scheduled" : quote ? "Estimate ready" : "Check cost and schedule";
-    $("#assistant-audience").hidden = !prepared || !!scheduled;
-    $("#assistant-message").hidden = !hasDraft || !selected || !!scheduled;
-    $("#assistant-timing").hidden = !approved || !!scheduled;
+
+    $("#assistant-audience-state").textContent = audiencePreview
+      ? `${count(audiencePreview.eligible)} eligible · ${audiencePreview.label}`
+      : "Pull prospects from CRM";
+    $("#assistant-message-state").textContent = message.elements.subject.value.trim()
+      ? (abOn ? "A/B test (50/50)" : "Single email ready")
+      : "Write or generate copy";
+    $("#assistant-followups-state").textContent = stepCount
+      ? `${stepCount} follow-up${stepCount === 1 ? "" : "s"} scheduled`
+      : "Optional · Initial only";
+    $("#assistant-delivery-state").textContent = scheduled
+      ? "Scheduled"
+      : quote
+        ? `${money.format(quote.price_usd)} · Ready`
+        : dom
+          ? dom.domain
+          : "Select domain & schedule";
+
+    const showRailSummary = workspaceOpen && (audiencePreview || dom || quote);
+    $("#assistant-rail-summary").hidden = !showRailSummary;
+    if (showRailSummary) {
+      $("#rail-eligible").textContent = audiencePreview ? count(audiencePreview.eligible) : "—";
+      $("#rail-ab").textContent = abOn ? "50 / 50 split" : "Off";
+      $("#rail-domain").textContent = dom ? dom.domain : "Default SES";
+      $("#rail-cost").textContent = quote ? money.format(quote.price_usd) : (
+        audiencePreview ? money.format((audiencePreview.eligible * (1 + stepCount)) / 10000) : "—"
+      );
+    }
+
+    $("#assistant-audience").hidden = !workspaceOpen || Boolean(scheduled);
+    $("#assistant-message").hidden = !workspaceOpen || Boolean(scheduled);
+    $("#assistant-followups").hidden = !workspaceOpen || Boolean(scheduled);
+    $("#assistant-timing").hidden = !workspaceOpen || Boolean(scheduled);
     $("#assistant-quote").hidden = !quote;
     $("#assistant-success").hidden = !scheduled;
-    $("#assistant-prompt").hidden = !!scheduled;
-    $("#assistant-examples").hidden = prepared || !!scheduled;
-    for (const section of ["audience", "message", "timing"]) $("#assistant-" + section).inert = !!busy;
+    $("#assistant-prompt").hidden = Boolean(scheduled);
+    $("#assistant-no-steps").hidden = stepCount > 0;
+
+    for (const id of ["assistant-audience", "assistant-message", "assistant-followups", "assistant-timing"]) {
+      $("#" + id).inert = Boolean(busy);
+    }
     request.disabled = busy === "plan";
-    plan.disabled = !!busy || !catalog || !(catalog.claude || catalog.demo);
-    plan.firstChild.textContent = busy === "plan" ? "Planning… " : prepared ? "Refine plan " : "Plan campaign ";
-    $("#assistant-use-audience").disabled = !choice.value || selected === choice.value;
-    $("#assistant-use-audience").firstChild.textContent = selected && selected === choice.value ? "Audience confirmed " : "Use this audience ";
-    $("#assistant-preview").textContent = busy === "preview" ? "Checking eligibility…" : quote ? "Refresh estimate" : "Check audience and cost";
-    $("#assistant-add-step").disabled = steps.childElementCount >= 5;
-    send.textContent = busy === "send" ? "Scheduling…" : catalog?.demo ? "Schedule demo campaign" : "Schedule campaign";
+    plan.disabled = Boolean(busy) || !catalog || !(catalog.claude || catalog.demo);
+    plan.firstChild.textContent = busy === "plan" ? "Building… " : workspaceOpen ? "Refine with AI " : "Pull & build ";
+    $("#assistant-manual").disabled = Boolean(busy) || !catalog;
+    $("#assistant-use-audience").disabled = !hasAud;
+    $("#assistant-add-step").disabled = stepCount >= 5;
+    $("#assistant-ai-step").disabled = Boolean(busy) || stepCount >= 5 || !message.elements.subject.value.trim();
+    $("#assistant-gen-b").disabled = Boolean(busy) || !message.elements.subject.value.trim();
+
+    $("#assistant-ab-bar").hidden = !abOn;
+    $("#pane-var-a").hidden = abOn && activeVariantTab === "B";
+    $("#pane-var-b").hidden = !abOn || activeVariantTab !== "B";
+    $("#tab-var-a").setAttribute("aria-selected", String(activeVariantTab === "A"));
+    $("#tab-var-b").setAttribute("aria-selected", String(activeVariantTab === "B"));
+    $("#preview-var-toggle").hidden = !abOn;
+    $("#preview-var-toggle").textContent = "Showing " + (abOn ? previewVariant : "A");
+
+    const anchorSub = message.elements.subject.value.trim();
+    $("#assistant-anchor-summary").textContent = abOn
+      ? `A/B Test (50/50) · A: “${anchorSub || "Untitled"}”`
+      : (anchorSub ? `Subject: “${anchorSub}”` : "Sent at launch time");
+
+    const canSaveSeg = audienceMode === "criteria" && (
+      (criteria.filters?.niche?.length || 0) > 0 || (criteria.filters?.region?.length || 0) > 0
+    );
+    $("#assistant-save-segment").hidden = !canSaveSeg;
+
+    $("#assistant-preview").textContent = busy === "preview" ? "Checking…" : quote ? "Refresh estimate" : "Check eligibility & cost";
+    send.textContent = busy === "send" ? "Scheduling…" : catalog?.demo ? "Schedule demo campaign" : "Launch campaign";
     confirm.disabled = !quote?.ready || !quote.eligible;
-    send.disabled = !!busy || confirm.disabled || !confirm.checked;
+    send.disabled = Boolean(busy) || confirm.disabled || !confirm.checked;
+
+    updateCounters();
+    renderInboxPreview();
+  }
+
+  function updateCounters() {
+    const words = text => (text.trim() ? text.trim().split(/\s+/).length : 0);
+    $("#count-subject-a").textContent = `${message.elements.subject.value.length} / 130`;
+    $("#count-body-a").textContent = `${words(message.elements.body.value)} words`;
+    $("#count-subject-b").textContent = `${message.elements.subject_b.value.length} / 130`;
+    $("#count-body-b").textContent = `${words(message.elements.body_b.value)} words`;
+  }
+
+  function personalize(text, sample) {
+    const rawName = (sample?.name || "").trim();
+    const company = (sample?.company || "").trim();
+    const first = rawName && rawName.toLowerCase() !== company.toLowerCase() ? rawName.split(/\s+/)[0] : "there";
+    const business = catalog?.business || "Your team";
+    return (text || "")
+      .replaceAll("{first_name}", first)
+      .replaceAll("{company}", company || "your team")
+      .replaceAll("{business}", business);
+  }
+
+  function renderInboxPreview() {
+    const samples = audiencePreview?.samples || [];
+    if (previewIndex >= samples.length) previewIndex = 0;
+    const sample = samples[previewIndex] || {name: "Alex Morgan", company: "Acme Dental", email: "alex@example.com"};
+    const dom = selectedDomain();
+    const fromText = dom
+      ? (dom.from_name ? `${dom.from_name} <${dom.from_email}>` : dom.from_email)
+      : (catalog?.demo ? "demo@example.test" : "Configured SES sender");
+    const useB = abToggle.checked && previewVariant === "B";
+    const rawSub = (useB && message.elements.subject_b.value.trim()) ? message.elements.subject_b.value : message.elements.subject.value;
+    const rawBody = (useB && message.elements.body_b.value.trim()) ? message.elements.body_b.value : message.elements.body.value;
+
+    $("#preview-from").textContent = fromText;
+    $("#preview-to").textContent = sample.name ? `${sample.name} <${sample.email}>` : sample.email;
+    $("#preview-subject").textContent = personalize(rawSub, sample) || "(No subject yet)";
+    $("#preview-body").textContent = personalize(rawBody, sample) || "Start typing or generate an email on the left to see the live personalized preview.";
+    $("#preview-prev").disabled = samples.length <= 1;
+    $("#preview-next").disabled = samples.length <= 1;
   }
 
   async function runStep(name, task) {
@@ -82,32 +270,470 @@
     }
   }
 
+  function populateFilterControls() {
+    if (!catalog) return;
+    const listSel = $("#af-list");
+    listSel.replaceChildren(
+      new Option("All CRM lists (entire database)", "0"),
+      ...catalog.lists.map(item => new Option(`${item.name} (${count(item.emails)} emails)`, String(item.id))),
+    );
+    listSel.value = String(criteria.list_id || 0);
+
+    const segSel = $("#assistant-segment-select");
+    segSel.replaceChildren(
+      new Option(catalog.segments.length ? "Choose a saved segment…" : "No saved segments yet", "0"),
+      ...catalog.segments.map(item => new Option(item.name, String(item.id))),
+    );
+    segSel.value = String(segmentId || 0);
+
+    const regSel = $("#af-region");
+    const regOpts = [new Option("+ Add state or province…", "")];
+    for (const grpLabel of ["United States", "Canada"]) {
+      const grp = node("optgroup");
+      grp.label = grpLabel;
+      for (const item of (catalog.facets.region || []).filter(r => r.group === grpLabel)) {
+        const suffix = item.count ? ` (${count(item.count)})` : "";
+        grp.append(new Option(item.label + suffix, item.value));
+      }
+      regOpts.push(grp);
+    }
+    regSel.replaceChildren(...regOpts);
+
+    const fillFacet = (selector, key, placeholder) => {
+      const el = $(selector);
+      const items = (catalog.facets[key] || []).filter(item => item.value);
+      el.replaceChildren(
+        new Option(placeholder, ""),
+        ...items.map(item => new Option(`${item.label}${item.count ? ` (${count(item.count)})` : ""}`, item.value)),
+      );
+    };
+    fillFacet("#af-niche", "niche", "+ Add niche…");
+    fillFacet("#af-verification", "email_verification", "+ Add verification…");
+    fillFacet("#af-outreach", "outreach_status", "+ Add outreach status…");
+    fillFacet("#af-owner", "owner", "+ Add owner…");
+
+    const stageSel = $("#af-stage");
+    stageSel.replaceChildren(
+      new Option("Any stage", ""),
+      ...catalog.stages.map(item => new Option(item.label, item.value)),
+    );
+    stageSel.value = criteria.stage || "";
+    $("#af-called").value = criteria.called || "";
+    $("#af-q").value = criteria.q || "";
+  }
+
+  function renderFilterChips() {
+    const wrap = $("#assistant-filter-chips");
+    const chips = [];
+    const addChip = (label, onRemove) => {
+      const span = node("span", undefined, "studio-filter-chip");
+      span.append(document.createTextNode(label));
+      const btn = node("button", "×");
+      btn.type = "button";
+      btn.setAttribute("aria-label", "Remove " + label);
+      btn.onclick = () => { onRemove(); onAudienceChanged(); };
+      span.append(btn);
+      chips.push(span);
+    };
+
+    if (criteria.list_id) {
+      addChip("List: " + (listNameById(criteria.list_id) || `#${criteria.list_id}`), () => {
+        criteria.list_id = 0;
+        $("#af-list").value = "0";
+      });
+    }
+    const labels = {
+      region: "State", niche: "Niche", sub_niche: "Sub-niche", country: "Country",
+      email_verification: "Email", outreach_status: "Status", owner: "Owner", headcount: "Size",
+    };
+    for (const [key, values] of Object.entries(criteria.filters || {})) {
+      for (const value of values) {
+        addChip(`${labels[key] || key}: ${formatLabel(key, value)}`, () => {
+          criteria.filters[key] = criteria.filters[key].filter(v => v !== value);
+          if (!criteria.filters[key].length) delete criteria.filters[key];
+        });
+      }
+    }
+    if (criteria.stage) {
+      addChip("Stage: " + criteria.stage, () => { criteria.stage = ""; $("#af-stage").value = ""; });
+    }
+    if (criteria.called) {
+      addChip(criteria.called === "uncalled" ? "Not called" : "Called", () => {
+        criteria.called = ""; $("#af-called").value = "";
+      });
+    }
+    if (criteria.q.trim()) {
+      addChip("Search: " + criteria.q.trim(), () => { criteria.q = ""; $("#af-q").value = ""; });
+    }
+    if (chips.length) {
+      const clearBtn = node("button", "Clear all", "studio-chip-clear");
+      clearBtn.type = "button";
+      clearBtn.onclick = () => {
+        criteria = emptyCriteria();
+        populateFilterControls();
+        onAudienceChanged();
+      };
+      chips.push(clearBtn);
+    }
+    wrap.replaceChildren(...chips);
+  }
+
+  function renderAudiencePreview(data) {
+    audiencePreview = data;
+    previewIndex = 0;
+    const badge = $("#assistant-audience-badge");
+    if (!data) {
+      badge.textContent = "Choose a list or filter";
+      badge.className = "studio-pill";
+      $("#af-count-total").textContent = "—";
+      $("#af-count-eligible").textContent = "—";
+      $("#af-count-excluded").textContent = "—";
+      $("#assistant-prospects-wrap").hidden = true;
+      sync();
+      return;
+    }
+    badge.textContent = data.label;
+    badge.className = data.eligible ? "studio-pill is-mint" : "studio-pill is-amber";
+    $("#af-count-total").textContent = count(data.total);
+    $("#af-count-eligible").textContent = count(data.eligible);
+    $("#af-count-excluded").textContent = count(data.excluded);
+
+    const tbody = $("#assistant-prospect-rows");
+    const samples = data.samples || [];
+    $("#assistant-prospects-wrap").hidden = !samples.length;
+    $("#assistant-prospects-note").textContent = samples.length
+      ? `Showing ${samples.length} of ${count(data.total)} matched emails. Click any row to preview personalization.`
+      : "";
+    tbody.replaceChildren(...samples.map((p, idx) => {
+      const tr = node("tr", undefined, idx === previewIndex ? "is-selected" : "");
+      const nameCell = node("td");
+      nameCell.append(document.createTextNode(p.name || p.company || "—"));
+      if (p.company && p.name && p.company !== p.name) nameCell.append(node("small", p.company));
+      const status = node("span", p.reason, "studio-status-tag" + (p.eligible ? " is-ready" : ""));
+      const stCell = node("td");
+      stCell.append(status);
+      tr.append(nameCell, node("td", p.email), node("td", p.location || "—"), node("td", p.niche || "—"), stCell);
+      tr.onclick = () => {
+        previewIndex = idx;
+        for (const row of tbody.children) row.classList.remove("is-selected");
+        tr.classList.add("is-selected");
+        renderInboxPreview();
+      };
+      return tr;
+    }));
+    sync();
+  }
+
+  function refreshAudiencePreview(immediate = false) {
+    clearTimeout(audienceTimer);
+    const payload = audiencePayload();
+    if (!payload) {
+      renderAudiencePreview(null);
+      return;
+    }
+    const run = async () => {
+      const seq = ++audienceSeq;
+      try {
+        const result = await api(base + "/audience", payload);
+        if (seq !== audienceSeq) return;
+        renderAudiencePreview(result);
+      } catch (error) {
+        if (seq !== audienceSeq) return;
+        showError(error.message);
+      }
+    };
+    if (immediate) void run();
+    else audienceTimer = setTimeout(run, 180);
+  }
+
+  function onAudienceChanged(immediate = true) {
+    renderFilterChips();
+    clearQuote();
+    refreshAudiencePreview(immediate);
+    sync();
+  }
+
+  function setAudienceMode(mode) {
+    audienceMode = mode;
+    for (const btn of $$("[data-aud-mode]")) {
+      btn.setAttribute("aria-pressed", String(btn.dataset.audMode === mode));
+    }
+    $("#assistant-segment-picker").hidden = mode !== "segment";
+    $("#assistant-filter-panel").hidden = mode !== "criteria";
+    onAudienceChanged(true);
+  }
+
+  function renderDomainCards() {
+    const list = $("#assistant-domain-list");
+    if (!domains.length) {
+      const empty = node("div", "No sending domain added yet. Click “+ Connect domain” to set up your outreach domain.", "studio-empty-steps");
+      list.replaceChildren(empty);
+      return;
+    }
+    if (!domains.some(d => d.id === selectedDomainId)) {
+      selectedDomainId = (domains.find(d => d.is_default) || domains[0]).id;
+    }
+    list.replaceChildren(...domains.map(dom => {
+      const selected = dom.id === selectedDomainId;
+      const card = node("button", undefined, "studio-domain-card" + (selected ? " is-selected" : ""));
+      card.type = "button";
+      card.setAttribute("role", "radio");
+      card.setAttribute("aria-checked", String(selected));
+      const top = node("div", undefined, "studio-domain-top");
+      const statusText = dom.status === "verified" ? "Verified" : dom.status === "demo" ? "Demo ready" : "DNS pending";
+      const pillClass = dom.ready ? "studio-pill is-mint" : "studio-pill is-amber";
+      top.append(node("strong", dom.domain), node("span", statusText, pillClass));
+      const fromLine = node("div",
+        `From: ${dom.from_name ? dom.from_name + " <" + dom.from_email + ">" : dom.from_email} · Cap ${count(dom.daily_cap)}/day`,
+        "studio-domain-meta");
+      const checksWrap = node("div", undefined, "studio-dns-checks");
+      const checkLabels = [["ses_verified", "SES"], ["dkim", "DKIM"], ["spf", "SPF"], ["dmarc", "DMARC"]];
+      for (const [k, lbl] of checkLabels) {
+        const ok = Boolean(dom.checks?.[k] || dom.status === "demo");
+        checksWrap.append(node("span", (ok ? "✓ " : "○ ") + lbl, "studio-dns-pill" + (ok ? " is-ok" : "")));
+      }
+      card.append(top, fromLine, checksWrap);
+      card.onclick = () => {
+        selectedDomainId = dom.id;
+        clearQuote();
+        renderDomainCards();
+        sync();
+      };
+      return card;
+    }));
+  }
+
+  function renderDomainManager() {
+    const container = $("#domain-manager-list");
+    if (!domains.length) {
+      container.replaceChildren(node("p", "No domains connected yet. Add one above to generate your DNS records.", "studio-muted"));
+      return;
+    }
+    container.replaceChildren(...domains.map(dom => {
+      const card = node("div", undefined, "studio-domain-entry");
+      const head = node("div", undefined, "studio-card-head");
+      const titleWrap = node("div");
+      titleWrap.append(
+        node("strong", dom.domain + (dom.is_default ? " (Default)" : "")),
+        node("div", `From: ${dom.from_name ? dom.from_name + " <" + dom.from_email + ">" : dom.from_email} · Cap: ${count(dom.daily_cap)}/day`, "studio-domain-meta"),
+      );
+      const actions = node("div", undefined, "studio-head-actions");
+      const verifyBtn = node("button", "Check DNS & SES", "secondary");
+      verifyBtn.type = "button";
+      verifyBtn.onclick = async () => {
+        verifyBtn.disabled = true;
+        verifyBtn.textContent = "Checking…";
+        showDomainNotice();
+        try {
+          const res = await api(base + "/domains/verify", {id: dom.id});
+          domains = res.domains;
+          renderDomainCards();
+          renderDomainManager();
+          showDomainNotice(res.domain.detail || "Domain status updated.", !res.domain.ready);
+          sync();
+        } catch (err) {
+          showDomainNotice(err.message, true);
+        } finally {
+          verifyBtn.disabled = false;
+          verifyBtn.textContent = "Check DNS & SES";
+        }
+      };
+      const delBtn = node("button", "Remove", "secondary danger-text");
+      delBtn.type = "button";
+      delBtn.onclick = async () => {
+        try {
+          const res = await api(base + "/domains/delete", {id: dom.id});
+          domains = res.domains;
+          renderDomainCards();
+          renderDomainManager();
+          showDomainNotice("Domain removed.");
+          sync();
+        } catch (err) {
+          showDomainNotice(err.message, true);
+        }
+      };
+      actions.append(verifyBtn, delBtn);
+      head.append(titleWrap, actions);
+
+      const note = node("p", dom.detail || "Publish the DNS records below in your domain provider, then click Check DNS & SES.", "studio-muted");
+      note.style.margin = "0";
+      note.style.fontSize = ".8rem";
+
+      const tblWrap = node("div", undefined, "table-wrap");
+      const tbl = node("table", undefined, "studio-dns-table");
+      tbl.innerHTML = "<thead><tr><th>Record</th><th>Type</th><th>Host / Name</th><th>Value</th><th></th></tr></thead>";
+      const tb = node("tbody");
+      for (const rec of (dom.dns_records || [])) {
+        const tr = node("tr");
+        const hostTd = node("td");
+        hostTd.append(node("code", rec.host));
+        const valTd = node("td");
+        valTd.append(node("code", rec.value));
+        const copyTd = node("td");
+        const copyBtn = node("button", "Copy", "studio-mini-btn");
+        copyBtn.type = "button";
+        copyBtn.onclick = () => {
+          navigator.clipboard?.writeText(rec.value).then(() => {
+            copyBtn.textContent = "Copied";
+            setTimeout(() => { copyBtn.textContent = "Copy"; }, 1400);
+          });
+        };
+        copyTd.append(copyBtn);
+        tr.append(node("td", rec.purpose), node("td", rec.type), hostTd, valTd, copyTd);
+        tb.append(tr);
+      }
+      tbl.append(tb);
+      tblWrap.append(tbl);
+      card.append(head, note, tblWrap);
+      return card;
+    }));
+  }
+
+  function openDomainModal() {
+    showDomainNotice();
+    renderDomainManager();
+    if (!domainDialog.open) domainDialog.showModal();
+  }
+
+  function relabelSteps() {
+    [...steps.children].forEach((step, index) => {
+      $(".studio-step-label", step).textContent = `Follow-up ${index + 1}`;
+      $(".studio-node-dot", step).textContent = String(index + 2);
+    });
+  }
+
+  function addStep(values = {}) {
+    if (steps.childElementCount >= 5) return null;
+    const last = steps.lastElementChild;
+    const prevHours = last ? Number($('[data-step-hours]', last).value) : 0;
+    const initialHours = values.hours ?? Math.min(prevHours + 72, 1440);
+
+    const card = node("div", undefined, "studio-step-card");
+    const top = node("div", undefined, "studio-step-top");
+    const title = node("div", undefined, "studio-step-title");
+    title.append(node("span", String(steps.childElementCount + 2), "studio-node-dot"), node("span", "Follow-up", "studio-step-label"));
+
+    const removeBtn = node("button", "Remove", "secondary danger-text");
+    removeBtn.type = "button";
+    removeBtn.onclick = () => {
+      card.remove();
+      relabelSteps();
+      invalidateDelivery();
+    };
+    top.append(title, removeBtn);
+
+    const delayBar = node("div", undefined, "studio-delay-bar");
+    delayBar.append(document.createTextNode("Send after:"));
+    const hoursInput = node("input");
+    hoursInput.type = "number";
+    hoursInput.min = "1";
+    hoursInput.max = "1440";
+    hoursInput.step = "1";
+    hoursInput.required = true;
+    hoursInput.dataset.stepHours = "1";
+    hoursInput.value = String(initialHours);
+    delayBar.append(hoursInput, document.createTextNode("hours"));
+
+    const presetButtons = [];
+    for (const [days, hrs] of [[1, 24], [3, 72], [5, 120], [7, 168]]) {
+      const pbtn = node("button", `${days}d`, "studio-delay-preset");
+      pbtn.type = "button";
+      pbtn.onclick = () => {
+        const basePrev = card.previousElementSibling ? Number($("[data-step-hours]", card.previousElementSibling).value) : 0;
+        hoursInput.value = String(Math.min(basePrev + hrs, 1440));
+        invalidateDelivery();
+      };
+      presetButtons.push(pbtn);
+      delayBar.append(pbtn);
+    }
+
+    const subjLabel = node("label");
+    subjLabel.append(document.createTextNode("Subject (optional — reuses initial subject if blank)"));
+    const subjInput = node("input");
+    subjInput.maxLength = 130;
+    subjInput.dataset.stepSubject = "1";
+    subjInput.placeholder = "Quick follow-up…";
+    subjInput.value = values.subject || "";
+    subjLabel.append(subjInput);
+
+    const bodyLabel = node("label");
+    bodyLabel.append(document.createTextNode("Follow-up message"));
+    const bodyInput = node("textarea");
+    bodyInput.rows = 4;
+    bodyInput.maxLength = 12000;
+    bodyInput.required = true;
+    bodyInput.dataset.stepBody = "1";
+    bodyInput.placeholder = "Hi {first_name}, wanted to float this back to the top…";
+    bodyInput.value = values.body || "";
+    bodyLabel.append(bodyInput);
+
+    for (const el of [hoursInput, subjInput, bodyInput]) {
+      el.addEventListener("input", invalidateDelivery);
+      el.addEventListener("focus", () => { lastFocusedField = el; });
+    }
+
+    card.append(top, delayBar, subjLabel, bodyLabel);
+    steps.append(card);
+    relabelSteps();
+    invalidateDelivery();
+    return card;
+  }
+
+  function draftPayload() {
+    const payload = {
+      name: message.elements.name.value,
+      subject: message.elements.subject.value,
+      body: message.elements.body.value,
+      steps: [...steps.children].map(item => ({
+        hours: Number($("[data-step-hours]", item).value),
+        subject: $("[data-step-subject]", item).value,
+        body: $("[data-step-body]", item).value,
+      })),
+    };
+    if (abToggle.checked) {
+      payload.ab_enabled = true;
+      payload.variant_b = {
+        subject: message.elements.subject_b.value,
+        body: message.elements.body_b.value,
+      };
+    }
+    return payload;
+  }
+
+  function fillDraft(draft) {
+    if (!draft) return;
+    if (draft.name !== undefined) message.elements.name.value = draft.name;
+    if (draft.subject !== undefined) message.elements.subject.value = draft.subject;
+    if (draft.body !== undefined) message.elements.body.value = draft.body;
+    if (draft.variant_b && (draft.variant_b.subject || draft.variant_b.body)) {
+      abToggle.checked = true;
+      message.elements.subject_b.value = draft.variant_b.subject || "";
+      message.elements.body_b.value = draft.variant_b.body || "";
+    }
+    steps.replaceChildren();
+    (draft.steps || []).forEach(addStep);
+  }
+
   function updateCatalog(data) {
     catalog = data;
-    const prior = choice.value;
-    const options = [new Option("Choose a list or saved segment", "")];
-    for (const [kind, label] of [["list", "Customer lists"], ["segment", "Saved segments"]]) {
-      const entries = data.audiences.filter(item => item.kind === kind);
-      if (!entries.length) continue;
-      const group = node("optgroup");
-      group.label = label;
-      for (const entry of entries) group.append(new Option(entry.name, entry.key));
-      options.push(group);
+    domains = data.domains || [];
+    if (!selectedDomainId && domains.length) {
+      selectedDomainId = (domains.find(d => d.is_default) || domains[0]).id;
     }
-    choice.replaceChildren(...options);
-    choice.value = data.audiences.some(item => item.key === prior) ? prior : "";
-    if (selected && selected !== choice.value && !scheduled) {
-      selected = "";
-      approved = false;
-      clearQuote();
-    }
-    $("#assistant-connection").textContent = data.demo ? "Demo · Simulated sends" :
-      data.claude ? "Claude connected" : "Add ANTHROPIC_API_KEY in server settings";
-    $("#assistant-connection").dataset.ready = String(data.demo || data.claude);
-    const example = data.audiences[0];
+    populateFilterControls();
+    renderFilterChips();
+    renderDomainCards();
+
+    const conn = $("#assistant-connection");
+    conn.textContent = data.demo ? "Demo · Simulated sends" :
+      data.claude ? "Claude connected" : "Add ANTHROPIC_API_KEY";
+    conn.dataset.ready = String(data.demo || data.claude);
+
+    const firstList = data.lists[0]?.name || "GD Enhanced Prospect";
     const suggestions = [
-      ["Introduce an offer", `Email ${example ? "“" + example.name + "”" : "our customer list"} about a free website audit. Ask them to reply if they want one.`],
-      ["Write a follow-up", `Invite ${example ? "“" + example.name + "”" : "our customers"} to a 15-minute intro call. Ask them to reply with a time and add one follow-up.`],
+      ["Oklahoma from list", `From the list "${firstList}", pull all emails in Oklahoma and build a campaign around that.`],
+      ["A/B test + follow-up", `Pull prospects from "${firstList}" and create an A/B tested email campaign with 1 follow-up.`],
+      ["Uncalled verified", `Pull uncalled prospects with verified emails from "${firstList}" and draft a short intro.`],
     ];
     $("#assistant-examples").replaceChildren(...suggestions.map(([label, prompt]) => {
       const button = node("button", label, "secondary");
@@ -125,172 +751,376 @@
   function loadCatalog(page) {
     if (page !== "campaigns" || location.hash !== "#campaigns/assistant" || catalogRequest) return;
     catalogRequest = api(endpoint).then(updateCatalog).catch(error => {
-      $("#assistant-connection").textContent = "Could not load CRM audiences";
+      $("#assistant-connection").textContent = "Could not load CRM";
       showError(error.message);
     }).finally(() => { catalogRequest = null; });
-  }
-
-  function clearQuote() {
-    quote = null;
-    confirm.checked = false;
-  }
-
-  function editMessage() {
-    approved = false;
-    clearQuote();
-    sync();
-  }
-
-  function relabelSteps() {
-    [...steps.children].forEach((step, index) => {
-      $("legend", step).textContent = "Follow-up " + (index + 1);
-    });
-  }
-
-  function addStep(values) {
-    const element = $("#bulk-step-template").content.firstElementChild.cloneNode(true);
-    const last = steps.lastElementChild;
-    const previous = last ? Number($('[data-bulk-step="hours"]', last).value) : 0;
-    $('[data-bulk-step="hours"]', element).value = values?.hours ?? Math.min(previous + 72, 1440);
-    $('[data-bulk-step="subject"]', element).value = values?.subject || "";
-    $('[data-bulk-step="body"]', element).value = values?.body || "";
-    $("[data-remove]", element).onclick = () => {
-      element.remove();
-      relabelSteps();
-      editMessage();
-      $("#assistant-add-step").focus();
-    };
-    steps.append(element);
-    relabelSteps();
-    return element;
-  }
-
-  function draftPayload() {
-    return {
-      name: message.elements.name.value, subject: message.elements.subject.value,
-      body: message.elements.body.value,
-      steps: [...steps.children].map(item => ({
-        hours: Number($('[data-bulk-step="hours"]', item).value),
-        subject: $('[data-bulk-step="subject"]', item).value,
-        body: $('[data-bulk-step="body"]', item).value,
-      })),
-    };
-  }
-
-  function fillDraft(draft) {
-    for (const key of ["name", "subject", "body"]) message.elements[key].value = draft[key];
-    steps.replaceChildren();
-    draft.steps.forEach(addStep);
-    hasDraft = true;
   }
 
   function applyPlan(result, prompt) {
     prompts.push(prompt);
     if (prompts.length > 2) prompts.shift();
-    prepared = true;
-    selected = "";
-    approved = false;
+    workspaceOpen = true;
     clearQuote();
+
+    if (result.criteria) {
+      audienceMode = "criteria";
+      criteria = cloneCriteria(result.criteria);
+      segmentId = 0;
+      populateFilterControls();
+      for (const btn of $$("[data-aud-mode]")) {
+        btn.setAttribute("aria-pressed", String(btn.dataset.audMode === "criteria"));
+      }
+      $("#assistant-segment-picker").hidden = true;
+      $("#assistant-filter-panel").hidden = false;
+      renderFilterChips();
+      audienceConfirmed = true;
+    } else if (result.audience) {
+      const [kind, rawId] = result.audience.key.split(":");
+      if (kind === "segment") {
+        audienceMode = "segment";
+        segmentId = Number(rawId);
+        criteria = emptyCriteria();
+        populateFilterControls();
+        for (const btn of $$("[data-aud-mode]")) {
+          btn.setAttribute("aria-pressed", String(btn.dataset.audMode === "segment"));
+        }
+        $("#assistant-segment-picker").hidden = false;
+        $("#assistant-filter-panel").hidden = true;
+      } else {
+        audienceMode = "criteria";
+        criteria = {...emptyCriteria(), list_id: Number(rawId)};
+        segmentId = 0;
+        populateFilterControls();
+        for (const btn of $$("[data-aud-mode]")) {
+          btn.setAttribute("aria-pressed", String(btn.dataset.audMode === "criteria"));
+        }
+        $("#assistant-segment-picker").hidden = true;
+        $("#assistant-filter-panel").hidden = false;
+        renderFilterChips();
+      }
+      audienceConfirmed = true;
+    }
+
+    if (result.preview) renderAudiencePreview(result.preview);
+    else refreshAudiencePreview(true);
+
     if (result.draft) fillDraft(result.draft);
-    const match = result.audience && catalog.audiences.find(item => item.key === result.audience.key);
-    const prior = choice.value;
-    choice.value = match?.key || (result.question ? prior : "");
-    $("#assistant-match-note").textContent = match ? "Matched to “" + match.name + "”. Confirm it or choose a different audience." :
-      !catalog.audiences.length ? "Import a customer list or save a segment from Prospects to continue." :
-      result.matches.length ? "Choose the list or segment you meant from the CRM." : "Choose a customer list or saved segment.";
-    $("#assistant-reply").textContent = result.question || (match ?
-      "I prepared an email for “" + match.name + "”. Check the audience, then review the message." :
-      "I prepared the email. Which customer list or saved segment should receive it?");
-    $("#assistant-last-request").textContent = prompt;
+
+    $("#assistant-last-request").textContent = `“${prompt}”`;
+    $("#assistant-reply").textContent = result.question || result.summary || (
+      result.preview
+        ? `Pulled ${count(result.preview.eligible)} eligible emails (${result.preview.label}). Edit your email, toggle A/B testing, or refine filters below.`
+        : "Workspace opened. Pick your list or filters below, then compose and A/B test your email."
+    );
     $("#assistant-conversation").hidden = false;
     request.value = "";
-    request.placeholder = result.question ? "Answer Claude’s question…" : "Make the email shorter, add a follow-up, or change the audience…";
+    request.placeholder = "Refine filters (e.g. “also include Texas”), rewrite Variant A, or add a follow-up…";
     sync();
   }
 
-  $("#assistant-prompt").addEventListener("submit", event => {
-    event.preventDefault();
-    const prompt = request.value.trim();
-    if (!prompt || scheduled) return;
-    void runStep("plan", async () => {
-      const payload = {prompt, context: prompts.join("\n").slice(-4400), audience: choice.value};
-      if (hasDraft && message.checkValidity()) payload.draft = draftPayload();
-      const result = await api(endpoint, payload);
-      applyPlan(result, prompt);
-    }).then(() => {
-      if ($("#assistant-error").hidden && !$("#campaign-assistant").hidden && prepared) {
-        if ($("#assistant-reply").textContent && request.placeholder.startsWith("Answer")) request.focus();
-        else $("#assistant-audience-title").focus();
-      }
-    });
-  });
-  request.addEventListener("keydown", event => {
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
-      event.preventDefault();
-      request.form.requestSubmit(plan);
-    }
-  });
-  choice.addEventListener("change", () => {
-    selected = "";
-    editMessage();
-  });
-  $("#assistant-use-audience").addEventListener("click", () => {
-    selected = choice.value;
-    sync();
-    if (hasDraft) $("#assistant-message-title").focus();
-    else request.focus();
-  });
-  message.addEventListener("input", editMessage);
-  $("#assistant-add-step").addEventListener("click", () => {
-    const element = addStep();
-    editMessage();
-    $("input", element).focus();
-  });
-
-  async function preview() {
-    const audience = selected;
-    const [kind, id] = audience.split(":");
+  async function previewDelivery() {
+    const aud = audiencePayload();
+    if (!aud) throw new Error("Choose a list, saved segment, or prospect filter in Step 1 first.");
     const starts = timing.elements.starts.value;
-    const draft = {...draftPayload(), [kind + "_id"]: Number(id), starts: starts ? new Date(starts).toISOString() : ""};
+    const dom = selectedDomain();
+    const draft = {
+      ...draftPayload(),
+      ...aud,
+      domain_id: dom ? dom.id : 0,
+      starts: starts ? new Date(starts).toISOString() : "",
+    };
     const result = await api(base + "/preview", draft);
-    if (audience !== selected || !approved) return;
+    const abText = result.ab_enabled
+      ? `50/50 · A: ${count(result.variant_split.a)} · B: ${count(result.variant_split.b)}`
+      : "Single version";
+    const domLabel = result.sender
+      ? `${result.sender.from_email} (${result.sender.status})`
+      : (catalog?.demo ? "demo@example.test" : "Default SES sender");
     const facts = [
-      ["Eligible recipients", count(result.eligible)], ["Excluded email contacts", count(result.excluded)],
-      ["Estimated sends", count(result.planned)], ["Estimated SES cost", money.format(result.price_usd)],
+      ["Eligible recipients", count(result.eligible)],
+      ["Excluded email contacts", count(result.excluded)],
+      ["A/B split", abText],
+      ["Total planned sends", count(result.planned)],
+      ["Estimated SES cost", money.format(result.price_usd)],
+      ["Sending domain", domLabel],
       ["24-hour sending cap", result.daily_cap ? count(result.daily_cap) : "Unavailable"],
-      ["Earliest send", starts ? new Date(result.starts * 1000).toLocaleString() : "After scheduling"],
+      ["Earliest send", starts ? new Date(result.starts * 1000).toLocaleString() : "Right after launch"],
     ];
     $("#assistant-facts").replaceChildren(...facts.map(([name, value]) => {
       const item = node("div");
       item.append(node("dt", name), node("dd", value));
       return item;
     }));
-    $("#assistant-delivery").textContent = !result.eligible ? "This audience has no eligible email contacts." :
-      !result.ready ? result.detail : catalog.demo ? "Demo sends are simulated." : "";
-    $("#assistant-delivery").hidden = !$("#assistant-delivery").textContent;
+    const deliveryMsg = !result.eligible
+      ? "This audience currently has 0 eligible opted-in email contacts."
+      : !result.ready
+        ? result.detail
+        : catalog.demo
+          ? "Demo mode: sends are simulated cleanly without contacting recipients."
+          : "All checks passed. Ready to schedule.";
+    $("#assistant-delivery").textContent = deliveryMsg;
+    $("#assistant-delivery").hidden = !deliveryMsg;
     $("#assistant-delivery").dataset.error = String(!result.ready || !result.eligible);
     quote = {...result, draft};
   }
 
-  function reviewDelivery() {
+  function triggerDeliveryReview() {
     clearQuote();
-    void runStep("preview", preview).then(() => {
-      if (!$("#campaign-assistant").hidden && $("#assistant-error").hidden) {
-        if (quote) $("#assistant-quote").focus();
-        else if (approved) $("#assistant-timing-title").focus();
+    void runStep("preview", previewDelivery).then(() => {
+      if (!$("#campaign-assistant").hidden && $("#assistant-error").hidden && quote) {
+        $("#assistant-quote").focus();
       }
     });
   }
 
+  // Event wiring: Hero & Prompt
+  $("#assistant-prompt").addEventListener("submit", event => {
+    event.preventDefault();
+    const prompt = request.value.trim();
+    if (!prompt || scheduled) return;
+    void runStep("plan", async () => {
+      const payload = {prompt, context: prompts.join("\n").slice(-4400)};
+      if (audienceMode === "segment" && segmentId) payload.audience = "segment:" + segmentId;
+      else if (criteria.list_id && !Object.keys(criteria.filters).length) payload.audience = "list:" + criteria.list_id;
+      if (message.elements.name.value.trim() && message.elements.subject.value.trim() && message.elements.body.value.trim()) {
+        payload.draft = draftPayload();
+      }
+      const result = await api(endpoint, payload);
+      applyPlan(result, prompt);
+    }).then(() => {
+      if ($("#assistant-error").hidden && workspaceOpen) {
+        $("#assistant-audience-title").focus();
+      }
+    });
+  });
+
+  request.addEventListener("keydown", event => {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      request.form.requestSubmit(plan);
+    }
+  });
+
+  $("#assistant-manual").addEventListener("click", () => {
+    workspaceOpen = true;
+    showError();
+    sync();
+    $("#assistant-audience-title").focus();
+  });
+
+  // Event wiring: Audience filters
+  for (const btn of $$("[data-aud-mode]")) {
+    btn.addEventListener("click", () => setAudienceMode(btn.dataset.audMode));
+  }
+  $("#assistant-segment-select").addEventListener("change", e => {
+    segmentId = Number(e.target.value || 0);
+    onAudienceChanged(true);
+  });
+  $("#af-list").addEventListener("change", e => {
+    criteria.list_id = Number(e.target.value || 0);
+    onAudienceChanged(true);
+  });
+  const bindMultiFacet = (selector, key) => {
+    $(selector).addEventListener("change", e => {
+      const val = e.target.value;
+      if (!val) return;
+      criteria.filters[key] = criteria.filters[key] || [];
+      if (!criteria.filters[key].includes(val)) criteria.filters[key].push(val);
+      e.target.value = "";
+      onAudienceChanged(true);
+    });
+  };
+  bindMultiFacet("#af-region", "region");
+  bindMultiFacet("#af-niche", "niche");
+  bindMultiFacet("#af-verification", "email_verification");
+  bindMultiFacet("#af-outreach", "outreach_status");
+  bindMultiFacet("#af-owner", "owner");
+
+  $("#af-stage").addEventListener("change", e => { criteria.stage = e.target.value; onAudienceChanged(true); });
+  $("#af-called").addEventListener("change", e => { criteria.called = e.target.value; onAudienceChanged(true); });
+  $("#af-q").addEventListener("input", e => { criteria.q = e.target.value; onAudienceChanged(false); });
+
+  $("#assistant-save-segment").addEventListener("click", () => {
+    const suggested = audiencePreview?.label || "Custom audience";
+    const name = window.prompt("Save this dynamic filter as a reusable segment:", suggested);
+    if (!name || !name.trim()) return;
+    void runStep("save-segment", async () => {
+      await api("/api/segments", {name: name.trim(), criteria: cloneCriteria(criteria)});
+      const fresh = await api(endpoint);
+      updateCatalog(fresh);
+      document.dispatchEvent(new CustomEvent("gd:segments-updated"));
+    });
+  });
+
+  $("#assistant-use-audience").addEventListener("click", () => {
+    audienceConfirmed = true;
+    if (!message.elements.name.value.trim() && audiencePreview?.label) {
+      message.elements.name.value = (audiencePreview.label + " campaign").slice(0, 100);
+    }
+    sync();
+    $("#assistant-message-title").scrollIntoView({behavior: "smooth", block: "start"});
+    $("#assistant-message-title").focus();
+  });
+
+  // Event wiring: Email Studio & A/B Lab
+  abToggle.addEventListener("change", () => {
+    if (!abToggle.checked) {
+      activeVariantTab = "A";
+      previewVariant = "A";
+    }
+    invalidateDelivery();
+  });
+  for (const tab of $$("[data-variant-tab]")) {
+    tab.addEventListener("click", () => {
+      activeVariantTab = tab.dataset.variantTab;
+      previewVariant = activeVariantTab;
+      sync();
+    });
+  }
+  for (const input of [message.elements.name, message.elements.subject, message.elements.body,
+    message.elements.subject_b, message.elements.body_b]) {
+    input.addEventListener("input", invalidateDelivery);
+    input.addEventListener("focus", () => { lastFocusedField = input; });
+  }
+  for (const chip of $$("[data-insert-token]")) {
+    chip.addEventListener("click", () => {
+      const fallback = (abToggle.checked && activeVariantTab === "B") ? message.elements.body_b : message.elements.body;
+      const target = (lastFocusedField && message.contains(lastFocusedField)) ? lastFocusedField : fallback;
+      const token = chip.dataset.insertToken;
+      const start = target.selectionStart ?? target.value.length;
+      const end = target.selectionEnd ?? target.value.length;
+      target.value = target.value.slice(0, start) + token + target.value.slice(end);
+      target.focus();
+      target.setSelectionRange(start + token.length, start + token.length);
+      invalidateDelivery();
+    });
+  }
+
+  $("#assistant-gen-b").addEventListener("click", () => {
+    void runStep("variant_b", async () => {
+      const res = await api(endpoint, {
+        mode: "variant_b",
+        subject: message.elements.subject.value,
+        body: message.elements.body.value,
+      });
+      abToggle.checked = true;
+      message.elements.subject_b.value = res.variant_b.subject || "";
+      message.elements.body_b.value = res.variant_b.body || "";
+      activeVariantTab = "B";
+      previewVariant = "B";
+      invalidateDelivery();
+    });
+  });
+
+  $("#preview-var-toggle").addEventListener("click", () => {
+    previewVariant = previewVariant === "A" ? "B" : "A";
+    sync();
+  });
+  $("#preview-prev").addEventListener("click", () => {
+    const n = audiencePreview?.samples?.length || 0;
+    if (!n) return;
+    previewIndex = (previewIndex - 1 + n) % n;
+    renderInboxPreview();
+  });
+  $("#preview-next").addEventListener("click", () => {
+    const n = audiencePreview?.samples?.length || 0;
+    if (!n) return;
+    previewIndex = (previewIndex + 1) % n;
+    renderInboxPreview();
+  });
+
   message.addEventListener("submit", event => {
     event.preventDefault();
-    approved = true;
-    reviewDelivery();
+    if (!message.elements.name.value.trim() || !message.elements.subject.value.trim() || !message.elements.body.value.trim()) {
+      showError("Enter a campaign name, subject line, and email body before continuing.");
+      return;
+    }
+    if (abToggle.checked && !message.elements.subject_b.value.trim() && !message.elements.body_b.value.trim()) {
+      showError("Enter an alternate subject or message for Variant B (or click Generate Variant B, or turn A/B testing off).");
+      activeVariantTab = "B";
+      sync();
+      return;
+    }
+    showError();
+    messageConfirmed = true;
+    sync();
+    $("#assistant-followups-title").scrollIntoView({behavior: "smooth", block: "start"});
+    $("#assistant-followups-title").focus();
   });
-  timing.addEventListener("input", () => { clearQuote(); sync(); });
+
+  // Event wiring: Follow-ups
+  $("#assistant-add-step").addEventListener("click", () => {
+    const card = addStep();
+    if (card) $("[data-step-subject]", card).focus();
+  });
+  $("#assistant-ai-step").addEventListener("click", () => {
+    void runStep("followup", async () => {
+      const res = await api(endpoint, {
+        mode: "followup",
+        subject: message.elements.subject.value,
+        body: message.elements.body.value,
+        step_index: steps.childElementCount,
+      });
+      addStep(res.step);
+    });
+  });
+  $("#assistant-to-launch").addEventListener("click", () => {
+    followupsConfirmed = true;
+    sync();
+    $("#assistant-timing-title").scrollIntoView({behavior: "smooth", block: "start"});
+    triggerDeliveryReview();
+  });
+
+  // Event wiring: Domain Setup & Launch
+  $("#assistant-domains-open").addEventListener("click", openDomainModal);
+  $("#assistant-add-domain-inline").addEventListener("click", openDomainModal);
+  domainForm.elements.domain.addEventListener("input", () => {
+    const d = domainForm.elements.domain.value.trim().toLowerCase();
+    if (d && !domainForm.elements.mail_from.value.trim()) {
+      domainForm.elements.mail_from.placeholder = "mail." + d;
+    }
+    if (d && !domainForm.elements.from_email.value.trim()) {
+      domainForm.elements.from_email.placeholder = "hello@" + d;
+    }
+  });
+  domainForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    const btn = $("#domain-save-btn");
+    btn.disabled = true;
+    btn.textContent = "Saving…";
+    showDomainNotice();
+    try {
+      const res = await api(base + "/domains/save", {
+        domain: domainForm.elements.domain.value,
+        from_email: domainForm.elements.from_email.value,
+        from_name: domainForm.elements.from_name.value,
+        reply_to: domainForm.elements.reply_to.value,
+        mail_from: domainForm.elements.mail_from.value,
+        daily_cap: Number(domainForm.elements.daily_cap.value || 100),
+        is_default: domainForm.elements.is_default.checked,
+      });
+      domains = res.domains;
+      selectedDomainId = res.domain.id;
+      domainForm.reset();
+      domainForm.elements.daily_cap.value = "100";
+      domainForm.elements.is_default.checked = true;
+      renderDomainCards();
+      renderDomainManager();
+      showDomainNotice(res.domain.detail || `Saved ${res.domain.domain}. Publish the DNS records below and click Check DNS & SES.`);
+      clearQuote();
+      sync();
+    } catch (err) {
+      showDomainNotice(err.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Save & generate DNS records";
+    }
+  });
+
+  timing.addEventListener("input", invalidateDelivery);
   timing.addEventListener("submit", event => {
     event.preventDefault();
-    reviewDelivery();
+    triggerDeliveryReview();
   });
   confirm.addEventListener("change", sync);
   send.addEventListener("click", () => {
@@ -302,29 +1132,63 @@
         ...draft, eligible, audience_key, daily_cap, confirmed: true, request_id: requestId,
       });
       scheduled = result.id;
-      $("#assistant-success-summary").textContent = draft.name + " · " +
-        count(eligible) + (eligible === 1 ? " eligible recipient" : " eligible recipients");
+      const dom = selectedDomain();
+      const abTag = draft.ab_enabled ? " · A/B 50/50" : "";
+      const domTag = dom ? ` · From ${dom.from_email}` : "";
+      $("#assistant-success-summary").textContent =
+        `${draft.name} · ${count(eligible)} eligible recipient${eligible === 1 ? "" : "s"}${abTag}${domTag}`;
     }).then(() => {
       if (scheduled && !$("#campaign-assistant").hidden) $("#assistant-success-title").focus();
     });
   });
+
   $("#assistant-report").addEventListener("click", () => {
     document.dispatchEvent(new CustomEvent("gd:bulk-report", {detail: scheduled}));
   });
   $("#assistant-new").addEventListener("click", () => {
-    scheduled = requestId = undefined;
+    scheduled = requestId = null;
     prompts.length = 0;
-    selected = choice.value = "";
-    prepared = approved = hasDraft = false;
+    workspaceOpen = false;
+    audienceMode = "criteria";
+    segmentId = 0;
+    criteria = emptyCriteria();
+    audiencePreview = null;
+    audienceConfirmed = messageConfirmed = followupsConfirmed = false;
+    abToggle.checked = false;
+    activeVariantTab = previewVariant = "A";
     message.reset();
     timing.reset();
     steps.replaceChildren();
     clearQuote();
+    populateFilterControls();
+    renderFilterChips();
     $("#assistant-conversation").hidden = true;
-    request.placeholder = "Email our Dallas dental list about a free website audit. Ask people to reply if they want one.";
+    request.placeholder = "From the list GD Enhanced Prospect, pull all emails in Oklahoma and build a campaign around that.";
     sync();
     request.focus();
   });
+
+  // Rail quick-jump buttons
+  for (const btn of $$("[data-jump]")) {
+    btn.addEventListener("click", () => {
+      if (!workspaceOpen || scheduled) {
+        workspaceOpen = true;
+        sync();
+      }
+      const map = {
+        audience: "#assistant-audience-title",
+        message: "#assistant-message-title",
+        followups: "#assistant-followups-title",
+        delivery: "#assistant-timing-title",
+      };
+      const target = $(map[btn.dataset.jump]);
+      if (target) {
+        target.scrollIntoView({behavior: "smooth", block: "start"});
+        target.focus();
+      }
+    });
+  }
+
   document.addEventListener("gd:navigate", event => loadCatalog(event.detail));
   document.addEventListener("gd:segments-updated", () => loadCatalog("campaigns"));
 })();

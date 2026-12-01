@@ -374,6 +374,11 @@ CREATE TABLE IF NOT EXISTS bulk_runs (
     name TEXT NOT NULL,
     audience TEXT NOT NULL,
     messages TEXT NOT NULL,
+    variant_b TEXT NOT NULL DEFAULT '{}',
+    sender_domain TEXT NOT NULL DEFAULT '',
+    from_email TEXT NOT NULL DEFAULT '',
+    from_name TEXT NOT NULL DEFAULT '',
+    reply_to TEXT NOT NULL DEFAULT '',
     starts INTEGER NOT NULL,
     created INTEGER NOT NULL,
     eligible INTEGER NOT NULL,
@@ -392,6 +397,7 @@ CREATE TABLE IF NOT EXISTS bulk_members (
     step INTEGER NOT NULL DEFAULT 0,
     state TEXT NOT NULL DEFAULT 'queued',
     tries INTEGER NOT NULL DEFAULT 0,
+    variant TEXT NOT NULL DEFAULT 'A',
     PRIMARY KEY(run_id,contact_id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS bulk_member_queue ON bulk_members(run_id,due,batch,contact_id) WHERE state='queued';
@@ -405,7 +411,8 @@ CREATE TABLE IF NOT EXISTS bulk_attempts (
     status TEXT NOT NULL,
     provider_id TEXT,
     delivery TEXT NOT NULL DEFAULT '',
-    detail TEXT NOT NULL DEFAULT ''
+    detail TEXT NOT NULL DEFAULT '',
+    variant TEXT NOT NULL DEFAULT 'A'
 );
 CREATE UNIQUE INDEX IF NOT EXISTS bulk_provider_id ON bulk_attempts(provider_id) WHERE provider_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS bulk_attempt_leases ON bulk_attempts(tried) WHERE status='sending';
@@ -418,4 +425,20 @@ CREATE TABLE IF NOT EXISTS bulk_state (
     id INTEGER PRIMARY KEY CHECK(id=1),
     next_send_ms INTEGER NOT NULL DEFAULT 0,
     unsubscribe_key TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bulk_domains (
+    id INTEGER PRIMARY KEY,
+    domain TEXT NOT NULL COLLATE NOCASE UNIQUE,
+    from_name TEXT NOT NULL DEFAULT '',
+    from_email TEXT NOT NULL,
+    reply_to TEXT NOT NULL DEFAULT '',
+    mail_from TEXT NOT NULL DEFAULT '',
+    daily_cap INTEGER NOT NULL DEFAULT 100,
+    status TEXT NOT NULL DEFAULT 'pending',
+    dkim_tokens TEXT NOT NULL DEFAULT '[]',
+    checks_json TEXT NOT NULL DEFAULT '{}',
+    detail TEXT NOT NULL DEFAULT '',
+    is_default INTEGER NOT NULL DEFAULT 0,
+    created INTEGER NOT NULL,
+    updated INTEGER NOT NULL
 );

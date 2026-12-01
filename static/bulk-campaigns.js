@@ -193,8 +193,9 @@
     report = data;
     showConnection(data.sender_status);
     $("#bulk-report-name").textContent = data.name;
-    $("#bulk-report-state").textContent = phase(data) + " · " +
-      (data.audience.list_name || data.audience.segment_name || "Audience");
+    const audienceLabel = data.audience.label || data.audience.list_name || data.audience.segment_name || "Audience";
+    const senderLabel = data.from_email ? " · From " + data.from_email : "";
+    $("#bulk-report-state").textContent = phase(data) + " · " + audienceLabel + senderLabel;
     const progress = $("#bulk-progress");
     progress.max = data.eligible;
     progress.value = data.finished;
@@ -203,6 +204,21 @@
       ["Delivered", data.sender_status.demo ? "Simulated" : count(data.delivered)],
       ["Issues", count(data.issues)], ["Skipped messages", count(data.skipped)],
     ]);
+    const variantSection = $("#bulk-report-variants");
+    if (variantSection) {
+      const variants = data.variants || [];
+      variantSection.hidden = !variants.length;
+      if (variants.length) {
+        rows("bulk-variant-rows", variants.map(v => [
+          "Variant " + v.variant,
+          v.subject || "—",
+          count(v.recipients),
+          count(v.accepted),
+          data.sender_status.demo ? "Simulated" : count(v.delivered),
+          count(v.issues),
+        ]), 6, "No variant activity yet.");
+      }
+    }
     const active = ["scheduled", "paused"].includes(data.status);
     $("#bulk-pause").hidden = !active;
     $("#bulk-pause").textContent = data.status === "paused" ? "Resume" : "Pause";
@@ -213,7 +229,8 @@
       "No batches on this page.");
     rows("bulk-activity", data.activity.map(item => {
       const label = statusName(item.delivery || item.status);
-      return [item.address, count(item.batch), item.step ? "Follow-up " + item.step : "Initial email",
+      const stepLabel = item.step ? "Follow-up " + item.step : (data.variants?.length ? "Initial (" + (item.variant || "A") + ")" : "Initial email");
+      return [item.address, count(item.batch), stepLabel,
         item.detail ? label + " · " + item.detail : label, date(item.tried)];
     }), 5, "No send activity yet.");
   }

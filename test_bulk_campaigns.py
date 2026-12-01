@@ -241,6 +241,123 @@ class BulkCampaignTest(unittest.TestCase):
         self.assertIsNone(result["audience"])
         self.assertEqual({item["kind"] for item in result["matches"]}, {"list", "segment"})
 
+    def test_assistant_pulls_oklahoma_emails_from_specific_list_and_schedules_ab_with_followups(self):
+        self.desk.import_csv({
+            "list_name": "GD Enhanced Prospect",
+            "confirm_consent": True,
+            "csv": (
+                "first_name,company,email,city,state,country,niche,email_opt_in,consent_source,consent_at\n"
+                "Ava,Sooner Dental,ava@sooner.test,Tulsa,Oklahoma,United States,Dentists & Dental Practices,yes,form,2025-01-01T00:00:00Z\n"
+                "Ben,OKC Legal,ben@okc.test,Oklahoma City,Oklahoma,United States,Law Firms & Attorneys,yes,form,2025-01-01T00:00:00Z\n"
+                "Cal,Norman Clinic,cal@norman.test,Norman,Oklahoma,United States,Medical Practices & Clinics,no,,\n"
+                "Dan,Dallas Dental,dan@dallas.test,Dallas,Texas,United States,Dentists & Dental Practices,yes,form,2025-01-01T00:00:00Z\n"
+            ),
+        })
+        self.desk.import_csv({
+            "list_name": "Other List",
+            "confirm_consent": True,
+            "csv": (
+                "first_name,company,email,city,state,country,email_opt_in,consent_source,consent_at\n"
+                "Eve,Tulsa Co,eve@other.test,Tulsa,Oklahoma,United States,yes,form,2025-01-01T00:00:00Z\n"
+            ),
+        })
+        result = self.bulk.assist({
+            "prompt": "From the list, GD Enhanced Prospect, pull all emails that are in Oklahoma and build an A/B test campaign with 1 follow-up."
+        })
+        self.assertIsNotNone(result["criteria"])
+        self.assertEqual(result["criteria"]["filters"]["region"], ["US-OK"])
+        self.assertEqual(result["preview"]["total"], 3)
+        self.assertEqual(result["preview"]["eligible"], 2)
+        self.assertEqual(result["preview"]["excluded"], 1)
+        self.assertEqual({s["email"] for s in result["preview"]["samples"]},
+                         {"ava@sooner.test", "ben@okc.test", "cal@norman.test"})
+        self.assertTrue(bool(result["draft"]["variant_b"]))
+        self.assertEqual(len(result["draft"]["steps"]), 1)
+
+        # Schedule the pulled Oklahoma slice with A/B test + follow-up and dispatch both initial emails
+        preview = self.bulk.preview({
+            "name": "OK A/B Test",
+            "subject": "Subject A for {company}",
+            "body": "Body A for {first_name}",
+            "ab_enabled": True,
+            "variant_b": {"subject": "Subject B for {company}", "body": "Body B for {first_name}"},
+            "steps": [{"hours": 48, "subject": "Follow-up", "body": "Checking back in {first_name}"}],
+            "criteria": result["criteria"],
+        })
+        self.assertTrue(preview["ab_enabled"])
+        self.assertEqual(preview["variant_split"], {"a": 1, "b": 1})
+        self.assertEqual(preview["eligible"], 2)
+        self.assertEqual(preview["planned"], 4)
+
+        run_id = self.bulk.schedule({
+            "name": "OK A/B Test",
+            "subject": "Subject A for {company}",
+            "body": "Body A for {first_name}",
+            "ab_enabled": True,
+            "variant_b": {"subject": "Subject B for {company}", "body": "Body B for {first_name}"},
+            "steps": [{"hours": 48, "subject": "Follow-up", "body": "Checking back in {first_name}"}],
+            "criteria": result["criteria"],
+            "request_id": "ok-ab-run",
+            "confirmed": True,
+            "eligible": preview["eligible"],
+            "audience_key": preview["audience_key"],
+            "daily_cap": preview["daily_cap"],
+        })["id"]
+        self.assertTrue(self.bulk.dispatch())
+        self.stamp += 1
+        self.assertTrue(self.bulk.dispatch())
+        subjects = [s[1] for s in self.sender.sent]
+        self.assertTrue(any(s.startswith("Subject A for ") for s in subjects))
+        self.assertTrue(any(s.startswith("Subject B for ") for s in subjects))
+        report = self.bulk.report(run_id)
+        self.assertEqual(len(report["variants"]), 2)
+        self.assertEqual({v["variant"]: v["accepted"] for v in report["variants"]}, {"A": 1, "B": 1})
+
+    def test_sending_domains_save_verify_cap_and_ai_helpers(self):
+        saved = self.bulk.save_domain({
+            "domain": "outreach.gdenhance.com",
+            "from_name": "Josh at GD Enhance",
+            "from_email": "josh@outreach.gdenhance.com",
+            "reply_to": "josh@gdenhance.com",
+            "daily_cap": 75,
+            "is_default": True,
+        })
+        dom = saved["domain"]
+        self.assertEqual(dom["domain"], "outreach.gdenhance.com")
+        self.assertEqual(dom["mail_from"], "mail.outreach.gdenhance.com")
+        self.assertEqual(dom["daily_cap"], 75)
+        self.assertTrue(any(r["type"] == "CNAME" for r in dom["dns_records"]))
+        self.assertTrue(any(r["purpose"] == "DMARC" for r in dom["dns_records"]))
+
+        with self.assertRaises(Invalid):
+            self.bulk.save_domain({
+                "domain": "outreach.gdenhance.com",
+                "from_email": "wrong@otherdomain.com",
+            })
+
+        verified = self.bulk.verify_domain({"id": dom["id"]})
+        self.assertEqual(verified["domain"]["status"], "demo")
+
+        self.members(2)
+        preview = self.bulk.preview({
+            "name": "Domain capped run",
+            "subject": "Hello {company}",
+            "body": "Hi {first_name}",
+            "list_id": 1,
+            "domain_id": dom["id"],
+        })
+        self.assertEqual(preview["daily_cap"], 75)
+        self.assertEqual(preview["sender"]["from_email"], "josh@outreach.gdenhance.com")
+
+        vb = self.bulk.assist({"mode": "variant_b", "subject": "Quick audit", "body": "Hi {first_name}, want a quick audit?"})
+        self.assertIn("subject", vb["variant_b"])
+        self.assertNotEqual(vb["variant_b"]["subject"], "Quick audit")
+        fu = self.bulk.assist({"mode": "followup", "subject": "Quick audit", "body": "Hi {first_name}", "step_index": 0})
+        self.assertEqual(fu["step"]["hours"], 72)
+
+        after_del = self.bulk.delete_domain({"id": dom["id"]})
+        self.assertFalse(any(d["id"] == dom["id"] for d in after_del["domains"]))
+
 
 class SesTransportTest(unittest.TestCase):
     def test_send_passes_one_recipient_configuration_set_and_unsubscribe_headers(self):

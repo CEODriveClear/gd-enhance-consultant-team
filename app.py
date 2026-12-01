@@ -321,6 +321,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.output(200, self.server.bulk_campaigns.runs())
                 elif path == "/api/campaigns/bulk/assistant":
                     self.output(200, self.server.bulk_campaigns.assistant_catalog())
+                elif path == "/api/campaigns/bulk/domains":
+                    self.output(200, self.server.bulk_campaigns.domains())
                 elif (bulk_path := re.fullmatch(r"/api/campaigns/bulk/([0-9]{1,16})", path)):
                     batch = parse_qs(urlsplit(self.path).query, max_num_fields=5).get("batch", ["1"])[0]
                     if not re.fullmatch(r"[1-9][0-9]{0,8}", batch):
@@ -457,8 +459,16 @@ class Handler(BaseHTTPRequestHandler):
                     result = bulk.assist(data) if action == "assistant" else bulk.suggest(data)
                 finally:
                     self.server.campaign_ai_limit.release()
-            elif action in {"preview", "schedule", "control"}:
-                result = {"preview": bulk.preview, "schedule": bulk.schedule, "control": bulk.control}[action](data)
+            elif action in {"preview", "schedule", "control", "audience", "domains/save", "domains/verify", "domains/delete"}:
+                result = {
+                    "preview": bulk.preview,
+                    "schedule": bulk.schedule,
+                    "control": bulk.control,
+                    "audience": bulk.audience_preview,
+                    "domains/save": bulk.save_domain,
+                    "domains/verify": bulk.verify_domain,
+                    "domains/delete": bulk.delete_domain,
+                }[action](data)
             else:
                 raise Rejected(404, "Bulk campaign action not found.")
         elif path.startswith("/api/campaigns/"):
