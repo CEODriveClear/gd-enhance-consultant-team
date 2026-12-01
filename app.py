@@ -39,6 +39,8 @@ STATIC = {
     "/desk.js": ("desk.js", "text/javascript; charset=utf-8"),
     "/campaigns.js": ("campaigns.js", "text/javascript; charset=utf-8"),
     "/bulk-campaigns.js": ("bulk-campaigns.js", "text/javascript; charset=utf-8"),
+    "/campaign-assistant.js": ("campaign-assistant.js", "text/javascript; charset=utf-8"),
+    "/campaign-assistant.css": ("campaign-assistant.css", "text/css; charset=utf-8"),
     "/campaigns.css": ("campaigns.css", "text/css; charset=utf-8"),
     "/segments.js": ("segments.js", "text/javascript; charset=utf-8"),
     "/login.js": ("login.js", "text/javascript; charset=utf-8"),
@@ -317,6 +319,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.output(200, self.server.campaigns.drafts())
                 elif path == "/api/campaigns/bulk":
                     self.output(200, self.server.bulk_campaigns.runs())
+                elif path == "/api/campaigns/bulk/assistant":
+                    self.output(200, self.server.bulk_campaigns.assistant_catalog())
                 elif (bulk_path := re.fullmatch(r"/api/campaigns/bulk/([0-9]{1,16})", path)):
                     batch = parse_qs(urlsplit(self.path).query, max_num_fields=5).get("batch", ["1"])[0]
                     if not re.fullmatch(r"[1-9][0-9]{0,8}", batch):
@@ -446,11 +450,11 @@ class Handler(BaseHTTPRequestHandler):
         elif path.startswith("/api/campaigns/bulk/"):
             bulk = self.server.bulk_campaigns
             action = path.removeprefix("/api/campaigns/bulk/")
-            if action == "suggest":
+            if action in {"suggest", "assistant"}:
                 if not self.server.campaign_ai_limit.acquire(blocking=False):
                     raise Rejected(429, "Another AI draft is in progress. Try again shortly.")
                 try:
-                    result = bulk.suggest(data)
+                    result = bulk.assist(data) if action == "assistant" else bulk.suggest(data)
                 finally:
                     self.server.campaign_ai_limit.release()
             elif action in {"preview", "schedule", "control"}:

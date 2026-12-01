@@ -11,10 +11,12 @@
   <link rel="stylesheet" href="/workspace-brand.css">
   <script defer src="/orbit.js"></script>
   <link rel="stylesheet" href="/campaigns.css">
+  <link rel="stylesheet" href="/campaign-assistant.css">
   <script defer src="/desk.js"></script>
   <script defer src="/segments.js"></script>
   <script defer src="/campaigns.js"></script>
   <script defer src="/bulk-campaigns.js"></script>
+  <script defer src="/campaign-assistant.js"></script>
   <script defer src="/atlas.js"></script>
   <script defer src="/prospect-map.js"></script>
   <script defer src="/lead-finder.js"></script>
@@ -338,6 +340,11 @@
           <div><h1>Campaigns</h1><p>Run outreach sequences and see how people respond.</p></div>
           <div class="actions"><a class="button secondary" href="#campaigns/setup">Sender setup</a><button id="bulk-email-open" class="secondary" type="button">Bulk email</button><a class="button primary" href="#planner"><span class="icon i-plus" aria-hidden="true"></span>New campaign</a></div>
         </header>
+        <a class="assistant-entry" href="#campaigns/assistant">
+          <span class="assistant-spark" aria-hidden="true">✦</span>
+          <span><strong>Plan a campaign with Claude</strong><small>Describe who you want to reach and what you want to say.</small></span>
+          <span class="assistant-entry-arrow" aria-hidden="true">↗</span>
+        </a>
         <div id="campaign-summary" class="campaign-metrics" aria-label="Campaign totals"></div>
         <section class="panel campaign-table-panel">
           <div class="campaign-table-bar">
@@ -356,6 +363,83 @@
           <div class="table-wrap campaign-table"><table><thead><tr><th scope="col">Campaign</th><th scope="col">Channel</th><th scope="col">Status</th><th scope="col">Accepted</th><th scope="col">Delivered</th><th scope="col">Replies</th><th scope="col">Issues</th></tr></thead><tbody id="campaign-rows"></tbody></table></div>
           <div id="campaign-empty" class="campaign-empty" hidden><h2>No campaigns yet</h2><p>Create an email or SMS sequence to get started.</p><a class="button secondary" href="#planner">Create a campaign</a></div>
         </section>
+      </div>
+      <div id="campaign-assistant" hidden>
+        <div class="assistant-top">
+          <a class="campaign-back" href="#campaigns">← All campaigns</a>
+          <a class="button secondary" href="#campaigns/setup">Sender setup</a>
+        </div>
+        <div class="assistant-layout">
+          <div class="assistant-main">
+            <section class="assistant-hero" aria-labelledby="assistant-title">
+              <div class="assistant-orbit" aria-hidden="true"><span></span></div>
+              <div class="assistant-identity"><span class="assistant-spark" aria-hidden="true">✦</span><span>Campaign assistant</span></div>
+              <h1 id="assistant-title">Who are we emailing?</h1>
+              <p>Tell Claude your audience, your offer, and what you want them to do.</p>
+              <form id="assistant-prompt" class="assistant-composer">
+                <label for="assistant-request" class="sr-only">Describe your email campaign</label>
+                <textarea id="assistant-request" rows="3" maxlength="2200" required placeholder="Email our Dallas dental list about a free website audit. Ask people to reply if they want one."></textarea>
+                <div class="assistant-composer-actions">
+                  <span id="assistant-connection" role="status">Checking Claude…</span>
+                  <button type="submit" id="assistant-plan" class="assistant-primary" disabled>Plan campaign <span aria-hidden="true">↑</span></button>
+                </div>
+              </form>
+              <div id="assistant-examples" class="assistant-examples" aria-label="Example requests"></div>
+            </section>
+            <p id="assistant-error" class="assistant-error" role="alert" tabindex="-1" hidden></p>
+            <section id="assistant-conversation" class="assistant-conversation" aria-label="Latest exchange" hidden>
+              <p id="assistant-last-request" class="assistant-user-message"></p>
+              <div class="assistant-reply" role="status"><span class="assistant-spark" aria-hidden="true">✦</span><p id="assistant-reply"></p></div>
+            </section>
+            <section id="assistant-audience" class="assistant-card" aria-labelledby="assistant-audience-title" hidden>
+              <h2 id="assistant-audience-title" tabindex="-1">Confirm the audience</h2>
+              <p id="assistant-match-note">Choose a customer list or saved segment.</p>
+              <label for="assistant-audience-choice" class="sr-only">CRM audience</label>
+              <select id="assistant-audience-choice"></select>
+              <div class="assistant-actions"><button id="assistant-use-audience" class="assistant-primary" type="button">Use this audience <span aria-hidden="true">→</span></button></div>
+            </section>
+            <section id="assistant-message" class="assistant-card" aria-labelledby="assistant-message-title" hidden>
+              <h2 id="assistant-message-title" tabindex="-1">Review the email</h2>
+              <form id="assistant-draft" class="assistant-draft">
+                <label>Campaign name<input name="name" maxlength="100" required></label>
+                <label>Subject<input name="subject" maxlength="130" required></label>
+                <label>Message<textarea name="body" rows="7" maxlength="12000" required></textarea></label>
+                <div id="assistant-steps" class="assistant-steps"></div>
+                <div class="assistant-actions assistant-edit-actions">
+                  <button id="assistant-add-step" type="button" class="secondary">Add follow-up</button>
+                  <button type="submit" class="assistant-primary">Approve message <span aria-hidden="true">→</span></button>
+                </div>
+              </form>
+            </section>
+            <section id="assistant-timing" class="assistant-card" aria-labelledby="assistant-timing-title" hidden>
+              <h2 id="assistant-timing-title" tabindex="-1">Review delivery</h2>
+              <form id="assistant-timing-form" class="assistant-draft">
+                <label>Start time <small>Optional · Your device time</small><input name="starts" type="datetime-local"></label>
+                <div class="assistant-actions"><button id="assistant-preview" type="submit" class="assistant-primary">Check audience and cost</button></div>
+              </form>
+              <div id="assistant-quote" class="assistant-quote" aria-label="Delivery estimate" tabindex="-1" hidden>
+                <dl id="assistant-facts"></dl>
+                <p>Estimated SES sending cost excludes add-ons. Recipients without documented email permission are excluded.</p>
+                <p id="assistant-delivery" role="status"></p>
+                <label class="assistant-check"><input id="assistant-confirm" type="checkbox"> I approve the audience, message, and start time.</label>
+                <div class="assistant-actions"><button id="assistant-send" type="button" class="assistant-primary" disabled>Schedule campaign</button></div>
+              </div>
+            </section>
+            <section id="assistant-success" class="assistant-card assistant-success" aria-labelledby="assistant-success-title" hidden>
+              <h2 id="assistant-success-title" tabindex="-1">Campaign scheduled</h2>
+              <p id="assistant-success-summary"></p>
+              <div class="assistant-actions assistant-edit-actions"><button id="assistant-new" type="button" class="secondary">Start another</button><button id="assistant-report" type="button" class="assistant-primary">Open delivery report <span aria-hidden="true">↗</span></button></div>
+            </section>
+          </div>
+          <aside class="assistant-rail" aria-labelledby="assistant-plan-title">
+            <h2 id="assistant-plan-title">Campaign plan</h2>
+            <ol id="assistant-progress" class="assistant-progress">
+              <li data-step="audience"><span class="assistant-step-symbol" aria-hidden="true"><span class="icon i-users-round"></span></span><div><strong>Audience</strong><small id="assistant-audience-state">Choose who receives it</small></div></li>
+              <li data-step="message"><span class="assistant-step-symbol" aria-hidden="true"><span class="icon i-mail"></span></span><div><strong>Message</strong><small id="assistant-message-state">Review the draft and follow-ups</small></div></li>
+              <li data-step="delivery"><span class="assistant-step-symbol" aria-hidden="true"><span class="icon i-calendar-days"></span></span><div><strong>Delivery</strong><small id="assistant-delivery-state">Check cost and schedule</small></div></li>
+            </ol>
+          </aside>
+        </div>
       </div>
       <div id="campaign-setup" hidden>
         <a class="campaign-back" href="#campaigns">← All campaigns</a>

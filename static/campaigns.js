@@ -663,9 +663,14 @@
     if (page === "campaigns") {
       $("#campaign-home").hidden = route !== "campaigns";
       $("#campaign-setup").hidden = route !== "campaigns/setup";
+      $("#campaign-assistant").hidden = route !== "campaigns/assistant";
       const reportPane = $("#campaign-report");
       reportPane.hidden = !/^\d+$/.test(id || "");
       report = null;
+      if (route === "campaigns/assistant") {
+        window.scrollTo(0, 0);
+        return;
+      }
       if (!reportPane.hidden) {
         $("#campaign-report-name").textContent = "Loading campaign…";
         $("#campaign-report-meta").replaceChildren();
