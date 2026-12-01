@@ -422,6 +422,120 @@
     paintCount();
     find("select-all").focus();
   };
+  const savedPath = base + "/saved-searches";
+  let savedEntry;
+  let libraryVersion = 0;
+  async function library(recent = false) {
+    const version = ++libraryVersion;
+    const list = find("library-items");
+    const status = find("library-status");
+    list.replaceChildren();
+    status.textContent = "Loading searches…";
+    find("library-recent").setAttribute("aria-pressed", String(recent));
+    find("library-saved").setAttribute("aria-pressed", String(!recent));
+    try {
+      const {searches} = await api(recent ? base + "/recent-searches" : savedPath);
+      if (version !== libraryVersion) return;
+      status.textContent = searches.length ? "" : "No searches here yet.";
+      list.replaceChildren(...searches.map(entry => {
+        const card = node("div"), name = node("button", entry.name);
+        card.className = "people-library-row";
+        name.type = "button";
+        name.className = "secondary";
+        name.onclick = () => {
+          find("search-library").close();
+          void preview(entry.state, true);
+        };
+        card.append(name);
+        if (recent) {
+          card.append(node("time", new Date(entry.updated * 1000).toLocaleDateString()));
+        } else {
+          const edit = node("button", "Edit"), remove = node("button", "Delete");
+          for (const button of [edit, remove]) {
+            button.className = "secondary";
+            button.setAttribute("aria-label", button.textContent + " " + entry.name);
+          }
+          edit.onclick = () => {
+            find("search-library").close();
+            openSave(entry);
+          };
+          remove.onclick = async () => {
+            if (!window.confirm("Delete the saved search “" + entry.name + "”?")) return;
+            try {
+              await saveRequest("DELETE", savedPath + "/" + entry.id);
+              await library();
+            } catch (error) { status.textContent = error.message; }
+          };
+          card.append(edit, remove);
+        }
+        return card;
+      }));
+    } catch (error) {
+      if (version === libraryVersion) status.textContent = error.message;
+    }
+  }
+  async function saveRequest(method, url, data) {
+    const response = await fetch(url, {method, headers: {"Content-Type": "application/json", "X-GD-Request": "1"},
+      body: data === undefined ? undefined : JSON.stringify(data)});
+    const payload = await response.json();
+    if (!response.ok) throw Error(payload.error);
+    return payload;
+  }
+  function openSave(entry) {
+    if (!config) return;
+    savedEntry = entry;
+    find("save-name").value = entry?.name || [...keys(searchState.keywords?.include), ...keys(searchState.title?.include)]
+      .join(" · ").slice(0, 100) || "People search";
+    find("save-replace-wrap").hidden = !entry;
+    find("save-replace").checked = false;
+    find("save-status").textContent = "";
+    find("save-dialog").showModal();
+  }
+  find("show-searches").onclick = () => {
+    find("search-library").showModal();
+    void library();
+  };
+  find("library-saved").onclick = () => void library();
+  find("library-recent").onclick = () => void library(true);
+  find("library-close").onclick = () => find("search-library").close();
+  find("save-search").onclick = () => openSave();
+  find("save-close").onclick = () => find("save-dialog").close();
+  find("save-form").onsubmit = async event => {
+    event.preventDefault();
+    const button = event.submitter;
+    button.disabled = true;
+    try {
+      const data = {name: find("save-name").value};
+      if (!savedEntry || find("save-replace").checked) data.state = readFilters();
+      await saveRequest(savedEntry ? "PATCH" : "POST", savedEntry ? savedPath + "/" + savedEntry.id : savedPath, data);
+      find("save-dialog").close();
+      flash("Search saved.");
+    } catch (error) { find("save-status").textContent = error.message; }
+    finally { button.disabled = false; }
+  };
+  find("ai-form").onsubmit = async event => {
+    event.preventDefault();
+    if (!config) return;
+    const button = event.submitter;
+    button.disabled = true;
+    find("ai-status").textContent = "Reading your audience…";
+    try {
+      const {state: parsed} = await api(base + "/ai-filters", {sentence: find("ai-sentence").value});
+      if (!active) return;
+      searchState = parsed;
+      syncFilters();
+      for (const {summary} of controls) if (summary) summary.parentElement.open = summary.dataset.active === "true";
+      find("ai-status").textContent = "";
+      await preview(parsed, true);
+    } catch (error) { find("ai-status").textContent = error.message; }
+    finally { button.disabled = false; }
+  };
+  for (const button of document.querySelectorAll(".people-suggestion")) {
+    button.onclick = () => {
+      find("ai-sentence").value = button.textContent;
+      find("ai-form").requestSubmit(find("ai-form").querySelector("button"));
+    };
+  }
   let creditInfo;
   async function refreshCredits() {
     try {

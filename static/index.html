@@ -560,7 +560,11 @@
             <form id="people-filters">
               <div id="people-controls"></div>
               <fieldset class="people-options"><legend>Search options</legend><div id="people-options"></div></fieldset>
-              <button class="primary" type="submit">Search people</button>
+              <div class="actions">
+                <button class="primary" type="submit">Search people</button>
+                <button class="secondary" type="button" id="people-show-searches">Load</button>
+                <button class="secondary" type="button" id="people-save-search">Save</button>
+              </div>
             </form>
           </aside>
           <div class="people-main">
@@ -568,6 +572,16 @@
               <span class="eyebrow" id="people-provider-label">People Search</span>
               <h2>Build your next prospect list</h2>
               <p>Find people by role, company, or location. Preview profiles for free and choose who to add to your CRM.</p>
+              <form id="people-ai-form" class="stack compact">
+                <label>Describe your audience<textarea id="people-ai-sentence" maxlength="800" rows="2" placeholder="Marketing directors at software companies in Texas with 50 to 200 employees" required></textarea></label>
+                <div><button class="primary" type="submit">Find with AI</button></div>
+              </form>
+              <p id="people-ai-status" role="status"></p>
+              <div class="people-chips" aria-label="Suggested audiences">
+                <button type="button" class="secondary people-suggestion">Dental practice owners in Dallas</button>
+                <button type="button" class="secondary people-suggestion">VP of engineering in Toronto</button>
+                <button type="button" class="secondary people-suggestion">Founders at creative agencies in Boston</button>
+              </div>
             </section>
             <section class="panel people-results" id="people-results" aria-labelledby="people-result-title" hidden>
               <button type="button" class="secondary" id="people-back">Back to search</button>
@@ -588,6 +602,21 @@
             </section>
           </div>
         </div>
+        <dialog id="people-search-library" class="people-convert-dialog" aria-labelledby="people-library-title">
+          <div class="section-head"><h2 id="people-library-title">Search library</h2><button type="button" class="secondary" id="people-library-close">Close</button></div>
+          <div class="actions"><button type="button" class="secondary" id="people-library-saved">Saved</button><button type="button" class="secondary" id="people-library-recent">Recent</button></div>
+          <div class="stack compact" id="people-library-items"></div>
+          <p id="people-library-status" role="status"></p>
+        </dialog>
+        <dialog id="people-save-dialog" class="people-convert-dialog" aria-labelledby="people-save-title">
+          <form id="people-save-form" class="stack compact">
+            <h2 id="people-save-title">Save search</h2>
+            <label>Search name<input id="people-save-name" maxlength="100" required></label>
+            <label id="people-save-replace-wrap" class="check" hidden><input type="checkbox" id="people-save-replace"> Replace with today's filters</label>
+            <p id="people-save-status" role="status"></p>
+            <div class="actions"><button type="submit" class="primary">Save search</button><button type="button" class="secondary" id="people-save-close">Close</button></div>
+          </form>
+        </dialog>
         <section id="people-jobs" class="panel spaced stack compact" aria-label="Profile imports" hidden></section>
         <dialog id="people-credit-dialog" class="people-convert-dialog" aria-labelledby="people-credit-title">
           <form id="people-credit-form" class="stack compact">

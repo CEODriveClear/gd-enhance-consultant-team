@@ -283,3 +283,15 @@ CREATE INDEX IF NOT EXISTS leadfinder_owned_prospect ON leadfinder_owned(prospec
 CREATE INDEX IF NOT EXISTS leadfinder_linkedin ON prospect_profiles(
     lower(rtrim(replace(replace(replace(linkedin,'https://',''),'http://',''),'www.',''),'/'))
 ) WHERE linkedin != '';
+
+CREATE TABLE IF NOT EXISTS leadfinder_saved_searches (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+    state TEXT NOT NULL,
+    created INTEGER NOT NULL,
+    updated INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS leadfinder_recent_searches (
+    state TEXT PRIMARY KEY,
+    updated INTEGER NOT NULL
+);

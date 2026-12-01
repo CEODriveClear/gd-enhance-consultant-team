@@ -5,7 +5,8 @@ import threading
 import time
 from collections import OrderedDict
 
-from .assist import PlacesResolver
+from .assist import AiFilterGenerator, PlacesResolver
+from .searches import PATH as SAVED_SEARCHES, Searches
 from .filters import FIELDS, OPTIONS, TAXONOMY, normalize_state, to_search_filters
 from .imports import ImportJobs, pricing
 from .providers import InstantlyProvider, MockProvider, ProviderError, QUALITY
@@ -19,7 +20,13 @@ class PeopleSearch:
             if os.environ.get("LEADFINDER_PROVIDER") == "instantly" else MockProvider()
         )
         self.places = places or PlacesResolver(os.environ.get("GOOGLE_PLACES_API_KEY", ""))
+        live = self.provider.capabilities()["mode"] == "instantly"
+        if not live and places is None:
+            self.places = PlacesResolver()
+        self.ai = AiFilterGenerator(self.places, os.environ.get("OPENAI_API_KEY", "") if live else "",
+                                    os.environ.get("OPENAI_MODEL", "gpt-4.1-mini"))
         self.jobs = ImportJobs(self)
+        self.searches = Searches(desk)
         self.cache = OrderedDict()
         self.lock = threading.Lock()
 
@@ -53,7 +60,11 @@ class PeopleSearch:
         return result
 
     def route(self, method, path, query, data=None):
+        if path == SAVED_SEARCHES or path.startswith(SAVED_SEARCHES + "/"):
+            return self.searches.saved(method, path, data)
         if method == "GET":
+            if path == "/api/leadfinder/recent-searches":
+                return self.searches.recent()
             if path == "/api/credits":
                 return self.jobs.balance()
             if path == "/api/leadfinder/jobs":
@@ -75,8 +86,13 @@ class PeopleSearch:
                 return self.jobs.top_up(data)
             if path == "/api/leadfinder/estimate":
                 return pricing(data.get("count"), data.get("email", True), data.get("profile", True))
+            if path == "/api/leadfinder/ai-filters":
+                return {"state": self.ai.generate(data.get("sentence"))}
             if path == "/api/leadfinder/preview":
-                return self.preview(data)
+                result = self.preview(data)
+                if self.desk:
+                    self.searches.record(result["state"])
+                return result
             if path == "/api/leadfinder/quality-counts":
                 if not self.provider.capabilities()["quality"]:
                     raise ProviderError(400, "Lead quality counts are unavailable for this provider.")

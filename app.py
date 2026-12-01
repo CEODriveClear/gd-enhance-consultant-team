@@ -230,10 +230,18 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         self.handle_api(True)
 
+    def do_PATCH(self):
+        self.handle_api(True)
+
+    def do_DELETE(self):
+        self.handle_api(True)
+
     def handle_api(self, post):
         path = urlsplit(self.path).path
         s = self.settings
         try:
+            if self.command in ("PATCH", "DELETE") and not path.startswith("/api/leadfinder/"):
+                raise Rejected(405, "Method not allowed.")
             if not s.live and self.headers.get("Host") not in {
                 f"127.0.0.1:{s.port}", f"localhost:{s.port}"
             }:
@@ -280,7 +288,7 @@ class Handler(BaseHTTPRequestHandler):
                 if post and (self.headers.get("X-GD-Request") != "1" or
                              self.headers.get("Sec-Fetch-Site") == "cross-site"):
                     raise Rejected(403, "Open the dashboard to perform this action.")
-                data = self.read_json(64_000) if post else None
+                data = self.read_json(64_000) if self.command in ("POST", "PATCH") else None
                 query = parse_qs(urlsplit(self.path).query, max_num_fields=10)
                 self.output(200, self.server.people_search.route(self.command, path, query, data))
                 return

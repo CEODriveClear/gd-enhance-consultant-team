@@ -38,3 +38,7 @@
 .people-import-card { border-top: 1px solid #39344e; padding: .7rem 0; display: grid; gap: .35rem; }
 .people-import-card p { margin: 0; }
 .people-import-card progress { width: 100%; accent-color: #ab8af9; }
+.people-landing #people-ai-form { margin-top: 1rem; }
+.people-library-row { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; }
+.people-library-row > :first-child { flex: 1; text-align: left; overflow-wrap: anywhere; }
+.people-convert-dialog [aria-pressed="true"] { border-color: #aa90ec; }

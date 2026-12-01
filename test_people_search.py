@@ -195,3 +195,70 @@ class ImportTests(WorkspaceTest):
         self.assertTrue(transport.call_args_list[0].args[0].endswith("/enrich-leads-from-supersearch"))
         self.assertEqual(transport.call_args_list[0].args[2]["custom_flow"], ["instantly"])
         self.assertEqual(transport.call_args_list[3].args[2], {"list_id": "list-ref", "limit": 2})
+
+
+class SearchLibraryTests(WorkspaceTest):
+    def test_saved_and_recent_searches(self):
+        base = "/api/leadfinder"
+        state = {"department": {"Marketing": True}}
+        saved_path = base + "/saved-searches"
+        self.service.route("POST", base + "/preview", {}, {"state": state})
+        self.assertEqual(self.service.route("GET", base + "/recent-searches", {})["searches"][0]["state"], state)
+        saved = self.service.route("POST", saved_path, {}, {"name": "Marketing", "state": state})
+        url = saved_path + "/" + str(saved["id"])
+        self.assertEqual(self.service.route("GET", url, {}), saved)
+        self.assertEqual(self.service.route("PATCH", url, {}, {"name": "Demand generation"})["state"], state)
+        self.assertEqual(self.service.route("DELETE", url, {}), {"deleted": True})
+        self.assertEqual(self.service.route("GET", saved_path, {}), {"searches": []})
+
+    def test_twenty_mock_audiences(self):
+        cases = [
+            ("Marketing directors", "title", {"include": {"Marketing Director": True}}),
+            ("Practice owners", "level", {"Owner": True}),
+            ("Engineering VPs", "department", {"Engineering": True}),
+            ("Managing partners", "title", {"include": {"Managing Partner": True}}),
+            ("Founders", "department", {"Sales": True}),
+            ("SaaS teams", "industry", {"include": {"Software & Internet": True}}),
+            ("Dental clinics", "industry", {"include": {"Healthcare, Pharmaceuticals, & Biotech": True}}),
+            ("Legal firms", "industry", {"include": {"Business Services": True}}),
+            ("Creative agencies", "industry", {"include": {"Business Services": True}}),
+            ("Selling to B2B and B2C", "customerType", {"include": {"b2b": True, "b2c": True}}),
+            ("50 to 200 employees", "employees", {"include": {}, "customRanges": [{"op":"between","min":50,"max":200}]}),
+            ("Under 75 employees", "employees", {"include": {}, "customRanges": [{"op":"lte","max":75}]}),
+            ("At least 100 employees", "employees", {"include": {}, "customRanges": [{"op":"gte","min":100}]}),
+            ("Boston", "location", {"include": {"Boston, Massachusetts, United States": {
+                "city":"Boston","state":"Massachusetts","label":"Boston, Massachusetts, United States"}}, "mode": "contact"}),
+            ("Headquartered in Toronto", "location", {"include": {"Toronto, Ontario, Canada": {
+                "city":"Toronto","state":"Ontario","label":"Toronto, Ontario, Canada"}}, "mode": "company"}),
+            ("Exclude Seattle", "location", {"exclude": {"Seattle, Washington, United States": {
+                "city":"Seattle","state":"Washington","label":"Seattle, Washington, United States"}}, "mode": "contact"}),
+            ("Equipment leasing", "keywords", {"include": {"Equipment leasing": True}}),
+            ("vp of engineering in Toronto", "title", {"include": {"VP of Engineering": True}}),
+            ("I need Dallas practice owners", "department", {"Operations": True}),
+            ("Marketing directors at software companies in Texas with 50 to 200 employees", "level", {"Director": True}),
+        ]
+        self.assertEqual(len(cases), 20)
+        for sentence, key, value in cases:
+            with self.subTest(sentence=sentence):
+                result = self.service.route("POST", "/api/leadfinder/ai-filters", {}, {"sentence": sentence})
+                self.assertEqual(result["state"][key], value)
+                self.assertEqual(from_search_filters(to_search_filters(result["state"])), result["state"])
+
+    def test_ai_transport_has_strict_enums_and_validates_response(self):
+        import json
+        from unittest.mock import Mock
+        from people_search.assist import AiFilterGenerator, PlacesResolver
+
+        payload = {"filters": {"department": ["Marketing"]}, "include_locations": ["Austin"],
+                   "exclude_locations": [], "location_mode": "contact"}
+        transport = Mock(return_value={"choices": [{"message": {"content": json.dumps(payload)}}]})
+        ai = AiFilterGenerator(PlacesResolver(), "stub", transport=transport)
+        self.assertEqual(ai.generate("Marketing in Austin")["department"], {"Marketing": True})
+        response_format = transport.call_args.args[2]["response_format"]["json_schema"]
+        schema = response_format["schema"]["properties"]["filters"]["properties"]
+        self.assertTrue(response_format["strict"])
+        self.assertIn("Marketing", schema["department"]["anyOf"][0]["items"]["enum"])
+        payload["filters"]["department"] = ["Invented"]
+        transport.return_value["choices"][0]["message"]["content"] = json.dumps(payload)
+        with self.assertRaises(ValueError):
+            ai.generate("Bad option")
