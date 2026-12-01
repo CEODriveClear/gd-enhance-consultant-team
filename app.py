@@ -718,15 +718,16 @@ def prospect_index_worker(desk, stop):
             return
     started = time.monotonic()
     print("Building the prospect read models in background batches.", flush=True)
-    while not stop.is_set():
-        try:
-            if not prospect_scale.backfill_step(desk):
-                print(f"Prospect read models ready in {time.monotonic() - started:.1f} seconds.", flush=True)
-                return
-            stop.wait(0.02)
-        except Exception as exc:
-            print(f"Prospect backfill will retry ({type(exc).__name__}).", flush=True)
-            stop.wait(3)
+    with desk.bulk_writer() as db:
+        while not stop.is_set():
+            try:
+                if not prospect_scale.backfill_step(desk, connection=db):
+                    print(f"Prospect read models ready in {time.monotonic() - started:.1f} seconds.", flush=True)
+                    return
+                stop.wait(0.02)
+            except Exception as exc:
+                print(f"Prospect backfill will retry ({type(exc).__name__}).", flush=True)
+                stop.wait(3)
 
 
 def lead_worker(leads, stop):

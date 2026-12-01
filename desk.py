@@ -337,6 +337,14 @@ class Desk:
             if self.scale_installed:
                 prospect_scale.flush(db)
 
+    @contextmanager
+    def bulk_writer(self):
+        with self.db() as db:
+            db.execute("PRAGMA temp_store=MEMORY")
+            db.execute("PRAGMA cache_size=-32768")
+            db.execute("PRAGMA wal_autocheckpoint=4096")
+            yield db
+
     @property
     def uploads(self):
         return self.s.db.with_name(self.s.db.name + "-uploads")
@@ -397,10 +405,7 @@ class Desk:
         batch, sample, error_count = [], json.loads(job["errors"]), 0
         completed, count = job["records"], 0
         try:
-            with self.db() as writer, path.open(encoding="utf-8-sig", newline="") as stream:
-                writer.execute("PRAGMA temp_store=MEMORY")
-                writer.execute("PRAGMA cache_size=-32768")
-                writer.execute("PRAGMA wal_autocheckpoint=4096")
+            with self.bulk_writer() as writer, path.open(encoding="utf-8-sig", newline="") as stream:
                 for count, (record, issues) in enumerate(self.csv_entries(stream), 1):
                     if stop.is_set():
                         return True

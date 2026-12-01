@@ -5,6 +5,7 @@ bounded batches. Until the checkpoint reaches the end, readers use the source
 queries. Reprocessing a batch replaces its contribution rather than counting it
 again.
 """
+from contextlib import nullcontext
 import sqlite3
 import time
 
@@ -254,40 +255,40 @@ def flush(db):
         db.execute(f"DROP TABLE {table}")
 
 
-def backfill_step(desk, batch=4000):
-    with desk.db() as db:
+def backfill_step(desk, batch=4000, *, connection=None):
+    with desk.bulk_writer() if connection is None else nullcontext(connection) as db:
         if ready(db):
             return False
-    with desk.db(True) as db:
-        state = db.execute("SELECT * FROM scale_checkpoint").fetchone()
-        if state["ready"]:
-            return False
-        upper = db.execute("""SELECT MAX(id) FROM (SELECT id FROM prospects
-                          WHERE id>? AND id<=? ORDER BY id LIMIT ?)""",
-                           (state["last_prospect"], state["through_prospect"], batch)).fetchone()[0]
-        if upper is not None:
-            db.execute("""INSERT OR IGNORE INTO scale_dirty
-                          SELECT id FROM prospects WHERE id>? AND id<=?""", (state["last_prospect"], upper))
-            db.execute("UPDATE scale_checkpoint SET last_prospect=?", (upper,))
-            return True
-        upper = db.execute("""SELECT MAX(id) FROM (SELECT id FROM contacts WHERE id>? AND id<=? ORDER BY id LIMIT ?)""",
-                           (state["last_contact"], state["through_contact"], batch)).fetchone()[0]
-        if upper is not None:
-            span = (state["last_contact"], upper)
-            db.execute("""INSERT OR REPLACE INTO scale_eligible SELECT id,channel FROM contacts
-                          WHERE id>? AND id<=? AND opted_in=1 AND suppressed=0""", span)
-            # Older databases sometimes recorded contacts in a list before
-            # prospect-channel linking existed. Link those rows in this batch.
-            legacy = db.execute("""SELECT id,name FROM contacts c WHERE id>? AND id<=?
-                          AND NOT EXISTS (SELECT 1 FROM prospect_channels pc WHERE pc.contact_id=c.id)
-                          AND EXISTS (SELECT 1 FROM list_members lm WHERE lm.contact_id=c.id)""", span).fetchall()
-            for contact in legacy:
-                prospect_id = db.execute("INSERT INTO prospects(name,created) VALUES (?,?)",
-                                         (contact["name"], int(time.time()))).lastrowid
-                db.execute("INSERT INTO prospect_channels VALUES (?,?)", (contact["id"], prospect_id))
-            db.execute("UPDATE scale_checkpoint SET last_contact=?", (upper,))
-            return True
-        db.execute("UPDATE scale_checkpoint SET ready=1")
+        with desk.write_transaction(db):
+            state = db.execute("SELECT * FROM scale_checkpoint").fetchone()
+            if state["ready"]:
+                return False
+            upper = db.execute("""SELECT MAX(id) FROM (SELECT id FROM prospects
+                              WHERE id>? AND id<=? ORDER BY id LIMIT ?)""",
+                               (state["last_prospect"], state["through_prospect"], batch)).fetchone()[0]
+            if upper is not None:
+                db.execute("""INSERT OR IGNORE INTO scale_dirty
+                              SELECT id FROM prospects WHERE id>? AND id<=?""", (state["last_prospect"], upper))
+                db.execute("UPDATE scale_checkpoint SET last_prospect=?", (upper,))
+                return True
+            upper = db.execute("""SELECT MAX(id) FROM (SELECT id FROM contacts WHERE id>? AND id<=? ORDER BY id LIMIT ?)""",
+                               (state["last_contact"], state["through_contact"], batch)).fetchone()[0]
+            if upper is not None:
+                span = (state["last_contact"], upper)
+                db.execute("""INSERT OR REPLACE INTO scale_eligible SELECT id,channel FROM contacts
+                              WHERE id>? AND id<=? AND opted_in=1 AND suppressed=0""", span)
+                # Older databases sometimes recorded contacts in a list before
+                # prospect-channel linking existed. Link those rows in this batch.
+                legacy = db.execute("""SELECT id,name FROM contacts c WHERE id>? AND id<=?
+                              AND NOT EXISTS (SELECT 1 FROM prospect_channels pc WHERE pc.contact_id=c.id)
+                              AND EXISTS (SELECT 1 FROM list_members lm WHERE lm.contact_id=c.id)""", span).fetchall()
+                for contact in legacy:
+                    prospect_id = db.execute("INSERT INTO prospects(name,created) VALUES (?,?)",
+                                             (contact["name"], int(time.time()))).lastrowid
+                    db.execute("INSERT INTO prospect_channels VALUES (?,?)", (contact["id"], prospect_id))
+                db.execute("UPDATE scale_checkpoint SET last_contact=?", (upper,))
+                return True
+            db.execute("UPDATE scale_checkpoint SET ready=1")
     return False
 
 
