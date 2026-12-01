@@ -42,3 +42,11 @@
 .people-library-row { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; }
 .people-library-row > :first-child { flex: 1; text-align: left; overflow-wrap: anywhere; }
 .people-convert-dialog [aria-pressed="true"] { border-color: #aa90ec; }
+.people-wide-dialog { width: min(49rem, calc(100% - 1.5rem)); }
+.people-convert-dialog fieldset { min-width: 0; border-radius: .65rem; padding: .7rem; border: 1px solid #514667; }
+.people-waterfall-steps { display: grid; gap: .45rem; padding-left: 1.2rem; }
+.people-waterfall-steps li { padding: .5rem; border: 1px solid #39344e; border-radius: .5rem; cursor: grab; }
+.people-waterfall-steps li label { display: inline-flex; align-items: center; gap: .4rem; margin-right: .5rem; }
+.people-waterfall-steps li input { width: 1rem; }
+.people-waterfall-steps li button { margin: .25rem .25rem 0 0; }
+.people-enrichment-row { border-top: 1px solid #39344e; padding: .5rem 0; overflow-wrap: anywhere; }

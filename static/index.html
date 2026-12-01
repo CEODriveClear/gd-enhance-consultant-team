@@ -539,10 +539,39 @@
         <div class="table-wrap"><table><thead><tr><th>List</th><th>Status</th><th>Records checked</th><th>Contact channels processed</th><th>Row issues</th></tr></thead><tbody id="imports"></tbody></table></div>
       </section>
       <section class="panel spaced">
-        <h2>Imported lists</h2>
+        <div class="section-head">
+          <h2>Imported lists</h2>
+          <button type="button" id="people-open-enrich" class="secondary">Enrich a list</button>
+        </div>
         <div class="table-wrap"><table><thead><tr><th>List</th><th>Email addresses</th><th>Eligible email</th><th>Phone numbers</th><th>Eligible SMS</th></tr></thead><tbody id="list-rows"></tbody></table></div>
       </section>
     </section>
+    <dialog id="people-enrich-dialog" class="people-convert-dialog people-wide-dialog" aria-labelledby="people-enrich-title">
+      <div class="section-head">
+        <h2 id="people-enrich-title">List enrichment</h2>
+        <button type="button" class="secondary" id="people-enrich-close">Close</button>
+      </div>
+      <p class="hint" id="people-enrich-mode"></p>
+      <form id="people-enrich-form" class="stack compact">
+        <label>Customer list<select id="people-enrich-list" required></select></label>
+        <fieldset id="people-enrich-options" class="stack compact">
+          <legend>Add to this list</legend>
+          <label>Enrichment<select id="people-enrich-kind"></select></label>
+          <label id="people-enrich-signal-wrap" hidden>Signal<select id="people-enrich-signal"></select></label>
+          <div id="people-enrich-ai" hidden></div>
+          <label>Rows to check<input id="people-enrich-limit" type="number" min="1" max="200" value="10" required></label>
+          <label class="check"><input type="checkbox" id="people-enrich-auto"> Run this on new prospects in this list</label>
+          <p class="hint" id="people-enrich-price"></p>
+          <div class="actions"><button type="submit" class="primary">Run enrichment</button><button type="button" class="secondary" id="people-enrich-test">Test first 10</button></div>
+        </fieldset>
+      </form>
+      <p id="people-enrich-status" role="status"></p>
+      <h3>History</h3>
+      <div id="people-enrich-history" class="stack compact"></div>
+      <h3>Profile results</h3>
+      <div id="people-enrich-results" class="stack compact"></div>
+      <button type="button" class="secondary" id="people-enrich-next" hidden>More profiles</button>
+    </dialog>
     <section data-view="leads" hidden>
       <header class="page-head"><p class="eyebrow">Pipeline</p><h1>Lead Finder</h1></header>
       <nav class="people-modes" aria-label="Lead Finder modes">
@@ -626,6 +655,16 @@
             <div class="actions"><button type="submit" class="primary">Add demo credits</button><button type="button" class="secondary" id="people-credit-close">Close</button></div>
           </form>
         </dialog>
+        <dialog id="people-waterfall-dialog" class="people-convert-dialog" aria-labelledby="people-waterfall-title">
+          <form id="people-waterfall-form" class="stack compact">
+            <h2 id="people-waterfall-title">Email provider order</h2>
+            <p class="hint">Move providers into the order you want to try. Work email uses the first verified match.</p>
+            <ol id="people-waterfall-steps" class="people-waterfall-steps"></ol>
+            <label>Add a provider<select id="people-waterfall-add"></select></label>
+            <p id="people-waterfall-status" role="status"></p>
+            <div class="actions"><button class="primary" type="submit">Save order</button><button class="secondary" type="button" id="people-waterfall-close">Close</button></div>
+          </form>
+        </dialog>
         <dialog id="people-convert-dialog" class="people-convert-dialog" aria-labelledby="people-convert-title">
           <form id="people-convert-form" class="stack">
             <div class="section-head">
@@ -642,7 +681,10 @@
               <div class="stack compact people-customization">
                 <p class="hint">Preview fields come with each profile.</p>
                 <label class="check"><input type="checkbox" id="people-convert-email" checked> Find work email</label>
+                <button type="button" class="secondary" id="people-open-waterfall">Email provider order</button>
                 <label class="check"><input type="checkbox" id="people-convert-profile" checked> Add company and role details</label>
+                <label class="check"><input type="checkbox" id="people-convert-ai-toggle"> Add an AI column</label>
+                <div id="people-convert-ai" hidden></div>
                 <label>Destination<select id="people-convert-destination"><option value="list">Customer list</option><option value="campaign">Campaign draft</option></select></label>
                 <label>Customer list<select id="people-convert-list"><option value="0">New customer list</option></select></label>
                 <label id="people-convert-name-wrap">Name<input id="people-convert-name" maxlength="100"></label>

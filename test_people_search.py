@@ -262,3 +262,52 @@ class SearchLibraryTests(WorkspaceTest):
         transport.return_value["choices"][0]["message"]["content"] = json.dumps(payload)
         with self.assertRaises(ValueError):
             ai.generate("Bad option")
+
+
+class EnrichmentTests(WorkspaceTest):
+    def setUp(self):
+        super().setUp()
+        job = self.service.jobs.enqueue({"key": "enrichment-fixture-import", "count": 5, "name": "Enrichment fixtures",
+                                         "email": False, "profile": False})
+        while self.service.jobs.step():
+            pass
+        self.list_id = self.service.jobs.report(job["id"])["list_id"]
+
+    def test_all_actions_and_ai_columns_price_five_rows(self):
+        choices = {"email_verification": 1.25, "joblisting": 5, "technologies": 2.5, "news": 2.5,
+                   "funding": 2.5, "signals": 5, "custom_flow": 9, "fully_enriched_profile": 2.5}
+        for kind, expected in choices.items():
+            with self.subTest(kind=kind):
+                run = self.service.enrichment.run({"list_id": self.list_id, "kind": kind, "limit": 5})
+                self.assertEqual(run["processed"], 5)
+                self.assertEqual(run["charged"], expected)
+        for template in ("opening", "email", "research", "cleanup", "custom"):
+            request = {"list_id": self.list_id, "kind": "ai", "limit": 5,
+                       "ai": {"template": template} if template != "custom" else
+                             {"template": "custom", "name": "Custom greeting", "prompt": "Hello {{first_name}}"}}
+            run = self.service.enrichment.run(request)
+            self.assertEqual(run["processed"], 5)
+            self.assertEqual(run["charged"], 5 if template == "research" else 2.5)
+            self.assertEqual(self.service.enrichment.run(request)["charged"], 0)
+        history = self.service.enrichment.history(self.list_id)
+        self.assertEqual(len(history["rows"][0]["columns"]), 13)
+        with self.desk.db() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM messages").fetchone()[0], 0)
+
+    def test_auto_update_and_waterfall_order(self):
+        path = "/api/leadfinder/waterfall"
+        steps = [{"id": "findymail", "enabled": True}, {"id": "instantly", "enabled": False}]
+        self.assertEqual(self.service.route("PUT", path, {}, {"steps": steps})["steps"], steps)
+        self.assertEqual(self.service.route("GET", path, {})["steps"], steps)
+        run = self.service.enrichment.run({"list_id": self.list_id, "kind": "custom_flow", "auto_update": True})
+        with self.desk.db(True) as db:
+            new_id = db.execute("INSERT INTO prospects(name,created) VALUES('Fixture new',1)").lastrowid
+            db.execute("INSERT INTO prospect_lists(prospect_id,list_id) VALUES(?,?)", (new_id, self.list_id))
+        self.assertTrue(self.service.enrichment.step())
+        self.assertFalse(self.service.enrichment.step())
+        history = self.service.enrichment.history(self.list_id)
+        self.assertEqual(history["runs"][0]["processed"], 6)
+        self.assertTrue(all(hit["provider"] == "findymail" for row in history["rows"]
+                            for column in row["columns"] for hit in column["trail"]))
+        self.service.enrichment.stop({"id": run["id"]})
+        self.assertFalse(self.service.enrichment.history(self.list_id)["runs"][0]["auto_update"])

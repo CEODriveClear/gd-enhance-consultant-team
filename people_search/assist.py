@@ -174,3 +174,53 @@ class AiFilterGenerator:
             filters["locations"] = locations
             filters["location_mode"] = parsed["location_mode"]
         return from_search_filters(filters)
+
+
+AI_STARTERS = {
+    "opening": {"name": "Opening line", "prompt": "Write one opening line for {{first_name}} at {{company_name}}.",
+                "cost": 2},
+    "email": {"name": "Email draft", "prompt": "Write a short introduction for {{first_name}} at {{company_name}}.",
+              "cost": 2},
+    "research": {"name": "Company brief", "prompt": "Summarize available facts about {{company_name}}.",
+                 "cost": 4},
+    "cleanup": {"name": "Clean company name", "prompt": "Standardize {{company_name}} for a contact list.",
+                "cost": 2},
+    "custom": {"name": "", "prompt": "", "cost": 2},
+}
+AI_MODELS = ("gpt-4.1-mini", "gpt-4.1")
+AI_INPUTS = ("first_name", "full_name", "company_name", "title", "location")
+
+
+def ai_column(value):
+    if not isinstance(value, dict) or value.get("template", "custom") not in AI_STARTERS:
+        raise ValueError("Choose an AI column template.")
+    template = value.get("template", "custom")
+    starter = AI_STARTERS[template]
+    name = string(value.get("name") or starter["name"])
+    prompt = value.get("prompt") or starter["prompt"]
+    model = value.get("model", AI_MODELS[0])
+    if not isinstance(prompt, str) or not 0 < len(prompt.strip()) <= 2000 or model not in AI_MODELS:
+        raise ValueError("Enter an AI column prompt and choose a supported model.")
+    if len(name) > 100:
+        raise ValueError("Use an AI column name of at most 100 characters.")
+    variables = set(re.findall(r"\{\{\s*([^{}]+?)\s*\}\}", prompt))
+    if variables - set(AI_INPUTS):
+        raise ValueError("Use only the available AI column variables.")
+    return {"name": name, "prompt": prompt, "model": model, "template": template,
+            "overwrite": value.get("overwrite") is True, "inputs": sorted(variables),
+            "cost": starter["cost"]}
+
+
+def canned_column(config, variables):
+    rendered = re.sub(r"\{\{\s*(\w+)\s*\}\}", lambda match: str(variables.get(match[1]) or ""), config["prompt"])
+    company = variables.get("company_name") or "this company"
+    first = variables.get("first_name") or "there"
+    outputs = {
+        "opening": f"Hi {first}, I noticed your team at {company} is growing.",
+        "email": f"Hi {first}, I’m reaching out to learn what your team at {company} is focused on this quarter.",
+        "research": f"{company} is listed in {variables.get('location') or 'the sample directory'}. "
+                    f"The contact’s listed role is {variables.get('title') or 'unavailable'}.",
+        "cleanup": " ".join(company.strip().split()),
+        "custom": rendered,
+    }
+    return outputs[config["template"]][:2000]

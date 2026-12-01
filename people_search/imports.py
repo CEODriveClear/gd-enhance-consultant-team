@@ -12,7 +12,9 @@ from .filters import integer, normalize_state, search_title, to_search_filters
 from geography import locate_record
 from lead_finder import valid_address
 
-from .providers import DEFAULT_FLOW, ProviderError
+from .assist import ai_column
+from .providers import ProviderError
+from .waterfall import steps_for
 
 
 EMAIL_ESTIMATE = 6
@@ -79,7 +81,8 @@ class ImportJobs:
     def prepare(self, data):
         state = normalize_state(data.get("state", {}))
         email, profile = data.get("email", True), data.get("profile", True)
-        quote = pricing(data.get("count"), email, profile)
+        ai = ai_column(data["ai"]) if data.get("ai") else None
+        quote = pricing(data.get("count"), email, profile, ai["cost"] if ai else 0)
         selected = data.get("selected", [])
         if not isinstance(selected, list) or any(not isinstance(i, str) or not i or len(i) > 128 for i in selected):
             raise ValueError("Choose valid preview profiles.")
@@ -97,7 +100,7 @@ class ImportJobs:
         request = {"filters": to_search_filters(state), "options": self.service.options(state),
                    "selected": selected, "count": quote["count"], "email": email, "profile": profile,
                    "list_id": list_id, "name": name.strip(), "destination": destination}
-        request["flow"] = list(DEFAULT_FLOW)
+        request["ai"] = ai
         return request, quote
 
     def enqueue(self, data):
@@ -117,6 +120,9 @@ class ImportJobs:
             if request["list_id"] and not db.execute("SELECT 1 FROM lists WHERE id=?",
                                                       (request["list_id"],)).fetchone():
                 raise ValueError("Choose an existing customer list.")
+            request["flow"] = [step["id"] for step in steps_for(db) if step["enabled"]]
+            if request["email"] and not request["flow"]:
+                raise ValueError("Enable an email provider or turn off work email enrichment.")
             reserve = quote["reserve_units"] if self.mode == "mock" else 0
             job_id, timestamp = uuid.uuid4().hex, int(time.time())
             if self.mode == "mock" and request["options"].get("skip_owned_leads"):
@@ -296,6 +302,25 @@ class ImportJobs:
         db.execute("INSERT OR IGNORE INTO leadfinder_owned(mode,provider_id,prospect_id,provider_results) VALUES (?,?,?,?)",
                    (self.mode, provider_id, prospect, json.dumps(row.get("trail", []))))
         cost = 0 if known or self.mode != "mock" else row.get("email_cost", 0) + (PROFILE_PRICE if profile else 0)
+        if ai := request.get("ai"):
+            from .assist import canned_column
+            key = "ai:" + ai["name"].casefold()
+            existing = db.execute("""SELECT 1 FROM leadfinder_enrich_results
+                                     WHERE list_id=? AND prospect_id=? AND column_key=?""",
+                                  (list_id, prospect, key)).fetchone()
+            if self.mode == "mock" and (ai["overwrite"] or not existing):
+                value = canned_column(ai, {"first_name": contact_name.split(" ")[0], "full_name": contact_name,
+                                           "company_name": company, "title": row.get("jobTitle"), "location": location})
+                cost += ai["cost"]
+            elif self.mode == "instantly":
+                value = profile.get(ai["name"])
+            else:
+                value = None
+            if value is not None:
+                db.execute("""INSERT INTO leadfinder_enrich_results(list_id,prospect_id,column_key,value) VALUES(?,?,?,?)
+                              ON CONFLICT(list_id,prospect_id,column_key) DO UPDATE SET value=excluded.value""",
+                           (list_id, prospect, key, json.dumps({"label": ai["name"], "value": clean_text(value, 2000),
+                                                              "mode": self.mode})))
         return prospect, cost
 
     def finish(self, db, job, charged, status, error=""):

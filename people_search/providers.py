@@ -161,12 +161,16 @@ class InstantlyProvider:
         payload = self.payload(request["filters"], request["options"])
         payload["search_filters"].update({k: payload.pop(k) for k in
                                          ("skip_owned_leads", "show_one_lead_per_company")})
+        ai = request.get("ai")
+        ai_payload = {ai["name"]: {"output_column": ai["name"], "input_columns": ai["inputs"],
+                   "prompt": ai["prompt"], "model_version": ai["model"], "overwrite": ai["overwrite"],
+                   "use_instantly_account": True}} if ai else None
         response = self.call(SUPERSEARCH + "/enrich-leads-from-supersearch", {
             **payload, "limit": request["count"], "search_name": request["name"],
             "list_name": request["remote_name"], "work_email_enrichment": request["email"],
             "fully_enriched_profile": request["profile"], "skip_rows_without_email": request["email"],
             **({"custom_flow": request["flow"]} if request["email"] and request["flow"] else {}),
-            **({"ai_enrichment": request["ai"]} if request.get("ai") else {}),
+            **({"ai_enrichment": ai_payload} if ai_payload else {}),
         })
         return {"providerJobId": response.get("background_job_id"), "listRef": response["resource_id"]}
 

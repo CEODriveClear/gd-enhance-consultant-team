@@ -10,3 +10,5 @@
 - Import records — leave new email addresses unconsented, preserve existing permission, and create no sends. Resume read operations after a restart. Require review if a live creation request may have been accepted before the response was saved.
 - Search library — save filters in the shared workspace and retain 25 recent unique queries. The CRM has no separate user records.
 - AI and places — mock mode always uses canned fixtures. Live mode optionally uses OPENAI_API_KEY and GOOGLE_PLACES_API_KEY with server-side validation and the existing model setting.
+- Existing-list enrichment — run it on local sample fixtures and store simulated outputs separately from CRM contact details. Live enrichment runs at conversion because CRM lists can mix local profiles and multiple remote lists and the public API targets a remote resource.
+- Waterfall — retain the order and enabled state centrally, and snapshot the enabled steps into each conversion. Demo waterfalls only return reserved .example addresses.

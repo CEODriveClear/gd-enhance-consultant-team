@@ -622,7 +622,8 @@
     const countMode = convertField("count").value;
     return {count: selected.size || (countMode === "all" ? limit :
       countMode === "custom" ? Number(convertField("custom").value) : Number(countMode)),
-      email: convertField("email").checked, profile: convertField("profile").checked};
+      email: convertField("email").checked, profile: convertField("profile").checked,
+      ai: convertField("ai-toggle").checked ? convertAi.read() : null};
   }
   async function estimate() {
     const sequence = ++quoteSequence;
@@ -631,6 +632,8 @@
     submit.disabled = true;
     convertField("custom-wrap").hidden = convertField("count").value !== "custom" || !!selected.size;
     convertField("name-wrap").hidden = convertField("list").value !== "0" && convertField("destination").value === "list";
+    convertField("ai").hidden = !convertField("ai-toggle").checked;
+    convertField("ai").querySelector("fieldset").disabled = !convertField("ai-toggle").checked;
     const options = conversion();
     if (!Number.isInteger(options.count) || options.count < 1 || options.count > (selected.size || result?.total || 0)) {
       quote.textContent = "Choose a count within the available results.";
@@ -650,7 +653,7 @@
   }
   find("convert").onclick = () => void run(null, async () => {
     if (!result?.total) return;
-    const {lists} = await api(base + "/destinations");
+    const [{lists}, metadata] = await Promise.all([api(base + "/destinations"), enrichmentOptions()]);
     if (!result?.total || !active) return;
     const limit = selected.size || result.total;
     convertField("list").replaceChildren(new Option("New customer list", "0"),
@@ -664,6 +667,7 @@
     countSelect.value = pickedCount(limit, selected.size);
     convertField("custom").max = limit;
     convertField("custom").value = Math.min(25, limit);
+    convertAi ||= columnEditor(convertField("ai"), metadata);
     conversionKey = crypto.randomUUID();
     convertField("dialog").showModal();
     await estimate();
@@ -684,5 +688,208 @@
       await refreshCredits();
     });
   });
+  let enrichmentMetadata, convertAi, listAi;
+  function enrichmentOptions() {
+    enrichmentMetadata ||= api(base + "/enrichment-options").catch(error => {
+      enrichmentMetadata = undefined;
+      throw error;
+    });
+    return enrichmentMetadata;
+  }
+  function columnEditor(parent, metadata) {
+    const editor = node("fieldset");
+    editor.className = "stack compact";
+    editor.append(node("legend", "AI column"));
+    const choices = Object.fromEntries(Object.entries(metadata.starters).map(([id, starter]) => [id, starter.name || "Custom prompt"]));
+    const template = add(editor, "Starting point", select(choices));
+    const name = add(editor, "Column name", node("input"));
+    name.maxLength = 100;
+    const prompt = add(editor, "Instructions", node("textarea"));
+    prompt.rows = 3;
+    prompt.maxLength = 2000;
+    const insert = add(editor, "Insert a field", select({"": "Choose a field", ...Object.fromEntries(metadata.inputs.map(key => [key, key.replaceAll("_", " ")]))}));
+    insert.onchange = () => {
+      if (!insert.value) return;
+      prompt.setRangeText("{{" + insert.value + "}}", prompt.selectionStart, prompt.selectionEnd, "end");
+      insert.value = "";
+      prompt.focus();
+      prompt.dispatchEvent(new Event("change", {bubbles: true}));
+    };
+    const model = add(editor, "Model", select(metadata.models));
+    const overwrite = add(editor, "Replace existing values", node("input"));
+    overwrite.type = "checkbox";
+    const applyStarter = () => {
+      const initial = metadata.starters[template.value];
+      name.value = initial.name;
+      prompt.value = initial.prompt;
+    };
+    template.onchange = applyStarter;
+    applyStarter();
+    parent.replaceChildren(editor);
+    return {read: () => ({template: template.value, name: name.value, prompt: prompt.value,
+      model: model.value, overwrite: overwrite.checked})};
+  }
+
+  const providerNames = {instantly: "Primary directory", findymail: "Findymail", leadmagic: "LeadMagic",
+    icypeas: "Icypeas", prospeo: "Prospeo", wiza: "Wiza", contactout: "ContactOut", bettercontact: "BetterContact"};
+  let steps = [];
+  function moveStep(from, to) {
+    if (from === to || to < 0 || to >= steps.length) return;
+    steps.splice(to, 0, steps.splice(from, 1)[0]);
+    paintWaterfall();
+    find("waterfall-steps").children[to]?.querySelector("button")?.focus();
+  }
+  function paintWaterfall() {
+    find("waterfall-steps").replaceChildren(...steps.map((step, index) => {
+      const row = node("li"), label = node("label", providerNames[step.id]);
+      const on = node("input");
+      on.type = "checkbox";
+      on.checked = step.enabled;
+      on.onchange = () => { step.enabled = on.checked; };
+      label.prepend(on);
+      row.draggable = true;
+      row.ondragstart = event => { event.dataTransfer.setData("text/plain", String(index)); };
+      row.ondragover = event => event.preventDefault();
+      row.ondrop = event => {
+        event.preventDefault();
+        const from = event.dataTransfer.getData("text/plain");
+        if (/^[0-7]$/.test(from) && Number(from) < steps.length) moveStep(Number(from), index);
+      };
+      row.append(label, node("small", step.id === "instantly" ? "1 credit per match" : "2 credits per match"));
+      for (const [caption, action, disabled] of [
+        ["Up", () => moveStep(index, index - 1), index === 0],
+        ["Down", () => moveStep(index, index + 1), index === steps.length - 1],
+        ["Remove", () => { steps.splice(index, 1); paintWaterfall(); }, false],
+      ]) {
+        const button = node("button", caption);
+        button.type = "button";
+        button.className = "secondary";
+        button.setAttribute("aria-label", caption + " " + providerNames[step.id]);
+        button.disabled = disabled;
+        button.onclick = action;
+        row.append(button);
+      }
+      return row;
+    }));
+    find("waterfall-add").replaceChildren(new Option("Choose a provider", ""),
+      ...Object.entries(providerNames).filter(([id]) => !steps.some(step => step.id === id))
+        .map(([id, label]) => new Option(label, id)));
+  }
+  find("open-waterfall").onclick = () => void run(null, async () => {
+    ({steps} = await api(base + "/waterfall"));
+    find("waterfall-status").textContent = "";
+    paintWaterfall();
+    find("waterfall-dialog").showModal();
+  });
+  find("waterfall-add").onchange = event => {
+    if (!event.target.value) return;
+    steps.push({id: event.target.value, enabled: true});
+    paintWaterfall();
+  };
+  find("waterfall-close").onclick = () => find("waterfall-dialog").close();
+  find("waterfall-form").onsubmit = async event => {
+    event.preventDefault();
+    try {
+      await saveRequest("PUT", base + "/waterfall", {steps});
+      find("waterfall-dialog").close();
+    } catch (error) { find("waterfall-status").textContent = error.message; }
+  };
+
+  let enrichData, enrichmentCursor, historySequence = 0;
+  const enrichField = key => find("enrich-" + key);
+  function syncEnrichForm() {
+    const kind = enrichField("kind").value;
+    enrichField("signal-wrap").hidden = kind !== "signals";
+    enrichField("ai").hidden = kind !== "ai";
+    const rate = kind === "ai" ? enrichData.starters[listAi.read().template].cost : enrichData.types[kind]?.[1];
+    enrichField("price").textContent = rate === undefined ? "" : "Up to " + (rate / 4) + " demo credits per row";
+  }
+  find("open-enrich").onclick = () => void run(null, async () => {
+    const [{lists}, metadata, {taxonomy}] = await Promise.all([
+      api(base + "/destinations"), enrichmentOptions(), api(base + "/taxonomy")]);
+    enrichData = metadata;
+    enrichField("mode").textContent = metadata.can_run
+      ? "Demo results are simulated and do not change contact permissions."
+      : "Review results from live imports. Additional list enrichments run in demo mode.";
+    enrichField("options").hidden = !metadata.can_run;
+    enrichField("options").disabled = !metadata.can_run;
+    enrichField("list").replaceChildren(...lists.map(list => new Option(list.name, list.id)));
+    enrichField("kind").replaceChildren(...Object.entries(metadata.types).map(([kind, details]) => new Option(details[0], kind)));
+    enrichField("signal").replaceChildren(...taxonomy.signals.map(key => new Option(key.replaceAll("_", " "), key)));
+    listAi ||= columnEditor(enrichField("ai"), metadata);
+    syncEnrichForm();
+    enrichField("dialog").showModal();
+    await loadEnrichment();
+  });
+  enrichField("close").onclick = () => enrichField("dialog").close();
+  enrichField("list").onchange = () => void loadEnrichment();
+  enrichField("form").addEventListener("change", syncEnrichForm);
+  enrichField("form").onsubmit = event => { event.preventDefault(); void runEnrichment(false, event.submitter); };
+  enrichField("test").onclick = event => void runEnrichment(true, event.currentTarget);
+  enrichField("next").onclick = () => void loadEnrichment(enrichmentCursor);
+  async function runEnrichment(test, button) {
+    const kind = enrichField("kind").value;
+    button.disabled = true;
+    try {
+      const run = await api(base + "/enrich", {list_id: Number(enrichField("list").value), kind,
+        signal: enrichField("signal").value, ai: kind === "ai" ? listAi.read() : null,
+        limit: test ? 10 : Number(enrichField("limit").value), auto_update: !test && enrichField("auto").checked});
+      await loadEnrichment();
+      enrichField("status").textContent = run.processed + " rows updated · " + run.charged + " demo credits used";
+      if (creditInfo) void refreshCredits();
+    } catch (error) { enrichField("status").textContent = error.message; }
+    finally { button.disabled = false; }
+  }
+  function providerTrail(trail) {
+    const details = node("details");
+    details.append(node("summary", "Provider results"));
+    const statuses = node("ul");
+    for (const hit of trail) statuses.append(node("li", (providerNames[hit.provider] || "Provider") + " · " + hit.status));
+    details.append(statuses);
+    return details;
+  }
+  async function loadEnrichment(after = 0) {
+    const sequence = ++historySequence;
+    const status = enrichField("status");
+    const list = enrichField("list").value;
+    status.textContent = list ? "" : "Create a customer list to try enrichment.";
+    enrichField("history").replaceChildren();
+    enrichField("results").replaceChildren();
+    enrichField("next").hidden = true;
+    if (!list) return;
+    try {
+      const report = await api(base + "/enrichments?list=" + list + "&after=" + after);
+      if (sequence !== historySequence) return;
+      enrichField("history").replaceChildren(...(report.runs.length ? report.runs.map(run => {
+        const item = node("div", run.name + " · " + run.processed + " rows · " + run.charged + " demo credits");
+        item.className = "people-enrichment-row";
+        if (run.auto_update) {
+          const stop = node("button", "Stop auto-update");
+          stop.className = "secondary";
+          stop.onclick = async () => {
+            try {
+              await api(base + "/enrichments/stop", {id: run.id});
+              await loadEnrichment();
+            } catch (error) { status.textContent = error.message; }
+          };
+          item.append(" ", stop);
+        }
+        return item;
+      }) : [node("p", "No runs yet.")]));
+      enrichField("results").replaceChildren(...(report.rows.length ? report.rows.map(row => {
+        const item = node("details"), name = node("summary", [row.name, row.company].filter(Boolean).join(" · ") || "Profile");
+        item.className = "people-enrichment-row";
+        item.append(name);
+        for (const column of row.columns) {
+          item.append(node("p", column.label + " · " + column.value));
+          if (column.trail?.length) item.append(providerTrail(column.trail));
+        }
+        if (row.providers.length) item.append(providerTrail(row.providers));
+        return item;
+      }) : [node("p", "No profile results yet.")]));
+      enrichmentCursor = report.next;
+      enrichField("next").hidden = !report.next;
+    } catch (error) { if (sequence === historySequence) status.textContent = error.message; }
+  }
   document.addEventListener("gd:navigate", event => void enter(event.detail));
 })();

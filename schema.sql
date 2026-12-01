@@ -295,3 +295,45 @@ CREATE TABLE IF NOT EXISTS leadfinder_recent_searches (
     state TEXT PRIMARY KEY,
     updated INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS leadfinder_waterfall (
+    workspace INTEGER PRIMARY KEY CHECK (workspace=1),
+    steps TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS leadfinder_enrich_runs (
+    id INTEGER PRIMARY KEY,
+    list_id INTEGER NOT NULL REFERENCES lists(id),
+    kind TEXT NOT NULL,
+    column_key TEXT NOT NULL,
+    request TEXT NOT NULL,
+    auto_update INTEGER NOT NULL DEFAULT 0,
+    processed INTEGER NOT NULL DEFAULT 0,
+    charged_units INTEGER NOT NULL DEFAULT 0,
+    created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS leadfinder_enrich_automatic ON leadfinder_enrich_runs(list_id)
+    WHERE auto_update=1;
+
+CREATE TABLE IF NOT EXISTS leadfinder_enrich_results (
+    list_id INTEGER NOT NULL,
+    prospect_id INTEGER NOT NULL REFERENCES prospects(id),
+    column_key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    run_id INTEGER REFERENCES leadfinder_enrich_runs(id),
+    PRIMARY KEY(list_id,prospect_id,column_key),
+    FOREIGN KEY(prospect_id,list_id) REFERENCES prospect_lists(prospect_id,list_id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS leadfinder_enrich_pending (
+    run_id INTEGER NOT NULL REFERENCES leadfinder_enrich_runs(id),
+    prospect_id INTEGER NOT NULL REFERENCES prospects(id),
+    PRIMARY KEY(run_id,prospect_id)
+);
+
+CREATE TRIGGER IF NOT EXISTS leadfinder_auto_enrich_new_members
+AFTER INSERT ON prospect_lists
+BEGIN
+    INSERT OR IGNORE INTO leadfinder_enrich_pending(run_id,prospect_id)
+        SELECT id, NEW.prospect_id FROM leadfinder_enrich_runs
+        WHERE list_id=NEW.list_id AND auto_update=1;
+END;

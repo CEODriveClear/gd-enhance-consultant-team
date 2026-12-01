@@ -5,7 +5,9 @@ import threading
 import time
 from collections import OrderedDict
 
-from .assist import AiFilterGenerator, PlacesResolver
+from .assist import AiFilterGenerator, PlacesResolver, ai_column
+from .enrichment import Enrichment
+from .waterfall import steps_for, update_steps
 from .searches import PATH as SAVED_SEARCHES, Searches
 from .filters import FIELDS, OPTIONS, TAXONOMY, normalize_state, to_search_filters
 from .imports import ImportJobs, pricing
@@ -27,6 +29,7 @@ class PeopleSearch:
                                     os.environ.get("OPENAI_MODEL", "gpt-4.1-mini"))
         self.jobs = ImportJobs(self)
         self.searches = Searches(desk)
+        self.enrichment = Enrichment(self)
         self.cache = OrderedDict()
         self.lock = threading.Lock()
 
@@ -62,7 +65,22 @@ class PeopleSearch:
     def route(self, method, path, query, data=None):
         if path == SAVED_SEARCHES or path.startswith(SAVED_SEARCHES + "/"):
             return self.searches.saved(method, path, data)
+        if path == "/api/leadfinder/waterfall":
+            if method == "GET":
+                with self.desk.db() as db:
+                    return {"steps": steps_for(db)}
+            if method == "PUT":
+                with self.desk.db(True) as db:
+                    return {"steps": update_steps(db, data)}
         if method == "GET":
+            if path == "/api/leadfinder/enrichment-options":
+                return self.enrichment.definitions()
+            if path == "/api/leadfinder/enrichments":
+                list_id = query.get("list", [""])[0]
+                after = query.get("after", ["0"])[0]
+                if not list_id.isdecimal() or not after.isdecimal() or max(len(list_id), len(after)) > 15:
+                    raise ValueError("Choose a list and a valid results page.")
+                return self.enrichment.history(int(list_id), int(after))
             if path == "/api/leadfinder/recent-searches":
                 return self.searches.recent()
             if path == "/api/credits":
@@ -80,12 +98,17 @@ class PeopleSearch:
             if path == "/api/leadfinder/places":
                 return {"places": self.places.suggest(query.get("q", [""])[0])}
         if method == "POST":
+            if path == "/api/leadfinder/enrich":
+                return self.enrichment.run(data)
+            if path == "/api/leadfinder/enrichments/stop":
+                return self.enrichment.stop(data)
             if path == "/api/leadfinder/convert":
                 return self.jobs.enqueue(data)
             if path == "/api/leadfinder/credits/top-up":
                 return self.jobs.top_up(data)
             if path == "/api/leadfinder/estimate":
-                return pricing(data.get("count"), data.get("email", True), data.get("profile", True))
+                extra = ai_column(data["ai"])["cost"] if data.get("ai") else 0
+                return pricing(data.get("count"), data.get("email", True), data.get("profile", True), extra)
             if path == "/api/leadfinder/ai-filters":
                 return {"state": self.ai.generate(data.get("sentence"))}
             if path == "/api/leadfinder/preview":
