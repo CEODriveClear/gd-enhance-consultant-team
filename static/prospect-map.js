@@ -35,7 +35,7 @@
   let matchingSearch;
   let listNames = {};
   let detailRequest = 0;
-  let pageCursors = [0];
+  let pageCursors = [{offset:0}];
   let next;
   let detail;
   let detailTrigger;
@@ -232,9 +232,16 @@
 
   function resetPages() {
     clearTimeout(timer);
-    pageCursors = [0];
+    pageCursors = [{offset:0}];
     abortGroups();
     void refreshList();
+  }
+
+  const GRAPH_DRAW_LIMIT = 20_000;
+  let graphThrough = 0;
+
+  function pageAfter(result) {
+    return result.next == null ? null : {offset:result.next, ...(result.cursor ? {cursor:result.cursor} : {})};
   }
 
   async function loadGraph() {
@@ -252,12 +259,16 @@
         through = page.through;
         after = page.next;
         feedback.textContent = "Loading map · " + count(rows.length) + " prospects";
-      } while (after);
+      } while (after && rows.length < GRAPH_DRAW_LIMIT);
+      graphThrough = rows.at(-1)?.[0] || 0;
+      matchingSearch = null;
       group.options[1].disabled = !rows.some(row => row[5]);
       group.options[2].disabled = !rows.some(row => row[6]);
       if (group.selectedOptions[0].disabled) group.value = "list";
       atlas.setRows(rows,group.value,listNames);
-      feedback.textContent = count(rows.length) + " mapped prospects";
+      feedback.textContent = after ? "Showing " + count(rows.length) + " points · see List for all prospects"
+        : count(rows.length) + " mapped prospects";
+      if (search.value.trim()) void refreshList();
     } catch (error) {
       if (request.signal.aborted) return;
       setView(false);
@@ -275,22 +286,23 @@
     if (!state || state.mode === "locked" || overview.hidden) return;
     const filter = mapView ?
       {list_id:Number(list.value), called:calls.value, q:search.value.trim(), stage, after:0} :
-      {...directorySettings(), directory:true, offset:pageCursors.at(-1)};
-    const key = JSON.stringify([mapView,filter]);
+      {...directorySettings(), directory:true, ...pageCursors.at(-1)};
+    const key = JSON.stringify([mapView,filter,graphThrough]);
     if (listRequest && !listRequest.signal.aborted && key === listKey) return;
     listRequest?.abort();
     const request = new AbortController();
     listRequest = request;
     listKey = key;
-    const cachedIds = matchingSearch?.query === filter.q ? matchingSearch.ids : null;
+    const cachedIds = matchingSearch?.query === filter.q && matchingSearch.through === graphThrough ? matchingSearch.ids : null;
+    const through = graphThrough;
     try {
       const [response, matches] = await Promise.all([
         api("/api/prospects",filter,{signal:request.signal}),
-        atlas && filter.q && !cachedIds ? api("/api/prospect-graph",{q:filter.q},{signal:request.signal}) : null,
+        atlas && through && filter.q && !cachedIds ? api("/api/prospect-graph",{q:filter.q,through},{signal:request.signal}) : null,
       ]);
       if (request.signal.aborted) return;
       const ids = matches ? new Set(matches.ids) : cachedIds;
-      if (matches) matchingSearch = {query:filter.q,ids};
+      if (matches) matchingSearch = {query:filter.q,through,ids};
       atlas?.setFilter({stage:filter.stage,list:filter.list_id,called:filter.called,ids});
       if (atlas && focusSearch && filter.q && response.records[0]) {
         atlas.focus(response.records[0].id);
@@ -387,20 +399,20 @@
       section.open = expanded.has(group.value);
       section.addEventListener("toggle", () => {
         if (section.open && !content.childElementCount && !groupRequests.has(section)) {
-          void openGroup(section, content, group.value, 0);
+          void openGroup(section, content, group.value, [{offset:0}]);
         }
       });
       return section;
     }));
   }
 
-  async function openGroup(section, container, niche, offset) {
+  async function openGroup(section, container, niche, pages) {
     groupRequests.get(section)?.abort();
     const request = new AbortController();
     groupRequests.set(section, request);
     container.setAttribute("aria-busy", "true");
     try {
-      const data = await api("/api/prospects", {...directorySettings(), group:niche, offset, directory:true},
+      const data = await api("/api/prospects", {...directorySettings(), group:niche, ...pages.at(-1), directory:true, options:false},
         {signal:request.signal});
       if (request.signal.aborted || !section.isConnected) return;
       if (!data.records.length) {
@@ -408,13 +420,13 @@
         return;
       }
       container.replaceChildren(directoryTable(data.records));
-      if (offset || data.next != null) {
+      if (pages.length > 1 || data.next != null) {
         const pager = node("div", undefined, "pager");
-        const back = control("Previous", () => openGroup(section, container, niche, Math.max(0, offset - 32)));
-        const next = control("Next", () => openGroup(section, container, niche, data.next));
-        back.disabled = !offset;
+        const back = control("Previous", () => openGroup(section, container, niche, pages.slice(0, -1)));
+        const next = control("Next", () => openGroup(section, container, niche, [...pages, pageAfter(data)]));
+        back.disabled = pages.length === 1;
         next.disabled = data.next == null;
-        pager.append(back, node("span", "Page " + (offset / 32 + 1)), next);
+        pager.append(back, node("span", "Page " + pages.length), next);
         container.append(pager);
       }
     } catch (error) {
@@ -488,7 +500,7 @@
       results.replaceChildren(empty);
     }
     results.scrollTop = 0;
-    next = result.next;
+    next = pageAfter(result);
     $("#prospect-pager").hidden = grouped.checked || (!next && pageCursors.length === 1);
     $("#prospect-previous").disabled = pageCursors.length === 1;
     $("#prospect-next").disabled = !next;

@@ -303,11 +303,11 @@ def local_today(timezone):
     return datetime.now(timezone).date()
 
 
-def backfill_places(db):
+def backfill_places(db, *, dirty_only=False):
     """Fill region codes from location text already stored on prospect profiles."""
-    rows = db.execute(
-        "SELECT prospect_id, location FROM prospect_profiles WHERE region='' AND location!=''"
-    ).fetchall()
+    source = ("FROM scale_dirty d CROSS JOIN prospect_profiles pp ON pp.prospect_id=d.prospect_id"
+              if dirty_only else "FROM prospect_profiles pp")
+    rows = db.execute(f"SELECT pp.prospect_id,pp.location {source} WHERE pp.region='' AND pp.location!=''").fetchall()
     for row in rows:
         place = locate_record(location=row["location"])
         if not (place["region"] or place["city"]):

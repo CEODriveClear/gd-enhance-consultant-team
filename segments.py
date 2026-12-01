@@ -100,7 +100,8 @@ def predicates(filters, exclude=None):
     for key, values in filters.items():
         if key != exclude:
             placeholders = ",".join("?" for _ in values)
-            clauses.append(f"{expression(key)} IN ({placeholders})")
+            column = expression(key) if "" in values else f"pp.{FACETS[key]}"
+            clauses.append(f"{column} IN ({placeholders})")
             params.extend(values)
     return clauses, params
 
@@ -122,6 +123,9 @@ def option_label(key, value, niche_label=""):
 
 
 def facet_options(db, clauses, args, filters, keys=FACETS):
+    import prospect_scale as scale
+
+    accelerated = bool(keys) and scale.ready(db)
     options = {}
     for key in keys:
         value = expression(key)
@@ -130,17 +134,24 @@ def facet_options(db, clauses, args, filters, keys=FACETS):
         query = f"SELECT {value} AS value, COUNT(*) AS count{label} {PROSPECT_SOURCE}"
         scoped = db.execute(query + where(clauses + extra) + " GROUP BY 1", (*args, *params))
         scope = {row["value"]: dict(row) for row in scoped}
-        domain = db.execute(f"SELECT {value} AS value{label} FROM prospect_profiles pp GROUP BY 1")
-        labels = {row["value"]: dict(row).get("label") or "" for row in domain}
-        labels.update({value: labels.get(value, "") for value in (*DEFAULT_VALUES.get(key, ()), "", *filters.get(key, ()), *scope)})
-        choices = [
-            {"value": value, "label": option_label(key, value, niche_label or scope.get(value, {}).get("label") or ""),
-             "count": scope.get(value, {}).get("count", 0)}
-            for value, niche_label in labels.items()
-        ]
-        if key == "region":
-            for item in choices:
-                item["group"] = COUNTRIES.get(item["value"].split("-", 1)[0], "")
-        options[key] = sorted(choices, key=lambda item: (not item["value"], item.get("group") == "Canada",
-                                                        item["label"].casefold()))
+        if accelerated:
+            labels = scale.facet_labels(db, key)
+        else:
+            domain = db.execute(f"SELECT {value} AS value{label} FROM prospect_profiles pp GROUP BY 1")
+            labels = {row["value"]: dict(row).get("label") or "" for row in domain}
+        options[key] = format_options(key, filters, scope, labels)
     return options
+
+
+def format_options(key, filters, scope, labels):
+    labels.update({value: labels.get(value, "") for value in (*DEFAULT_VALUES.get(key, ()), "", *filters.get(key, ()), *scope)})
+    choices = [
+        {"value": value, "label": option_label(key, value, niche_label or scope.get(value, {}).get("label") or ""),
+         "count": scope.get(value, {}).get("count", 0)}
+        for value, niche_label in labels.items()
+    ]
+    if key == "region":
+        for item in choices:
+            item["group"] = COUNTRIES.get(item["value"].split("-", 1)[0], "")
+    return sorted(choices, key=lambda item: (not item["value"], item.get("group") == "Canada",
+                                                    item["label"].casefold()))

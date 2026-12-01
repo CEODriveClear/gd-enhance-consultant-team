@@ -112,7 +112,7 @@ As between you and OpenAI, you own the generated output to the extent permitted 
 ## Prospect Map and Lead Finder
 
 - Use **Expand map** to keep the entire pipeline, search, and stage legend in view. Select a stage or cluster to zoom in, or search for a name, company, email, or phone to focus a prospect. **List view** uses the same filters and opens automatically on narrow screens or when WebGL is unavailable.
-- Map positions load in pages of 2,500 without a total cap. The application calculates stages using the existing CRM records. The layout runs in a worker and uses WebGL for clusters and individual points. Call logging and stage changes continue to use SQLite. Optional CSV columns **niche** (or **industry**) and **location** enable additional grouping.
+- Map positions load in pages of 2,500, with a 20,000-point browser limit. The application calculates stages using the existing CRM records. The layout runs in a worker and uses WebGL for clusters and individual points. Call logging and stage changes continue to use SQLite. Optional CSV columns **niche** (or **industry**) and **location** enable additional grouping.
 - **Lead Finder** uses an installed [Overture Places extract](https://docs.overturemaps.org/guides/places/) for business locations. Search by city, state, or the region or metro label assigned to the extract. The optional radius measures distance from the catalog center for the chosen area. Results depend on the extract’s coverage. Rows show their source and retain attribution in exports. [Overture licensing](https://docs.overturemaps.org/attribution/)
 - Hunter Discover searches companies by headquarters. The first page can return up to 25 matches. The interface marks partial results. Website enrichment uses public role inboxes. Hunter Domain Search and Email Verifier are optional. Review the credit estimate in the app before starting paid enrichment. [Hunter API](https://hunter.io/api-documentation/v2/)
 - Saving matches by directory ID, domain and location, or normalized contact channel. Existing stage and consent entries are preserved. Newly discovered addresses and phone numbers are saved with no outreach opt-in. Review or resume interrupted jobs from **Recent searches**. An interrupted paid request is marked for review before another attempt.
@@ -134,3 +134,37 @@ python -m lead_catalog dfw-places.geojsonl dfw-places.sqlite3 --area "Dallas–F
 Place the indexed catalog on the Railway volume and set its path in **Variables**. The CRM applies additive tables when it opens its existing SQLite database. Demo mode uses synthetic lead results.
 
 Run the backend checks with `python -m unittest -v test_crm_features`. They use temporary databases, reconcile seven stages with 12,000 sample records, load a 40,000-record graph, and exercise directory loading, timeout, cancellation, retry, missing configuration, deduplication, and credit approval.
+
+## Operating a large prospect catalog
+
+The CRM uses the same SQLite database and volume. On first startup after this
+upgrade, the server creates empty read models and fills them in background
+transactions. It logs when the rebuild starts and when the models are ready.
+The rebuild resumes from its SQLite checkpoint after a restart. Reads use the
+original exact queries until the rebuild completes. Normal imports and changes
+maintain the models in their source transaction. On the five-million-prospect
+benchmark database, the rebuild finished in 3 minutes 38 seconds.
+
+The checkpointed SQLite database used about 0.75 GB per million prospects,
+including indexes. For four million prospects, budget about 3.0 GB for the
+database plus space for the WAL, pending uploads, backups, and growth.
+
+The directory uses a keyset cursor for the default and name sorts in ascending
+order. Other sorts and older offset-based clients use the existing paging path.
+The browser plots up to 20,000 map points to bound download and rendering work.
+The stage totals remain exact, and the directory pages through every match.
+FTS5 accelerates substring lookup on SQLite builds with the trigram tokenizer.
+Short queries and builds without that tokenizer use the original exact lookup.
+
+Run the synthetic benchmark against an isolated database:
+
+```sh
+python tools/bench_prospects.py --rows 1000000 5000000 --runs 5 --explain --output /tmp/prospect-bench.json
+```
+
+The script starts a loopback server with a generated password and uses the
+actual CSV upload endpoint. It measures the request median and p95, import
+throughput and checkpointed SQLite bytes. Use `--app-dir` with an extracted
+checkout to measure an earlier revision. See
+[prospect scaling measurements](docs/prospect-scaling.md) for the performance
+table, volume sizing and migration timing.
