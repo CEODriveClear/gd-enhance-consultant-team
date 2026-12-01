@@ -17,6 +17,8 @@
   <script defer src="/atlas.js"></script>
   <script defer src="/prospect-map.js"></script>
   <script defer src="/lead-finder.js"></script>
+  <script defer src="/people-finder.js"></script>
+  <link rel="stylesheet" href="/people-finder.css">
   <script defer src="/territory.js"></script>
   <script defer src="/mission-globe.js"></script>
   <script defer src="/mission.js"></script>
@@ -533,15 +535,180 @@
       </form>
       <section class="panel spaced">
         <h2>Import activity</h2>
+        <div id="people-list-progress" class="stack compact" hidden></div>
         <div class="table-wrap"><table><thead><tr><th>List</th><th>Status</th><th>Records checked</th><th>Contact channels processed</th><th>Row issues</th></tr></thead><tbody id="imports"></tbody></table></div>
       </section>
       <section class="panel spaced">
-        <h2>Imported lists</h2>
+        <div class="section-head">
+          <h2>Imported lists</h2>
+          <div class="actions"><button type="button" id="people-open-privacy" class="secondary">People Search settings</button>
+          <button type="button" id="people-open-enrich" class="secondary">Enrich a list</button></div>
+        </div>
         <div class="table-wrap"><table><thead><tr><th>List</th><th>Email addresses</th><th>Eligible email</th><th>Phone numbers</th><th>Eligible SMS</th></tr></thead><tbody id="list-rows"></tbody></table></div>
       </section>
     </section>
+    <dialog id="people-privacy-dialog" class="people-convert-dialog" aria-labelledby="people-privacy-title">
+      <div class="section-head"><h2 id="people-privacy-title">People Search settings</h2><button type="button" id="people-privacy-close" class="secondary">Close</button></div>
+      <form id="people-privacy-form" class="stack compact">
+        <h3>Import suppression</h3>
+        <label>Email or company domain<input id="people-privacy-value" maxlength="254" required placeholder="example.com"></label>
+        <button type="submit" class="primary">Block from future imports</button>
+        <p id="people-privacy-status" role="status"></p>
+      </form>
+      <h3>Search activity</h3>
+      <dl id="people-metrics" class="people-metrics"></dl>
+    </dialog>
+    <dialog id="people-enrich-dialog" class="people-convert-dialog people-wide-dialog" aria-labelledby="people-enrich-title">
+      <div class="section-head">
+        <h2 id="people-enrich-title">List enrichment</h2>
+        <button type="button" class="secondary" id="people-enrich-close">Close</button>
+      </div>
+      <p class="hint" id="people-enrich-mode"></p>
+      <form id="people-enrich-form" class="stack compact">
+        <label>Customer list<select id="people-enrich-list" required></select></label>
+        <fieldset id="people-enrich-options" class="stack compact">
+          <legend>Add to this list</legend>
+          <label>Enrichment<select id="people-enrich-kind"></select></label>
+          <label id="people-enrich-signal-wrap" hidden>Signal<select id="people-enrich-signal"></select></label>
+          <div id="people-enrich-ai" hidden></div>
+          <label>Rows to check<input id="people-enrich-limit" type="number" min="1" max="200" value="10" required></label>
+          <label class="check"><input type="checkbox" id="people-enrich-auto"> Run this on new prospects in this list</label>
+          <p class="hint" id="people-enrich-price"></p>
+          <div class="actions"><button type="submit" class="primary">Run enrichment</button><button type="button" class="secondary" id="people-enrich-test">Test first 10</button></div>
+        </fieldset>
+      </form>
+      <p id="people-enrich-status" role="status"></p>
+      <h3>History</h3>
+      <div id="people-enrich-history" class="stack compact"></div>
+      <h3>Profile results</h3>
+      <div id="people-enrich-results" class="stack compact"></div>
+      <button type="button" class="secondary" id="people-enrich-next" hidden>More profiles</button>
+    </dialog>
     <section data-view="leads" hidden>
-      <header class="page-head"><p class="eyebrow">Pipeline</p><h1>Lead Finder</h1><p>Find businesses by niche and location, then review and save them to a list.</p></header>
+      <header class="page-head"><p class="eyebrow">Pipeline</p><h1>Lead Finder</h1></header>
+      <nav class="people-modes" aria-label="Lead Finder modes">
+        <a href="#leads" class="button secondary" id="people-mode">People</a>
+        <a href="#leads/businesses" class="button secondary" id="people-business-mode">Businesses</a>
+        <button type="button" id="people-credit-button" class="secondary" hidden>Credits</button>
+      </nav>
+      <section id="people-workspace" aria-label="People Search">
+        <div class="people-layout">
+          <aside class="panel people-filter-panel" aria-labelledby="people-filter-title">
+            <div class="section-head">
+              <h2 id="people-filter-title">Filters</h2>
+              <button type="button" id="people-clear" class="secondary">Clear all</button>
+            </div>
+            <form id="people-filters">
+              <div id="people-controls"></div>
+              <fieldset class="people-options"><legend>Search options</legend><div id="people-options"></div></fieldset>
+              <div class="actions">
+                <button class="primary" type="submit">Search people</button>
+                <button class="secondary" type="button" id="people-show-searches">Load</button>
+                <button class="secondary" type="button" id="people-save-search">Save</button>
+              </div>
+            </form>
+          </aside>
+          <div class="people-main">
+            <section class="panel people-landing" id="people-landing">
+              <span class="eyebrow" id="people-provider-label">People Search</span>
+              <h2>Build your next prospect list</h2>
+              <p>Find people by role, company, or location. Preview profiles for free and choose who to add to your CRM.</p>
+              <form id="people-ai-form" class="stack compact">
+                <label>Describe your audience<textarea id="people-ai-sentence" maxlength="800" rows="2" placeholder="Marketing directors at software companies in Texas with 50 to 200 employees" required></textarea></label>
+                <div><button class="primary" type="submit">Find with AI</button></div>
+              </form>
+              <p id="people-ai-status" role="status"></p>
+              <div class="people-chips" aria-label="Suggested audiences">
+                <button type="button" class="secondary people-suggestion">Dental practice owners in Dallas</button>
+                <button type="button" class="secondary people-suggestion">VP of engineering in Toronto</button>
+                <button type="button" class="secondary people-suggestion">Founders at creative agencies in Boston</button>
+              </div>
+            </section>
+            <section class="panel people-results" id="people-results" aria-labelledby="people-result-title" hidden>
+              <button type="button" class="secondary" id="people-back">Back to search</button>
+              <h2 id="people-result-title">Results</h2>
+              <p id="people-result-status" role="status"></p>
+              <div class="table-wrap" id="people-result-table">
+                <table aria-label="People Search results">
+                  <thead><tr><th scope="col"><input type="checkbox" id="people-select-all" aria-label="Select visible profiles"></th><th scope="col">Name</th><th scope="col">Title</th><th scope="col">Company</th><th scope="col">Location</th><th scope="col">LinkedIn</th></tr></thead>
+                  <tbody id="people-result-rows"></tbody>
+                </table>
+              </div>
+              <p class="hint" id="people-preview-note">The preview shows up to 50 profiles.</p>
+              <div class="people-result-bar" id="people-result-bar" hidden>
+                <strong id="people-result-count"></strong>
+                <button type="button" class="secondary" id="people-clear-selection" hidden>Clear selection</button>
+                <button type="button" class="primary" id="people-convert">Add to lists</button>
+              </div>
+            </section>
+          </div>
+        </div>
+        <dialog id="people-search-library" class="people-convert-dialog" aria-labelledby="people-library-title">
+          <div class="section-head"><h2 id="people-library-title">Search library</h2><button type="button" class="secondary" id="people-library-close">Close</button></div>
+          <div class="actions"><button type="button" class="secondary" id="people-library-saved">Saved</button><button type="button" class="secondary" id="people-library-recent">Recent</button></div>
+          <div class="stack compact" id="people-library-items"></div>
+          <p id="people-library-status" role="status"></p>
+        </dialog>
+        <dialog id="people-save-dialog" class="people-convert-dialog" aria-labelledby="people-save-title">
+          <form id="people-save-form" class="stack compact">
+            <h2 id="people-save-title">Save search</h2>
+            <label>Search name<input id="people-save-name" maxlength="100" required></label>
+            <label id="people-save-replace-wrap" class="check" hidden><input type="checkbox" id="people-save-replace"> Replace with today's filters</label>
+            <p id="people-save-status" role="status"></p>
+            <div class="actions"><button type="submit" class="primary">Save search</button><button type="button" class="secondary" id="people-save-close">Close</button></div>
+          </form>
+        </dialog>
+        <section id="people-jobs" class="panel spaced stack compact" aria-label="Profile imports" hidden></section>
+        <dialog id="people-credit-dialog" class="people-convert-dialog" aria-labelledby="people-credit-title">
+          <form id="people-credit-form" class="stack compact">
+            <h2 id="people-credit-title">Demo credits</h2>
+            <p class="hint">Demo credits are for testing this workspace.</p>
+            <label>Credits to add<input id="people-credit-amount" type="number" min="1" max="100000" value="500" required></label>
+            <div class="actions"><button type="submit" class="primary">Add demo credits</button><button type="button" class="secondary" id="people-credit-close">Close</button></div>
+          </form>
+        </dialog>
+        <dialog id="people-waterfall-dialog" class="people-convert-dialog" aria-labelledby="people-waterfall-title">
+          <form id="people-waterfall-form" class="stack compact">
+            <h2 id="people-waterfall-title">Email provider order</h2>
+            <p class="hint">Move providers into the order you want to try. Work email uses the first verified match.</p>
+            <ol id="people-waterfall-steps" class="people-waterfall-steps"></ol>
+            <label>Add a provider<select id="people-waterfall-add"></select></label>
+            <p id="people-waterfall-status" role="status"></p>
+            <div class="actions"><button class="primary" type="submit">Save order</button><button class="secondary" type="button" id="people-waterfall-close">Close</button></div>
+          </form>
+        </dialog>
+        <dialog id="people-convert-dialog" class="people-convert-dialog" aria-labelledby="people-convert-title">
+          <form id="people-convert-form" class="stack">
+            <div class="section-head">
+              <h2 id="people-convert-title">Add profiles to the CRM</h2>
+              <button type="button" class="secondary" id="people-convert-close">Close</button>
+            </div>
+            <p class="hint" id="people-convert-search"></p>
+            <label>Number of profiles
+              <select id="people-convert-count"><option value="25">25</option><option value="50">50</option><option value="100">100</option><option value="250">250</option><option value="500">500</option><option value="all">All results</option><option value="custom">Custom</option></select>
+            </label>
+            <label id="people-convert-custom-wrap" hidden>Custom count<input type="number" id="people-convert-custom" min="1"></label>
+            <details id="people-customize">
+              <summary>Customize import</summary>
+              <div class="stack compact people-customization">
+                <p class="hint">Preview fields come with each profile.</p>
+                <label class="check"><input type="checkbox" id="people-convert-email" checked> Find work email</label>
+                <button type="button" class="secondary" id="people-open-waterfall">Email provider order</button>
+                <label class="check"><input type="checkbox" id="people-convert-profile" checked> Add company and role details</label>
+                <label class="check"><input type="checkbox" id="people-convert-ai-toggle"> Add an AI column</label>
+                <div id="people-convert-ai" hidden></div>
+                <label>Destination<select id="people-convert-destination"><option value="list">Customer list</option><option value="campaign">Campaign draft</option></select></label>
+                <label>Customer list<select id="people-convert-list"><option value="0">New customer list</option></select></label>
+                <label id="people-convert-name-wrap">Name<input id="people-convert-name" maxlength="100"></label>
+              </div>
+            </details>
+            <p id="people-convert-estimate" role="status"></p>
+            <button type="submit" class="primary" id="people-convert-submit" disabled>Start import</button>
+          </form>
+        </dialog>
+      </section>
+      <div id="lead-business-workspace" hidden>
+      <p class="hint">Find businesses by niche and location, then review and save them to a list.</p>
       <form id="lead-search" class="panel search-panel stack compact">
         <p class="lead-setup" id="lead-setup" role="status" hidden></p>
         <div class="lead-search-fields">
@@ -597,6 +764,7 @@
           <table aria-label="Businesses found"><thead><tr><th scope="col">Select</th><th scope="col">Business</th><th scope="col">Location</th><th scope="col">Website and phone</th><th scope="col">Work email</th><th scope="col">CRM</th></tr></thead><tbody id="lead-results"></tbody></table>
         </div>
       </section>
+      </div>
     </section>
     <section data-view="discovery" hidden>
       <header class="page-head"><p class="eyebrow">Pipeline</p><h1>Email finder</h1><p>Find public company emails and compare them with your customer lists.</p></header>

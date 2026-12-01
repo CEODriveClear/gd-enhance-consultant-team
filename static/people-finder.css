@@ -1,0 +1,56 @@
+.people-modes { display: flex; gap: .5rem; margin-bottom: 1rem; }
+.people-modes [aria-current="true"] { border-color: #9d81df; color: #ede4ff; background: #30264b; }
+.people-layout { display: grid; grid-template-columns: minmax(15rem, 18rem) minmax(0, 1fr); gap: 1rem; align-items: start; }
+.people-filter-panel, .people-main { min-width: 0; }
+.people-filter-panel .section-head h2, .people-results h2 { margin: 0; }
+.people-filter-panel details { border-top: 1px solid #39344e; }
+.people-filter-panel summary { cursor: pointer; font-weight: 650; padding: .65rem 0; }
+.people-filter-panel summary[data-active="true"]::after { content: " •"; color: #b9a1ff; }
+.people-controls-stack { display: grid; gap: .55rem; padding: 0 0 .75rem; }
+.people-controls-stack select[multiple] { min-height: 5.5rem; padding: .35rem; }
+.people-controls-stack label, .people-controls-stack select, .people-controls-stack input { min-width: 0; }
+.people-options { padding: .5rem 0 .75rem; border: 0; margin: .6rem 0; }
+.people-options legend { font-weight: 650; }
+.people-options .check { margin: .4rem 0; }
+.people-landing { min-height: 19rem; display: grid; align-content: center; padding: clamp(1.3rem, 4vw, 3.5rem); background: radial-gradient(ellipse at 84% 0%, #362654 0%, transparent 64%), #171625; }
+.people-landing h2 { font-size: clamp(1.8rem, 4vw, 3.1rem); line-height: 1.1; margin-block: .55rem; }
+.people-landing p { max-width: 42rem; }
+.people-results { display: grid; gap: .8rem; }
+.people-results > button { justify-self: start; }
+.people-results table { min-width: 37rem; }
+.people-results .table-wrap { max-width: 100%; }
+.people-results td { white-space: normal; vertical-align: middle; }
+.people-results input[type=checkbox], .people-options input[type=checkbox] { width: 1rem; }
+.people-owned { display: inline-block; margin-top: .2rem; color: #a0e4cc; font-size: .78rem; }
+.people-result-bar { display: flex; align-items: center; flex-wrap: wrap; gap: .7rem; position: sticky; bottom: .65rem; padding: .7rem; border: 1px solid #49405f; border-radius: .8rem; background: #211b31; }
+.people-result-bar strong { flex: 1; }
+.people-skeleton { display: block; height: .6rem; width: 75%; margin: .4rem 0; border-radius: .25rem; background: #39334b; }
+.people-chips { display: flex; flex-wrap: wrap; gap: .25rem; }
+.people-chip { max-width: 100%; overflow-wrap: anywhere; font-size: .8rem; }
+@media (max-width: 1050px) { .people-layout { grid-template-columns: minmax(13rem, 15rem) minmax(0, 1fr); } }
+@media (max-width: 820px) { .people-layout { grid-template-columns: minmax(0, 1fr); } }
+.people-convert-dialog { width: min(36rem, calc(100% - 1.5rem)); max-height: calc(100dvh - 2rem); overflow: auto; }
+.people-convert-dialog h2 { margin: 0; }
+.people-customization { padding-top: .8rem; }
+.people-convert-dialog summary { cursor: pointer; }
+.people-modes #people-credit-button { margin-left: auto; }
+.people-modes { flex-wrap: wrap; }
+.people-import-card { border-top: 1px solid #39344e; padding: .7rem 0; display: grid; gap: .35rem; }
+.people-import-card p { margin: 0; }
+.people-import-card progress { width: 100%; accent-color: #ab8af9; }
+.people-landing #people-ai-form { margin-top: 1rem; }
+.people-library-row { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; }
+.people-library-row > :first-child { flex: 1; text-align: left; overflow-wrap: anywhere; }
+.people-convert-dialog [aria-pressed="true"] { border-color: #aa90ec; }
+.people-wide-dialog { width: min(49rem, calc(100% - 1.5rem)); }
+.people-convert-dialog fieldset { min-width: 0; border-radius: .65rem; padding: .7rem; border: 1px solid #514667; }
+.people-waterfall-steps { display: grid; gap: .45rem; padding-left: 1.2rem; }
+.people-waterfall-steps li { padding: .5rem; border: 1px solid #39344e; border-radius: .5rem; cursor: grab; }
+.people-waterfall-steps li label { display: inline-flex; align-items: center; gap: .4rem; margin-right: .5rem; }
+.people-waterfall-steps li input { width: 1rem; }
+.people-waterfall-steps li button { margin: .25rem .25rem 0 0; }
+.people-enrichment-row { border-top: 1px solid #39344e; padding: .5rem 0; overflow-wrap: anywhere; }
+.people-metrics > div { display: flex; justify-content: space-between; gap: 1rem; border-top: 1px solid #39344e; padding: .5rem 0; }
+.people-metrics dd { margin: 0; font-variant-numeric: tabular-nums; }
+.people-signal-list, .people-signal-row { display: grid; gap: .45rem; min-width: 0; }
+.people-signal-row { padding: .6rem; border: 1px solid var(--work-edge); border-radius: .6rem; }

@@ -241,3 +241,129 @@ CREATE TABLE IF NOT EXISTS mission_goal (
     revenue_mode TEXT NOT NULL CHECK (revenue_mode IN ('auto','manual')),
     manual_cents INTEGER
 );
+
+CREATE TABLE IF NOT EXISTS lead_import_jobs (
+    id TEXT PRIMARY KEY,
+    request_key TEXT NOT NULL UNIQUE,
+    mode TEXT NOT NULL CHECK (mode IN ('mock','instantly')),
+    request_json TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('queued','starting','running','complete','failed','review')),
+    reserved_units INTEGER NOT NULL DEFAULT 0 CHECK (reserved_units >= 0),
+    charged_units INTEGER NOT NULL DEFAULT 0 CHECK (charged_units >= 0),
+    provider_json TEXT,
+    list_id INTEGER REFERENCES lists(id),
+    draft_id INTEGER REFERENCES campaign_drafts(id),
+    progress INTEGER NOT NULL DEFAULT 0,
+    saved INTEGER NOT NULL DEFAULT 0,
+    checked INTEGER NOT NULL DEFAULT 0,
+    error TEXT NOT NULL DEFAULT '',
+    created INTEGER NOT NULL,
+    next_check INTEGER NOT NULL DEFAULT 0,
+    updated INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS lead_import_jobs_due ON lead_import_jobs(mode, status, next_check, created);
+
+CREATE TABLE IF NOT EXISTS credit_ledger (
+    id INTEGER PRIMARY KEY,
+    job_id TEXT REFERENCES lead_import_jobs(id),
+    kind TEXT NOT NULL CHECK (kind IN ('top_up','reserve','charge','release')),
+    units INTEGER NOT NULL,
+    balance_after INTEGER NOT NULL CHECK (balance_after >= 0),
+    created INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS leadfinder_owned (
+    mode TEXT NOT NULL,
+    provider_id TEXT NOT NULL,
+    prospect_id INTEGER NOT NULL REFERENCES prospects(id),
+    provider_results TEXT NOT NULL DEFAULT '[]',
+    PRIMARY KEY(mode, provider_id)
+);
+CREATE INDEX IF NOT EXISTS leadfinder_owned_prospect ON leadfinder_owned(prospect_id);
+
+
+CREATE TABLE IF NOT EXISTS leadfinder_saved_searches (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+    state TEXT NOT NULL,
+    created INTEGER NOT NULL,
+    updated INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS leadfinder_recent_searches (
+    state TEXT PRIMARY KEY,
+    updated INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS leadfinder_waterfall (
+    workspace INTEGER PRIMARY KEY CHECK (workspace=1),
+    steps TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS leadfinder_enrich_runs (
+    id INTEGER PRIMARY KEY,
+    list_id INTEGER NOT NULL REFERENCES lists(id),
+    kind TEXT NOT NULL,
+    column_key TEXT NOT NULL,
+    request TEXT NOT NULL,
+    auto_update INTEGER NOT NULL DEFAULT 0,
+    processed INTEGER NOT NULL DEFAULT 0,
+    charged_units INTEGER NOT NULL DEFAULT 0,
+    created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS leadfinder_enrich_automatic ON leadfinder_enrich_runs(list_id)
+    WHERE auto_update=1;
+
+CREATE TABLE IF NOT EXISTS leadfinder_enrich_results (
+    list_id INTEGER NOT NULL,
+    prospect_id INTEGER NOT NULL REFERENCES prospects(id),
+    column_key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    run_id INTEGER REFERENCES leadfinder_enrich_runs(id),
+    PRIMARY KEY(list_id,prospect_id,column_key),
+    FOREIGN KEY(prospect_id,list_id) REFERENCES prospect_lists(prospect_id,list_id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS leadfinder_enrich_pending (
+    run_id INTEGER NOT NULL REFERENCES leadfinder_enrich_runs(id),
+    prospect_id INTEGER NOT NULL REFERENCES prospects(id),
+    PRIMARY KEY(run_id,prospect_id)
+);
+
+CREATE TRIGGER IF NOT EXISTS leadfinder_auto_enrich_new_members
+AFTER INSERT ON prospect_lists
+BEGIN
+    INSERT OR IGNORE INTO leadfinder_enrich_pending(run_id,prospect_id)
+        SELECT id, NEW.prospect_id FROM leadfinder_enrich_runs
+        WHERE list_id=NEW.list_id AND auto_update=1;
+END;
+
+CREATE TABLE IF NOT EXISTS leadfinder_suppression (
+    digest TEXT PRIMARY KEY,
+    reason TEXT NOT NULL,
+    created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS leadfinder_created_prospects (
+    prospect_id INTEGER PRIMARY KEY REFERENCES prospects(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS leadfinder_created_contacts (
+    contact_id INTEGER PRIMARY KEY REFERENCES contacts(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS leadfinder_audit (
+    id INTEGER PRIMARY KEY,
+    event TEXT NOT NULL,
+    subject TEXT NOT NULL DEFAULT '',
+    created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS leadfinder_metrics (
+    mode TEXT NOT NULL,
+    metric TEXT NOT NULL,
+    value INTEGER NOT NULL,
+    PRIMARY KEY(mode,metric)
+);
+
+CREATE TABLE IF NOT EXISTS leadfinder_profile_details (
+    mode TEXT NOT NULL,
+    provider_id TEXT NOT NULL,
+    details TEXT NOT NULL,
+    PRIMARY KEY(mode,provider_id),
+    FOREIGN KEY(mode,provider_id) REFERENCES leadfinder_owned(mode,provider_id) ON DELETE CASCADE
+);

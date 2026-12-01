@@ -14,7 +14,7 @@
   const active = new Set(["queued","running"]);
   let config, report, runId = 0, timer, pendingQuote, sequence = 0;
   let reportRequest, configRequest;
-  const visible = () => !view.hidden && !document.hidden && state?.mode !== "locked";
+  const visible = () => !view.hidden && location.hash.startsWith("#leads/businesses") && !document.hidden && state?.mode !== "locked";
 
   function setupChoices() {
     const fields = searchForm.elements;
@@ -327,7 +327,7 @@
     });
   });
   document.addEventListener("gd:navigate",event => {
-    if (event.detail === "leads") void activate();
+    if (event.detail === "leads" && visible()) void activate();
     else pausePolling();
   });
   document.addEventListener("visibilitychange", () => {

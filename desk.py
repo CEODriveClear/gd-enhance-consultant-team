@@ -137,6 +137,9 @@ class Settings:
         self.admin_configured = len(self.admin_password) >= 24
         self.lead_places_file = get("LEAD_PLACES_FILE", "").strip()
         self.hunter_key = get("HUNTER_API_KEY", "").strip()
+        self.leadfinder_provider = get("LEADFINDER_PROVIDER", "mock").strip().lower()
+        self.instantly_key = get("INSTANTLY_API_KEY", "").strip()
+        self.google_places_key = get("GOOGLE_PLACES_API_KEY", "").strip()
         self.twilio_sid = get("TWILIO_ACCOUNT_SID", "")
         self.twilio_token = get("TWILIO_AUTH_TOKEN", "")
         self.twilio_service = get("TWILIO_MESSAGING_SERVICE_SID", "")
@@ -227,6 +230,9 @@ class Desk:
             for column in ("city", "region", "country", *prospects.PROFILE_FIELDS):
                 if column not in profiles:
                     db.execute(f"ALTER TABLE prospect_profiles ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+            db.execute("""CREATE INDEX IF NOT EXISTS leadfinder_linkedin ON prospect_profiles(
+                           lower(rtrim(replace(replace(replace(linkedin,'https://',''),'http://',''),'www.',''),'/'))
+                       ) WHERE linkedin != ''""")
             db.execute("CREATE INDEX IF NOT EXISTS prospect_profiles_region ON prospect_profiles(region, prospect_id)")
             db.execute("CREATE INDEX IF NOT EXISTS prospect_profiles_niche_region ON prospect_profiles(niche_slug,region,prospect_id)")
             for column in ("sub_niche", "headcount", "owner", "outreach_status", "email_verification"):

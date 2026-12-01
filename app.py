@@ -21,6 +21,8 @@ from discovery import DiscoveryError, discover, target
 from desk import Desk, Invalid, ROOT, address_for, field, load_settings, number, now, read_date
 from lead_finder import LeadFinder
 from offers import DEMO_OFFER
+from people_search.service import PeopleSearch
+from people_search.providers import ProviderError
 from providers import Providers, basic, twilio_signature
 
 STATIC = {
@@ -37,6 +39,8 @@ STATIC = {
     "/prospect-map.js": ("prospect-map.js", "text/javascript; charset=utf-8"),
     "/atlas.js": ("atlas.js", "text/javascript; charset=utf-8"),
     "/atlas-layout.js": ("atlas-layout.js", "text/javascript; charset=utf-8"),
+    "/people-finder.js": ("people-finder.js", "text/javascript; charset=utf-8"),
+    "/people-finder.css": ("people-finder.css", "text/css; charset=utf-8"),
     "/lead-finder.js": ("lead-finder.js", "text/javascript; charset=utf-8"),
     "/territory.js": ("territory.js", "text/javascript; charset=utf-8"),
     "/mission.js": ("mission.js", "text/javascript; charset=utf-8"),
@@ -226,10 +230,21 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         self.handle_api(True)
 
+    def do_PATCH(self):
+        self.handle_api(True)
+
+    def do_PUT(self):
+        self.handle_api(True)
+
+    def do_DELETE(self):
+        self.handle_api(True)
+
     def handle_api(self, post):
         path = urlsplit(self.path).path
         s = self.settings
         try:
+            if self.command in ("PATCH", "PUT", "DELETE") and not path.startswith("/api/leadfinder/"):
+                raise Rejected(405, "Method not allowed.")
             if not s.live and self.headers.get("Host") not in {
                 f"127.0.0.1:{s.port}", f"localhost:{s.port}"
             }:
@@ -271,6 +286,18 @@ class Handler(BaseHTTPRequestHandler):
                     return
             if path == "/login" and not post:
                 self.output(303, b"", "text/plain", {"Location": "/"})
+                return
+            if path == "/api/credits" or path.startswith("/api/leadfinder/"):
+                if post and (self.headers.get("X-GD-Request") != "1" or
+                             self.headers.get("Sec-Fetch-Site") == "cross-site"):
+                    raise Rejected(403, "Open the dashboard to perform this action.")
+                data = self.read_json(64_000) if self.command in ("POST", "PATCH", "PUT") else None
+                query = parse_qs(urlsplit(self.path).query, max_num_fields=10)
+                try:
+                    payload = self.server.people_search.route(self.command, path, query, data)
+                except ValueError as exc:
+                    raise Rejected(400, str(exc)) from None
+                self.output(200, payload)
                 return
             if not post:
                 if path in STATIC:
@@ -322,6 +349,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.admin_action(path, self.read_json())
         except Rejected as exc:
             self.output(exc.status, {"error": str(exc)})
+        except ProviderError as exc:
+            headers = {"Retry-After": str(exc.retry_after)} if exc.retry_after is not None else None
+            self.output(exc.status, {"error": str(exc), **(exc.detail or {})}, extra=headers)
         except (ValueError, UnicodeError) as exc:
             message = str(exc) if isinstance(exc, (DiscoveryError, Invalid)) else "Request data is invalid."
             self.output(400, {"error": message})
@@ -702,6 +732,8 @@ def main():
         server.desk = desk
         server.campaigns = Campaigns(desk)
         server.leads = LeadFinder(desk)
+        server.people_search = PeopleSearch(desk)
+        server.people_search.jobs.recover()
         server.leads.recover()
         server.admin_sessions = AdminSessions()
         server.discovery_limit = threading.BoundedSemaphore(1)
@@ -709,7 +741,8 @@ def main():
         server.upload_limit = threading.BoundedSemaphore(1)
         threads = [threading.Thread(target=target, args=(desk, stop), daemon=True)
                    for target in (worker, import_worker)]
-        threads.append(threading.Thread(target=lead_worker, args=(server.leads, stop), daemon=True))
+        threads.extend(threading.Thread(target=lead_worker, args=(jobs, stop), daemon=True)
+                       for jobs in (server.leads, server.people_search.jobs, server.people_search.enrichment))
         for thread in threads:
             thread.start()
         print(f"GD Enhance Consultant Team · {'live' if settings.live else 'demo'} · {settings.base_url}", flush=True)
