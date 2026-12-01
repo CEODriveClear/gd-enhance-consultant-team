@@ -10,6 +10,7 @@ import time
 
 from desk import AUDIENCE_CONTACTS, Invalid, address_for, field, now, number, placeholders, read_date
 import geography
+import prospect_scale
 import prospects
 from providers import ProviderError, call
 import segments
@@ -175,8 +176,7 @@ class BulkCampaigns:
         return record
 
     def domains(self):
-        with self.desk.db(True) as db:
-            self._sync_default_domain(db)
+        with self.desk.db() as db:
             rows = db.execute("SELECT * FROM bulk_domains ORDER BY is_default DESC, domain COLLATE NOCASE").fetchall()
         return {"domains": [self._format_domain(row) for row in rows], "demo": not self.s.live,
                 "ses_region": self.s.ses_region or "us-east-1"}
@@ -295,6 +295,13 @@ class BulkCampaigns:
                 if list_name:
                     scope["list_name"] = list_name
             scope["label"] = _describe_criteria(criteria, list_name)
+            if criteria.get("filters"):
+                profile_source = (
+                    "FROM prospect_profiles pp JOIN prospects p ON p.id=pp.prospect_id "
+                    "JOIN prospect_channels pc ON pc.prospect_id=p.id "
+                    "JOIN contacts c ON c.id=pc.contact_id"
+                )
+                return scope, profile_source + where(clauses), args
             return scope, AUDIENCE_CONTACTS + where(clauses), args
 
         list_id = number({"list_id": 0, **data}, "list_id", 0)
@@ -321,8 +328,11 @@ class BulkCampaigns:
         with self.desk.db() as db:
             db.execute("BEGIN")
             scope, source, args = self.scope(db, data)
-            total = db.execute(f"SELECT COUNT(*) {source}", args).fetchone()[0]
-            eligible = db.execute(f"SELECT COUNT(*) {source} AND {PERMISSION}", args).fetchone()[0]
+            counts = db.execute(
+                f"SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN {PERMISSION} THEN 1 ELSE 0 END), 0) AS eligible {source}",
+                args,
+            ).fetchone()
+            total, eligible = int(counts["total"]), int(counts["eligible"])
             if source.startswith("FROM list_members lm"):
                 sample_source = (
                     "FROM list_members lm JOIN contacts c ON c.id=lm.contact_id "
@@ -333,18 +343,21 @@ class BulkCampaigns:
                 )
             else:
                 sample_source = source
-            rows = db.execute(
-                f"""SELECT c.id, c.name, c.address, c.opted_in, c.suppressed, c.consent_source, c.consent_at,
-                           COALESCE(p.name,'') AS prospect_name, COALESCE(p.company,'') AS company,
-                           COALESCE(pp.city,'') AS city, COALESCE(pp.region,'') AS region,
-                           COALESCE(pp.niche,'') AS niche, COALESCE(pp.email_verification,'') AS email_verification,
-                           COALESCE(pp.outreach_status,'') AS outreach_status,
-                           ({PERMISSION}) AS is_eligible
-                    {sample_source}
-                    ORDER BY is_eligible DESC, c.id
-                    LIMIT ?""",
-                (*args, limit),
-            ).fetchall()
+            select_cols = (
+                f"SELECT c.id, c.name, c.address, c.opted_in, c.suppressed, c.consent_source, c.consent_at, "
+                f"COALESCE(p.name,'') AS prospect_name, COALESCE(p.company,'') AS company, "
+                f"COALESCE(pp.city,'') AS city, COALESCE(pp.region,'') AS region, "
+                f"COALESCE(pp.niche,'') AS niche, COALESCE(pp.email_verification,'') AS email_verification, "
+                f"COALESCE(pp.outreach_status,'') AS outreach_status, ({PERMISSION}) AS is_eligible "
+            )
+            rows = list(db.execute(
+                f"{select_cols} {sample_source} AND {PERMISSION} LIMIT ?", (*args, limit),
+            ).fetchall())
+            if len(rows) < limit:
+                rows.extend(db.execute(
+                    f"{select_cols} {sample_source} AND NOT ({PERMISSION}) LIMIT ?",
+                    (*args, limit - len(rows)),
+                ).fetchall())
         samples = []
         for row in rows:
             is_ok = bool(row["is_eligible"])
@@ -520,21 +533,33 @@ class BulkCampaigns:
                 "domains": self.domains()["domains"]}
 
     def assistant_catalog(self):
-        with self.desk.db(True) as db:
-            self._sync_default_domain(db)
+        with self.desk.db() as db:
             rows = db.execute("""SELECT 'list' AS kind,id,name FROM lists
                                  UNION ALL SELECT 'segment',id,name FROM segments
                                  ORDER BY name COLLATE NOCASE,kind,id""").fetchall()
             audiences = [{"key": f"{row['kind']}:{row['id']}", "kind": row["kind"], "name": row["name"]} for row in rows]
-            list_rows = db.execute(
-                """SELECT l.id, l.name, COUNT(DISTINCT CASE WHEN c.channel='email' THEN c.id END) AS emails
-                   FROM lists l LEFT JOIN list_members lm ON lm.list_id=l.id LEFT JOIN contacts c ON c.id=lm.contact_id
-                   GROUP BY l.id ORDER BY l.name COLLATE NOCASE"""
-            ).fetchall()
+            if prospect_scale.ready(db):
+                list_rows = db.execute(
+                    """WITH totals AS (
+                           SELECT list_id, SUM(email_total) AS emails FROM scale_totals WHERE list_id>0 GROUP BY list_id
+                       )
+                       SELECT l.id, l.name, COALESCE(t.emails, 0) AS emails
+                       FROM lists l LEFT JOIN totals t ON t.list_id=l.id
+                       ORDER BY l.name COLLATE NOCASE"""
+                ).fetchall()
+                facets = prospect_scale.facets(
+                    db, {"list_id": 0, "called": "", "stage": "", "filters": {}}, segments.FACETS,
+                )
+            else:
+                list_rows = db.execute(
+                    """SELECT l.id, l.name, COUNT(CASE WHEN c.channel='email' THEN 1 END) AS emails
+                       FROM lists l LEFT JOIN list_members lm ON lm.list_id=l.id LEFT JOIN contacts c ON c.id=lm.contact_id
+                       GROUP BY l.id ORDER BY l.name COLLATE NOCASE"""
+                ).fetchall()
+                facets = segments.facet_options(db, [], [], {}, available_only=False)
             lists = [{"id": r["id"], "name": r["name"], "emails": r["emails"]} for r in list_rows]
             seg_rows = db.execute("SELECT id,name FROM segments ORDER BY name COLLATE NOCASE").fetchall()
             saved_segments = [{"id": r["id"], "name": r["name"]} for r in seg_rows]
-            facets = segments.facet_options(db, [], [], {}, available_only=False)
             domain_rows = db.execute("SELECT * FROM bulk_domains ORDER BY is_default DESC, domain COLLATE NOCASE").fetchall()
             domains = [self._format_domain(r) for r in domain_rows]
         regions = [{"value": f"US-{code}", "label": geography.pretty_name(name), "group": "United States"}
