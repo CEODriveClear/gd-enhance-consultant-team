@@ -15,11 +15,18 @@ from app import AdminSessions, Handler
 from campaigns import Campaigns, sms_segments
 from desk import Desk, Invalid, Settings, now
 from providers import ProviderError, Providers, basic, twilio_signature
+from segments import niche_slug
 
 CSV = """first_name,company,email,phone,email_opt_in,sms_opt_in,consent_source,consent_at
 Avery,River Co,avery@example.test,+19185550101,yes,yes,web form,2025-01-01T00:00:00Z
 Jordan,Oak Co,jordan@example.test,+19185550102,yes,yes,web form,2025-01-01T00:00:00Z
 Morgan,Lake Co,morgan@example.test,+19185550103,yes,yes,web form,2025-01-01T00:00:00Z
+"""
+SEGMENT_CSV = """Business,Category,Contact Name,Email,City,State,Country,Email Verification
+Lone Dental,Dentists & Dental Practices,Riley Dallas,riley-dallas@example.test,Dallas,Texas,United States,Verified
+Sunrise Dental,Dentists & Dental Practices,Casey Miami,casey-miami@example.test,Miami,Florida,United States,Verified
+Hill Clinic,Medical Practices & Clinics,Alex Austin,alex-austin@example.test,Austin,Texas,United States,Verified
+Oak Dental,Dentists & Dental Practices,Jamie Oak,,Dallas,Texas,United States,Unknown
 """
 
 
@@ -66,6 +73,63 @@ class CampaignTest(unittest.TestCase):
 
     def queue(self, payload):
         return self.campaigns.launch(self.reviewed(self.save(payload), payload))["campaign_id"]
+
+    def test_saved_segment_is_dynamic_and_requires_fresh_eligible_review(self):
+        self.desk.import_csv({"list_name": "Segment leads", "csv": SEGMENT_CSV, "confirm_consent": True})
+        dental = niche_slug("Dentists & Dental Practices")
+        criteria = {"filters": {"niche": [dental], "region": ["US-TX"]}}
+        saved_segment = self.desk.save_segment({"name": "Dentists in Texas", "criteria": criteria})
+        self.assertEqual(self.desk.segments()["segments"], [saved_segment])
+        data = self.payload(list_id=0, segment_id=saved_segment["id"])
+        initial = self.campaigns.segment_preview({"segment_id": saved_segment["id"]})
+        self.assertEqual((initial["prospect_total"], initial["excludes"]["needs_consent"]), (2, 1))
+        self.assertEqual(initial["contacts"][0]["address"], "riley-dallas@example.test")
+        draft = self.save(data)
+        reviewed = self.reviewed(draft, data)
+        with self.assertRaisesRegex(Invalid, "no eligible recipients"):
+            self.campaigns.launch(reviewed)
+        self.desk.import_csv({"list_name": "New matching import", "confirm_consent": True,
+                              "csv": SEGMENT_CSV.splitlines()[0] + "\n"
+                              "Central Dental,Dentists & Dental Practices,Emerson Dent,emerson-dent@example.test,Austin,Texas,United States,Verified"})
+        current = self.campaigns.contact_page(data)
+        self.assertEqual((current["prospect_total"], current["excludes"]["needs_consent"]), (3, 2))
+        self.desk.save_segment({"id": saved_segment["id"], "name": "Dentists in Texas",
+                                "criteria": {"filters": {"niche": [dental], "region": ["US-TX", "US-FL"]}}})
+        with self.assertRaisesRegex(Invalid, "audience changed"):
+            self.campaigns.launch(reviewed)
+        with self.desk.db() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM messages").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM campaigns").fetchone()[0], 0)
+
+    def test_split_creates_only_drafts_and_niche_copy_applies_to_preview(self):
+        self.desk.import_csv({"list_name": "Segment leads", "csv": SEGMENT_CSV, "confirm_consent": True})
+        criteria = {"filters": {"region": ["US-TX", "US-FL"]}}
+        dental = niche_slug("Dentists & Dental Practices")
+        data = self.payload(list_id=0, criteria=criteria, niche_sequences={dental: {
+            "subject": "Dental message for {company}", "body": "Dental introduction.", "steps": [],
+        }})
+        preview = self.campaigns.preview(data)
+        self.assertEqual(preview["count"], 0)
+        self.assertEqual(preview["preview_niche"], dental)
+        self.assertEqual(preview["messages"][0]["subject"], "Dental message for Lone Dental")
+        self.assertEqual(preview["samples"][0]["status"], "needs_consent")
+        with self.desk.db() as db:
+            before = [tuple(row) for row in db.execute("SELECT id,opted_in,consent_source,consent_at,suppressed FROM contacts")]
+        result = self.campaigns.split_drafts({"payload": data, "request_id": "test-split"})
+        self.assertEqual(result, {"created": 3, "matched_pairs": 3, "launched": 0})
+        self.assertEqual(self.campaigns.split_drafts({"payload": data, "request_id": "test-split"})["created"], 0)
+        drafts = {row["name"]: self.campaigns.draft(row["id"])["payload"] for row in self.campaigns.drafts()["drafts"]}
+        self.assertEqual(set(drafts), {"Dentists & Dental Practices — Texas", "Dentists & Dental Practices — Florida",
+                                      "Medical Practices & Clinics — Texas"})
+        texas = drafts["Dentists & Dental Practices — Texas"]
+        self.assertEqual((texas["body"], texas["steps"]), ("Dental introduction.", []))
+        self.assertEqual(self.campaigns.contact_page(texas)["excludes"]["channel_total"], 1)
+        self.assertEqual(drafts["Medical Practices & Clinics — Texas"]["body"], data["body"])
+        with self.desk.db() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM messages").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM campaigns").fetchone()[0], 0)
+            after = [tuple(row) for row in db.execute("SELECT id,opted_in,consent_source,consent_at,suppressed FROM contacts")]
+            self.assertEqual(before, after)
 
     def test_preview_lists_unconsented_and_suppressed_contacts_without_queuing_them(self):
         csv = "Business,Contact Name,Email,Phone,Email Verification,Source\n" + "\n".join(

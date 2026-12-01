@@ -3,6 +3,7 @@
 from collections import defaultdict
 
 from geography import city_coordinates, city_point, region_name
+import segments
 
 STAGES = {
     "new": "New",
@@ -22,7 +23,8 @@ CALL_OUTCOMES = {
 }
 PAGE_SIZE = 32
 GRAPH_PAGE_SIZE = 2500
-PROFILE_FIELDS = ("title", "website", "linkedin", "email_verification", "source", "notes", "outreach_status", "owner")
+CSV_PROFILE_FIELDS = ("title", "website", "linkedin", "email_verification", "source", "notes", "outreach_status", "owner")
+PROFILE_FIELDS = (*CSV_PROFILE_FIELDS, *segments.DERIVED_FIELDS)
 MISSING_NAMES = {
     "", "-", "–", "—", "n/a", "none", "no name", "not available",
     "unknown", "unknown prospect", "unnamed", "unnamed prospect",
@@ -58,6 +60,16 @@ p.id, p.name, p.company, p.stage AS override,
 EXISTS(SELECT 1 FROM prospect_events e WHERE e.prospect_id=p.id AND e.kind='call') AS called,
 {STAGE_SQL} AS stage
 """
+CALLED_SQL = "EXISTS(SELECT 1 FROM prospect_events e WHERE e.prospect_id=p.id AND e.kind='call')"
+DIRECTORY_FIELDS = {
+    "name": "COALESCE(NULLIF(p.name,''),p.company)", "company": "p.company", "title": "pp.title",
+    "niche": "COALESCE(NULLIF(pp.niche,''),'Unassigned')", "sub_niche": "pp.sub_niche",
+    "city": "pp.city", "region": "region_label(pp.region)", "country": "country_label(pp.country)",
+    "email": """(SELECT c.address FROM prospect_channels pc JOIN contacts c ON c.id=pc.contact_id
+                  WHERE pc.prospect_id=p.id AND c.channel='email' ORDER BY c.suppressed,c.id LIMIT 1)""",
+    "email_verification": "pp.email_verification", "outreach_status": "pp.outreach_status",
+    "owner": "pp.owner", "headcount": "headcount_rank(pp.headcount)", "stage": STAGE_SQL,
+}
 
 
 def backfill(db, stamp):
@@ -320,8 +332,87 @@ def _scope(list_id, search, niche):
     return clauses, params
 
 
-def _territory_base(list_id, search, niche, region=""):
+def criteria_scope(criteria, *, include_stage=True):
+    clauses, params = _scope(criteria["list_id"], criteria["q"], "")
+    call_filter = criteria["called"]
+    if call_filter:
+        clauses.append(CALLED_SQL if call_filter == "called" else "NOT " + CALLED_SQL)
+    if include_stage and criteria["stage"]:
+        clauses.append(f"{STAGE_SQL}=?")
+        params.append(criteria["stage"])
+    return clauses, params
+
+
+def directory(db, criteria, sort, direction, offset, *, grouped=False, group=None):
+    clauses, params = criteria_scope(criteria, include_stage=False)
+    filters = criteria["filters"]
+    filter_where, filter_params = segments.predicates(filters)
+    scoped = clauses + filter_where
+    values = params + filter_params
+    branches, options = [], {}
+    if group is None:
+        stage_rows = db.execute(
+            f"SELECT {STAGE_SQL} AS stage,COUNT(*) AS total,COALESCE(SUM({CALLED_SQL}),0) AS called "
+            + segments.PROSPECT_SOURCE + segments.where(scoped) + " GROUP BY 1", values,
+        )
+        indexed = {row["stage"]: row for row in stage_rows}
+        branches = [{"id": key, "label": label, "total": indexed[key]["total"] if key in indexed else 0,
+                     "called": indexed[key]["called"] if key in indexed else 0} for key, label in STAGES.items()]
+        facet_clauses, facet_args = criteria_scope(criteria)
+        options = segments.facet_options(db, facet_clauses, facet_args, filters)
+    if criteria["stage"]:
+        scoped.append(f"{STAGE_SQL}=?")
+        values.append(criteria["stage"])
+    if group is not None:
+        scoped.append(f"{segments.expression('niche')}=?")
+        values.append(group)
+    source = segments.PROSPECT_SOURCE + segments.where(scoped)
+    groups = []
+    if grouped and group is None:
+        groups = [
+            {"value": row["value"], "label": segments.option_label("niche", row["value"], row["label"]),
+             "count": row["total"]}
+            for row in db.execute(f"""SELECT {segments.expression('niche')} AS value,
+                                    MIN(NULLIF(pp.niche,'')) AS label,COUNT(*) AS total {source} GROUP BY 1
+                                    ORDER BY total DESC, COALESCE(label,'Unassigned') COLLATE NOCASE, value""", values)
+        ]
+        records, next_page = [], None
+    else:
+        records, next_page = directory_page(db, source, values, sort, direction, offset)
+    total = sum(branch["total"] for branch in branches)
+    matched = db.execute(f"SELECT COUNT(*) {source}", values).fetchone()[0]
+    return {"records": records, "next": next_page, "total": total, "matched": matched, "stages": branches,
+            "called": sum(branch["called"] for branch in branches),
+            "options": options, "groups": groups}
+
+
+def directory_page(db, source, values, sort, direction, offset):
+    db.create_function("region_label", 1, lambda code: region_name(code) or "No state", deterministic=True)
+    db.create_function("country_label", 1, lambda code: segments.COUNTRIES.get(code, "Unassigned"), deterministic=True)
+    bands = {value: index for index, value in enumerate(segments.DEFAULT_VALUES["headcount"])}
+    db.create_function("headcount_rank", 1, lambda value: bands.get(value, len(bands)), deterministic=True)
+    keys = ("niche", "region", "name") if sort == "default" else (sort, "name")
+    order = ", ".join(f"{DIRECTORY_FIELDS[key]} COLLATE NOCASE {direction}" for key in dict.fromkeys(keys))
+    fields = ("title", "niche", "niche_slug", "sub_niche", "city", "region", "country", "location",
+              "email_verification", "outreach_status", "owner", "headcount")
+    columns = ",".join(f"COALESCE(pp.{key},'') AS {key}" for key in fields)
+    rows = [dict(row) for row in db.execute(
+        f"SELECT {SUMMARY_COLUMNS},{columns} {source} ORDER BY {order},p.id LIMIT ? OFFSET ?",
+        (*values, PAGE_SIZE + 1, offset),
+    )]
+    page = rows[:PAGE_SIZE]
+    add_identity_labels(db, page)
+    add_contact_methods(db, page)
+    for row in page:
+        row["region_name"] = region_name(row["region"])
+    return page, offset + PAGE_SIZE if len(rows) > PAGE_SIZE else None
+
+
+def _territory_base(list_id, search, niche, region="", niche_slug=""):
     clauses, params = _scope(list_id, search, niche)
+    if niche_slug:
+        clauses.append("pp.niche_slug=?")
+        params.append(niche_slug)
     if region:
         clauses.append("COALESCE(pp.region,'')=?")
         params.append(region)
@@ -338,8 +429,8 @@ def _territory_base(list_id, search, niche, region=""):
     return sql, params
 
 
-def territory(db, list_id, search, niche, call_filter, stage):
-    sql, params = _territory_base(list_id, search, niche)
+def territory(db, list_id, search, niche, call_filter, stage, niche_slug="", include_options=False):
+    sql, params = _territory_base(list_id, search, niche, niche_slug=niche_slug)
     call_predicate = {"called": "called=1", "uncalled": "called=0"}.get(call_filter, "1=1")
     grouped = db.execute(
         sql + f"""
@@ -389,7 +480,7 @@ def territory(db, list_id, search, niche, call_filter, stage):
            GROUP BY niche ORDER BY COUNT(*) DESC, niche LIMIT 60"""
     )]
     located = sum(item["total"] for item in regions.values())
-    return {
+    result = {
         "regions": list(regions.values()),
         "cities": cities,
         "unlocated": unlocated,
@@ -397,10 +488,16 @@ def territory(db, list_id, search, niche, call_filter, stage):
         "total": located + unlocated,
         "niches": niches,
     }
+    if include_options:
+        criteria = {"list_id": list_id, "q": search, "called": call_filter, "stage": stage}
+        clauses, args = criteria_scope(criteria)
+        chosen = {"niche": [niche_slug]} if niche_slug else {}
+        result["options"] = segments.facet_options(db, clauses, args, chosen, ("niche", "region"))
+    return result
 
 
-def territory_prospects(db, region, list_id, search, niche, call_filter, stage, after):
-    sql, params = _territory_base(list_id, search, niche, region)
+def territory_prospects(db, region, list_id, search, niche, call_filter, stage, after, niche_slug=""):
+    sql, params = _territory_base(list_id, search, niche, region, niche_slug)
     call_predicate = {"called": "called=1", "uncalled": "called=0"}.get(call_filter, "1=1")
     rows = [dict(row) for row in db.execute(
         sql + f"""

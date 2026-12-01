@@ -32,6 +32,7 @@ STATIC = {
     "/desk.js": ("desk.js", "text/javascript; charset=utf-8"),
     "/campaigns.js": ("campaigns.js", "text/javascript; charset=utf-8"),
     "/campaigns.css": ("campaigns.css", "text/css; charset=utf-8"),
+    "/segments.js": ("segments.js", "text/javascript; charset=utf-8"),
     "/login.js": ("login.js", "text/javascript; charset=utf-8"),
     "/prospect-map.js": ("prospect-map.js", "text/javascript; charset=utf-8"),
     "/atlas.js": ("atlas.js", "text/javascript; charset=utf-8"),
@@ -278,6 +279,10 @@ class Handler(BaseHTTPRequestHandler):
                     self.output(200, {"jobs": self.desk.import_jobs()})
                 elif path == "/api/campaigns/drafts":
                     self.output(200, self.server.campaigns.drafts())
+                elif path == "/api/segments":
+                    self.output(200, self.desk.segments())
+                elif path == "/api/prospects/views":
+                    self.output(200, self.desk.saved_views())
                 elif (draft_path := re.fullmatch(r"/api/campaigns/drafts/([0-9]{1,16})", path)):
                     self.output(200, self.server.campaigns.draft(int(draft_path[1])))
                 elif (campaign_path := re.fullmatch(r"/api/campaigns/([0-9]{1,16})", path)):
@@ -347,6 +352,14 @@ class Handler(BaseHTTPRequestHandler):
         result = {"ok": True}
         if path == "/api/prospects":
             result = desk.prospect_map(data)
+        elif path == "/api/prospects/views":
+            result = desk.save_view(data)
+        elif path == "/api/segments":
+            result = desk.save_segment(data)
+        elif path == "/api/segments/delete":
+            result = desk.delete_segment(data)
+        elif path == "/api/segments/preview":
+            result = self.server.campaigns.segment_preview(data)
         elif path == "/api/prospect-graph":
             result = desk.prospect_graph(data)
         elif path.startswith("/api/lead-finder/"):
@@ -386,7 +399,8 @@ class Handler(BaseHTTPRequestHandler):
             campaigns = self.server.campaigns
             action = {"draft": campaigns.save_draft, "delete-draft": campaigns.delete_draft,
                       "contacts": campaigns.contact_page, "preview": campaigns.preview, "test": campaigns.test_send,
-                      "launch": campaigns.launch, "cancel": campaigns.cancel}.get(path.rsplit("/", 1)[-1])
+                      "launch": campaigns.launch, "cancel": campaigns.cancel,
+                      "split-drafts": campaigns.split_drafts}.get(path.rsplit("/", 1)[-1])
             if action is None:
                 raise Rejected(404, "Action not found.")
             result = action(data)

@@ -184,7 +184,7 @@ function territoryFilters() {
   return {
     list_id: Number($("#territory-list").value || 0),
     q: $("#territory-search").value.trim(),
-    niche: $("#territory-niche").value,
+    niche_slug: $("#territory-niche").value,
     called: $("#territory-called").value,
     stage: $("#territory-stage").value,
   };
@@ -225,7 +225,8 @@ function syncTerritoryFilters(data) {
   ]);
   fillSelect($("#territory-niche"), $("#territory-niche").value, [
     new Option("All niches", ""),
-    ...data.niches.map(niche => new Option(niche, niche)),
+    ...data.options.niche.filter(entry => entry.value).map(entry => new Option(
+      entry.label + " · " + entry.count.toLocaleString(), entry.value)),
   ]);
 }
 
@@ -327,11 +328,12 @@ async function showTerritory() {
     await mountAtlas(svg);
     if (token !== territoryToken) return;
     const filters = territoryFilters();
-    const data = await territoryData(filters);
+    const data = await territoryData({...filters, options: true});
     if (token !== territoryToken) return;
     const hashRegion = location.hash.replace(/^#/, "").split("/")[1] || "";
     const knownRegion = /^(US|CA)-[A-Z]{2}$/.test(hashRegion) && svg.querySelector(`[data-id="${hashRegion}"]`);
     selectedRegion = knownRegion ? hashRegion : "";
+    $("#territory-segment-actions").hidden = !selectedRegion && !filters.niche_slug;
     view.classList.toggle("has-selected-region", Boolean(selectedRegion));
     $("#territory-clear").hidden = !Object.entries(filters).some(([key, value]) => key === "list_id" ? value > 0 : Boolean(value));
     if (data !== lastTerritoryPaint?.data) syncTerritoryFilters(data);
@@ -414,6 +416,16 @@ $("#territory-back").addEventListener("click", () => {
   focusTerritoryHeading = true;
   location.hash = "territory";
 });
+function territoryAudience() {
+  const {niche_slug, ...scope} = territoryFilters();
+  const filters = {};
+  if (niche_slug) filters.niche = [niche_slug];
+  if (selectedRegion) filters.region = [selectedRegion];
+  return {...scope, filters};
+}
+
+$("#territory-campaign").addEventListener("click", () => SegmentUI.useInCampaign({criteria: territoryAudience()}));
+$("#territory-segment").addEventListener("click", () => SegmentUI.open(territoryAudience()));
 $("#territory-next").addEventListener("click", () => {
   const next = Number($("#territory-next").dataset.next || 0);
   if (!next) return;

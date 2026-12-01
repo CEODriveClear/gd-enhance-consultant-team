@@ -12,6 +12,7 @@
   <script defer src="/orbit.js"></script>
   <link rel="stylesheet" href="/campaigns.css">
   <script defer src="/desk.js"></script>
+  <script defer src="/segments.js"></script>
   <script defer src="/campaigns.js"></script>
   <script defer src="/atlas.js"></script>
   <script defer src="/prospect-map.js"></script>
@@ -223,6 +224,16 @@
             </div>
             <section class="prospect-panel" id="prospect-list-view" aria-labelledby="prospect-heading" hidden>
               <header class="prospect-panel-head"><h2 id="prospect-heading">All prospects</h2><p id="prospect-summary" aria-live="polite">Loading prospects…</p></header>
+              <div class="prospect-filter-bar">
+                <div class="filter-actions">
+                  <label class="check"><input type="checkbox" id="prospect-group-niche"> Group by niche</label>
+                  <label class="sr-only" for="prospect-saved-view">Saved view</label><select id="prospect-saved-view"><option value="">Saved views</option></select>
+                  <button class="secondary" type="button" id="prospect-save-view">Save view</button>
+                  <button class="secondary" type="button" id="prospect-save-segment">Save as segment</button>
+                  <button class="secondary" type="button" id="prospect-clear-filters">Clear filters</button>
+                </div>
+                <div id="prospect-filters" class="facet-grid"></div>
+              </div>
               <div id="prospect-results" class="prospect-results"></div>
               <div class="pager" id="prospect-pager" hidden>
                 <button type="button" class="secondary" id="prospect-previous">Previous</button>
@@ -288,6 +299,10 @@
             <button type="button" class="secondary" id="territory-back" hidden>All regions</button>
           </header>
           <div id="territory-summary" class="territory-summary" role="status"></div>
+          <div id="territory-segment-actions" class="territory-segment-actions" hidden>
+            <button type="button" class="secondary" id="territory-campaign">Use in campaign</button>
+            <button type="button" class="secondary" id="territory-segment">Save as segment</button>
+          </div>
           <div id="territory-results" class="territory-results" aria-busy="false"></div>
           <div class="pager" id="territory-pager" hidden>
             <button type="button" class="secondary" id="territory-previous">Previous</button>
@@ -370,8 +385,19 @@
                   <label><input name="channel" type="radio" value="sms"><span><span class="icon i-message-square" aria-hidden="true"></span> SMS</span></label>
                 </fieldset>
                 <div class="grid">
-                  <label>Customer list<select name="list_id"></select></label>
+                  <label>Audience<select name="audience_mode"><option value="segment">Segment</option><option value="list">Customer list</option></select></label>
                   <label>Pipeline stage<select name="stage"><option value="">All stages</option><option value="new">New</option><option value="attempted">Attempted</option><option value="engaged">Engaged</option><option value="qualified">Qualified</option><option value="booked">Booked</option><option value="won">Won</option><option value="lost">Closed</option></select></label>
+                </div>
+                <div id="campaign-list-controls" hidden><label>Customer list<select name="list_id"></select></label></div>
+                <div id="campaign-segment-controls" class="stack compact">
+                  <label>Saved segment<select name="segment_id"><option value="0">Custom filters</option></select></label>
+                  <div class="actions"><button type="button" class="secondary" id="campaign-new-segment">New segment</button><button type="button" class="secondary" id="campaign-edit-segment" hidden>Edit segment</button></div>
+                  <p id="campaign-selected-segment" class="campaign-hint" hidden></p>
+                  <div id="campaign-inline-segment">
+                    <div id="campaign-primary-filters" class="facet-grid"></div>
+                    <details class="campaign-options"><summary>More filters</summary><div id="campaign-more-filters" class="facet-grid"></div></details>
+                    <p class="campaign-hint" id="campaign-inline-scope" hidden></p>
+                  </div>
                 </div>
                 <p class="campaign-hint">Stage and batch settings apply to the send. <a href="#lists">Manage customer lists</a></p>
                 <details class="campaign-options">
@@ -382,7 +408,10 @@
                   </div>
                 </details>
                 <div id="campaign-planner-roster" hidden></div>
-                <div class="campaign-pane-footer"><button type="button" class="secondary" data-go="sequence">Continue to sequence →</button></div>
+                <div class="campaign-pane-footer">
+                  <button type="button" class="secondary" id="campaign-split-drafts" hidden>Create one draft per niche per state</button>
+                  <button type="button" class="secondary" data-go="sequence">Continue to sequence →</button>
+                </div>
               </div>
               <div id="campaign-sequence-pane" class="campaign-tab-pane" role="tabpanel" aria-labelledby="campaign-sequence-tab" hidden>
                 <details class="campaign-ai">
@@ -427,6 +456,13 @@
                   <label data-email>Alternate subject<input name="subject_b" maxlength="130" data-copy placeholder="Leave blank to use subject A"></label>
                   <label>Alternate message<textarea name="body_b" data-copy rows="4" maxlength="12000"></textarea></label>
                 </fieldset>
+                <details id="campaign-niche-copy" class="campaign-options stack compact" hidden>
+                  <summary>Use a different first email per niche</summary>
+                  <label>Niche<select id="campaign-niche-choice"></select></label>
+                  <label>Niche subject<input id="campaign-niche-subject" maxlength="130" placeholder="Use the main subject" data-copy></label>
+                  <label>Niche message<textarea id="campaign-niche-body" rows="4" maxlength="12000" placeholder="Use the main message" data-copy></textarea></label>
+                  <button id="campaign-clear-niche" class="secondary" type="button">Use main sequence for this niche</button>
+                </details>
                 <div id="campaign-steps"></div>
                 <div class="campaign-pane-footer"><button id="campaign-add-step" type="button" class="secondary">+ Add follow-up</button><button type="button" class="secondary" data-go="schedule">Continue to schedule →</button></div>
               </div>
@@ -653,6 +689,27 @@
       <div id="command-results" role="listbox"></div>
     </form>
   </dialog>
+  <dialog id="prospect-view-dialog" class="campaign-dialog campaign-test-dialog" aria-labelledby="prospect-view-title">
+    <div class="campaign-dialog-head"><h2 id="prospect-view-title">Save prospect view</h2><form method="dialog"><button type="submit" class="secondary">Close</button></form></div>
+    <form id="prospect-view-form">
+      <div class="campaign-dialog-body"><label>View name<input name="name" maxlength="100" required></label><p class="campaign-hint" role="status" id="prospect-view-status"></p></div>
+      <div class="campaign-dialog-footer"><button type="submit" class="primary">Save view</button></div>
+    </form>
+  </dialog>
+  <dialog id="segment-builder" class="campaign-dialog" aria-labelledby="segment-title">
+    <div class="campaign-dialog-head"><h2 id="segment-title">New segment</h2><form method="dialog"><button type="submit" class="secondary">Close</button></form></div>
+    <form id="segment-form">
+      <div class="campaign-dialog-body">
+        <label>Segment name<input name="name" maxlength="100" placeholder="Dentists in Texas" required></label>
+        <div id="segment-primary-filters" class="facet-grid"></div>
+        <details class="campaign-options"><summary>More filters</summary><div id="segment-more-filters" class="facet-grid"></div></details>
+        <p class="campaign-hint" id="segment-inherited" hidden></p>
+        <div id="segment-preview-roster" hidden></div>
+        <p class="campaign-hint" id="segment-status" role="status"></p>
+      </div>
+      <div class="campaign-dialog-footer"><button class="secondary danger-text" id="segment-delete" type="button" hidden>Delete segment</button><button class="primary" id="segment-save" type="submit">Save segment</button></div>
+    </form>
+  </dialog>
   <template id="campaign-step-template">
     <fieldset class="campaign-step">
       <legend></legend>
@@ -686,6 +743,7 @@
         <label>Message<select id="campaign-review-step"></select></label>
       </div>
       <div class="campaign-review-copy">
+        <p id="campaign-review-niche" class="campaign-hint" hidden></p>
         <strong id="campaign-review-subject"></strong>
         <p id="campaign-review-body"></p>
         <span id="campaign-review-segments" class="campaign-hint"></span>

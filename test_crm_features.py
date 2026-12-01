@@ -14,6 +14,7 @@ from lead_finder import LeadFinder
 from lead_sources import LeadSources
 from prospects import STAGES
 from providers import Providers
+from segments import niche_slug
 
 ROOT = Path(__file__).resolve().parent
 
@@ -77,6 +78,72 @@ def drain(finder):
 
 
 class FeatureTests(unittest.TestCase):
+    def test_segment_migration_backfills_existing_note_fields(self):
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "legacy-segments.sqlite"
+            old_database(path, 1)
+            with sqlite3.connect(path) as db:
+                db.execute("""CREATE TABLE prospect_profiles (
+                    prospect_id INTEGER PRIMARY KEY, niche TEXT NOT NULL DEFAULT '', location TEXT NOT NULL DEFAULT '',
+                    city TEXT NOT NULL DEFAULT '', region TEXT NOT NULL DEFAULT '', country TEXT NOT NULL DEFAULT '',
+                    notes TEXT NOT NULL DEFAULT '')""")
+                db.execute("INSERT INTO prospect_profiles VALUES (1,?,?,?,?,?,?)", (
+                    "Dentists & Dental Practices", "New York, New York", "Dallas", "US-TX", "US",
+                    "Sub-industry: Dentists; Headcount: 0 - 25",
+                ))
+                consent = db.execute("SELECT opted_in,consent_source,consent_at,suppressed FROM contacts").fetchone()
+            desk = make_test_desk(path)
+            record = desk.prospect(1)
+            self.assertEqual((record["niche_slug"], record["sub_niche"], record["headcount"], record["region"]),
+                             ("dentists-dental-practices", "Dentists", "0 - 25", "US-TX"))
+            desk.migrate()
+            self.assertEqual(desk.prospect(1), record)
+            with desk.db() as db:
+                self.assertEqual(tuple(db.execute("SELECT opted_in,consent_source,consent_at,suppressed FROM contacts").fetchone()), consent)
+
+    def test_directory_cascades_filters_groups_and_saves_views(self):
+        with TemporaryDirectory() as temp:
+            desk = make_test_desk(Path(temp) / "segments.sqlite")
+            dental = "Dentists & Dental Practices"
+            medical = "Medical Practices & Clinics"
+            health = "Health & Wellness"
+            csv = "Business,Category,Contact Name,Email,City,State,Country,Notes\n" + "\n".join(
+                f"Company {i},{niche},{name},prospect{i}@example.test,{city},{state},United States,{notes}"
+                for i, (niche, name, city, state, notes) in enumerate([
+                    (dental, "Zoe", "Dallas", "Texas", "Sub-industry: Dentists; Headcount: 0 - 25"),
+                    (dental, "Ana", "Austin", "Texas", "Sub-industry: New specialty; Headcount: > 100K"),
+                    (dental, "Bree", "Miami", "Florida", "Headcount: No data found"),
+                    (medical, "Cal", "Dallas", "Texas", "Sub-industry: Medical Practice; Headcount: 250 - 1K"),
+                    (health, "Devi", "", "", ""),
+                ])
+            )
+            imported = {"list_name": "Segmentation", "csv": csv, "confirm_consent": True}
+            desk.import_csv(imported)
+            desk.import_csv(imported)
+            filters = {"niche": [niche_slug(dental)], "region": ["US-TX"]}
+            result = desk.prospect_map({"filters": filters, "sort": "name", "direction": "desc"})
+            self.assertEqual([row["name"] for row in result["records"]], ["Zoe", "Ana"])
+            self.assertEqual(result["matched"], 2)
+            self.assertEqual([(row["region"], row["country"], row["headcount"]) for row in result["records"]],
+                             [("US-TX", "US", "0 - 25"), ("US-TX", "US", "> 100K")])
+            self.assertEqual({option["value"]: option["count"] for option in result["options"]["region"]}["US-FL"], 1)
+            self.assertEqual({option["value"]: option["count"] for option in result["options"]["niche"]}[niche_slug(medical)], 1)
+            widened = {**filters, "niche": [niche_slug(dental), niche_slug(medical)]}
+            self.assertEqual(desk.prospect_map({"filters": widened})["matched"], 3)
+            self.assertEqual(desk.prospect_map({"filters": widened, "q": "zoe"})["matched"], 1)
+            groups = desk.prospect_map({"filters": widened, "grouped": True})["groups"]
+            self.assertEqual([(group["label"], group["count"]) for group in groups], [(dental, 2), (medical, 1)])
+            page = desk.prospect_map({"filters": widened, "group": groups[0]["value"], "sort": "name"})
+            self.assertEqual([row["name"] for row in page["records"]], ["Ana", "Zoe"])
+            no_state = desk.prospect_map({"filters": {"region": [""]}})
+            self.assertEqual([(row["name"], row["country"]) for row in no_state["records"]], [("Devi", "US")])
+            saved = desk.save_view({"name": "Dentists in Texas", "settings": {"filters": filters, "sort": "name"}})
+            updated = desk.save_view({"name": saved["name"], "settings": {"filters": widened, "sort": "niche"}})
+            self.assertEqual(desk.saved_views()["views"], [updated])
+            self.assertEqual(saved["id"], updated["id"])
+            self.assertEqual(desk.dashboard()["lists"][0]["email_total"], 5)
+            self.assertEqual(desk.dashboard()["lists"][0]["email"], 0)
+
     def test_prospect_csv_stores_all_fields_and_preserves_consent_on_reimport(self):
         header = ("Business,Category,Contact Name,Title,Email,Phone,Website,City,State,Country,LinkedIn,"
                   "Email Verification,Source,Notes,Outreach Status,Owner")
@@ -84,9 +151,10 @@ class FeatureTests(unittest.TestCase):
             header,
             'Sample Dental,Dentists & Dental Practices,Avery Quinn,Office Manager,avery@example.test,+19185550101,'
             'https://sample.example,Tulsa,Oklahoma,United States,https://linkedin.com/in/sample,Verified,'
-            '"leads.csv, leads (2).csv","Private practice; Headcount: 12",Not Contacted,Josh',
+            '"leads.csv, leads (2).csv","Sub-industry: Dentists; Headcount: 0 - 25",Not Contacted,Josh',
             'No Address,Dentists & Dental Practices,Jamie Smith,Dentist,,,https://no-address.example,Tulsa,'
             'Oklahoma,United States,,Unknown,leads.csv,,Not Contacted,',
+            'Incomplete,Dentists & Dental Practices,,,,,,,,,,,,,,',
         ])
         with TemporaryDirectory() as temp:
             desk = make_test_desk(Path(temp) / "profiles.sqlite")
@@ -99,7 +167,8 @@ class FeatureTests(unittest.TestCase):
                 "title": "Office Manager", "website": "https://sample.example", "city": "Tulsa",
                 "region": "US-OK", "country": "US", "linkedin": "https://linkedin.com/in/sample",
                 "email_verification": "Verified", "source": "leads.csv, leads (2).csv",
-                "notes": "Private practice; Headcount: 12", "outreach_status": "Not Contacted", "owner": "Josh",
+                "notes": "Sub-industry: Dentists; Headcount: 0 - 25", "outreach_status": "Not Contacted", "owner": "Josh",
+                "niche_slug": "dentists-dental-practices", "sub_niche": "Dentists", "headcount": "0 - 25",
             }
             record = desk.prospect(1)
             self.assertEqual({key: record[key] for key in expected}, expected)
@@ -125,7 +194,9 @@ class FeatureTests(unittest.TestCase):
                 consent = db.execute("SELECT opted_in,consent_source,consent_at,suppressed FROM contacts WHERE channel='email'").fetchone()
                 self.assertEqual(tuple(consent), (1, "web form", "2025-03-01", 1))
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM list_members").fetchone()[0], 2)
-                self.assertEqual(db.execute("SELECT COUNT(*) FROM prospects").fetchone()[0], 1)
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM prospects").fetchone()[0], 2)
+            self.assertEqual(desk.prospect(2)["channels"], [])
+            self.assertEqual(snapshot(desk, list_id=1)["matched"], 2)
 
     def test_existing_profile_table_migrates_in_place(self):
         with TemporaryDirectory() as temp:

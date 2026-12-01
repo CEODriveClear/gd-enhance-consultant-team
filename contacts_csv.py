@@ -3,10 +3,12 @@
 import csv
 from dataclasses import dataclass, field as dataclass_field
 from datetime import datetime, timezone
+import json
 import time
 
 from geography import locate_record
-from prospects import PROFILE_FIELDS, known_name
+from prospects import CSV_PROFILE_FIELDS, PROFILE_FIELDS, known_name
+from segments import derived_fields
 
 
 @dataclass(frozen=True)
@@ -35,10 +37,13 @@ PROFILE_UPSERT = f"""
     INSERT INTO prospect_profiles(prospect_id,niche,location,city,region,country,{','.join(PROFILE_FIELDS)})
     VALUES (?,?,?,?,?,?,{','.join('?' for _ in PROFILE_FIELDS)})
     ON CONFLICT(prospect_id) DO UPDATE SET
-        niche=COALESCE(NULLIF(prospect_profiles.niche,''),excluded.niche),
+        niche=COALESCE(NULLIF(excluded.niche,''),prospect_profiles.niche),
+        niche_slug=CASE WHEN excluded.niche!='' THEN excluded.niche_slug ELSE prospect_profiles.niche_slug END,
+        sub_niche=CASE WHEN excluded.notes!='' THEN excluded.sub_niche ELSE prospect_profiles.sub_niche END,
+        headcount=CASE WHEN excluded.notes!='' THEN excluded.headcount ELSE prospect_profiles.headcount END,
         location=COALESCE(NULLIF(prospect_profiles.location,''),excluded.location),
         {','.join(f"{key}=COALESCE(NULLIF(excluded.{key},''),prospect_profiles.{key})"
-                   for key in ('city', 'region', 'country', *PROFILE_FIELDS))}
+                   for key in ('city', 'region', 'country', *CSV_PROFILE_FIELDS))}
 """
 
 
@@ -102,10 +107,12 @@ def contact_rows(stream, field, read_date, address_for, invalid, yes):
                     contacts.append((channel, address_for(channel, row[addr_key]), first_name, consent, source, date))
                 except invalid as exc:
                     errors.append(f"Record {index}, {channel}: {exc}")
-            if not contacts and not errors:
+            profile_only = not contacts and not errors and person and company and niche
+            if not contacts and not errors and not profile_only:
                 errors.append(f"Record {index}: no email or phone number.")
-            profile = {key: row.get(key, "").strip() for key in PROFILE_FIELDS}
-            yield ContactRecord(person, company, tuple(contacts), niche, location, city, state, country, profile) if contacts else None, errors
+            profile = {key: row.get(key, "").strip() for key in CSV_PROFILE_FIELDS}
+            record = ContactRecord(person, company, tuple(contacts), niche, location, city, state, country, profile)
+            yield record if contacts or profile_only else None, errors
     except csv.Error as exc:
         raise invalid("The CSV could not be read. Check quoting and field lengths.") from exc
 
@@ -129,18 +136,27 @@ def write_contacts(db, list_name, rows):
             ).fetchone()["id"]
             db.execute("INSERT OR IGNORE INTO list_members VALUES (?,?)", (list_id, contact))
             contact_ids.append(contact)
-        attach_prospect(db, record, contact_ids, stamp)
+        prospect = attach_prospect(db, record, contact_ids, stamp)
+        if prospect and not contact_ids:
+            db.execute("INSERT OR IGNORE INTO prospect_lists VALUES (?,?)", (prospect, list_id))
 
 
 def attach_prospect(db, record, contact_ids, stamp):
     values = ",".join("?" for _ in contact_ids)
     existing = [row[0] for row in db.execute(
         f"SELECT DISTINCT prospect_id FROM prospect_channels WHERE contact_id IN ({values})", contact_ids,
-    )]
+    )] if contact_ids else []
     if len(existing) > 1:
         # Repeated, shared addresses can belong to separate people. Preserve
         # existing histories instead of joining two independently tracked records.
         return
+    key = ""
+    if record.name and record.company and not existing:
+        identity = [record.name, record.company, record.city, record.state, record.country]
+        key = "csv-profile:" + json.dumps([value.casefold() for value in identity], ensure_ascii=False)
+        prior = db.execute("SELECT prospect_id FROM prospect_business_keys WHERE identity=?", (key,)).fetchone()
+        if prior:
+            existing.append(prior["prospect_id"])
     if existing:
         prospect = existing[0]
         db.execute(
@@ -153,14 +169,23 @@ def attach_prospect(db, record, contact_ids, stamp):
             "INSERT INTO prospects(name,company,created) VALUES (?,?,?)",
             (record.name, record.company, stamp),
         ).lastrowid
+    if key and not contact_ids:
+        db.execute("INSERT OR IGNORE INTO prospect_business_keys VALUES (?,?)", (key, prospect))
     db.executemany(
         "INSERT OR IGNORE INTO prospect_channels VALUES (?,?)", [(contact, prospect) for contact in contact_ids],
     )
     place = locate_record(record.city, record.state, record.country, record.location)
-    profile = tuple(record.profile.get(key, "") for key in PROFILE_FIELDS)
+    if existing and not record.state:
+        prior = db.execute("SELECT region,country FROM prospect_profiles WHERE prospect_id=? AND region!=''", (prospect,)).fetchone()
+        if prior:
+            place["region"] = prior["region"]
+            place["country"] = prior["country"] or prior["region"].split("-", 1)[0]
+    data = {**record.profile, **derived_fields(record.niche, record.profile.get("notes", ""))}
+    profile = tuple(data.get(key, "") for key in PROFILE_FIELDS)
     if record.niche or record.location or place["city"] or place["region"] or any(profile):
         db.execute(PROFILE_UPSERT, (prospect, record.niche, record.location, place["city"], place["region"],
                                     place["country"], *profile))
+    return prospect
 
 
 def mark_import(db, job_id, status, detail=""):

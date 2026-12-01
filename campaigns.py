@@ -3,10 +3,11 @@
 import hashlib
 import json
 
-from desk import STEP_LIMIT, Invalid, address_for, channel_of, field, now, number
+from desk import AUDIENCE_CONTACTS, STEP_LIMIT, Invalid, address_for, channel_of, field, now, number
 from offers import OFFER_FIELDS, write_sequence
-from prospects import known_name
+from prospects import STAGE_SQL, criteria_scope, known_name
 from providers import ProviderError
+import segments
 
 GSM_BASIC = frozenset(
     "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?"
@@ -15,6 +16,9 @@ GSM_BASIC = frozenset(
 GSM_EXTENDED = frozenset("\f^{}\\[~]|€")
 TONES = {"direct", "friendly", "professional"}
 CONTACT_PAGE_SIZE = 32
+CONTACT_COLUMNS = """c.id,c.address,c.name,p.name AS prospect_name,COALESCE(p.company,'') AS company,
+    COALESCE(pp.niche_slug,'') AS niche_slug,
+    CASE WHEN c.suppressed!=0 THEN 'suppressed' WHEN c.opted_in=1 THEN 'eligible' ELSE 'needs_consent' END AS status"""
 
 
 def sms_segments(text):
@@ -69,8 +73,7 @@ class Campaigns:
             raise Invalid("This draft could not be found.")
         return row
 
-    def save_draft(self, data):
-        payload = data.get("payload")
+    def draft_content(self, payload):
         if not isinstance(payload, dict):
             raise Invalid("Enter campaign details.")
         channel = channel_of(payload)
@@ -105,6 +108,14 @@ class Campaigns:
                 raise Invalid("Use a valid variant B.")
             clean["variant_b"] = {"body": field(variant, "body", limit, False),
                                   "subject": field(variant, "subject", 130, False)}
+        clean["segment_id"] = number({"segment_id": 0, **payload}, "segment_id", 0)
+        if payload.get("criteria") is not None or "filters" in payload:
+            clean["criteria"] = self.desk.prospect_criteria(payload.get("criteria", payload))
+        clean["niche_sequences"] = self.desk.niche_sequences(payload, draft=True)
+        return clean
+
+    def save_draft(self, data):
+        clean = self.draft_content(data.get("payload"))
         raw = json.dumps(clean, ensure_ascii=False)
         with self.desk.db(True) as db:
             draft_id = number(data, "draft_id", 0)
@@ -128,6 +139,37 @@ class Campaigns:
             db.execute("UPDATE campaign_drafts SET payload=?,version=version+1,updated=? WHERE id=?",
                        (raw, now(), draft_id))
             return {"id": draft_id, "version": row["version"] + 1}
+
+    def split_drafts(self, data):
+        draft = self.draft_content(data.get("payload"))
+        if draft["channel"] != "email":
+            raise Invalid("Choose email to create drafts by niche and state.")
+        token = field(data, "request_id", 40)
+        with self.desk.db(True) as db:
+            scope, clauses, args = self.desk.audience_source(db, draft, for_send=True)
+            rows = db.execute(
+                f"""SELECT COALESCE(pp.niche_slug,'') AS slug,MIN(NULLIF(pp.niche,'')) AS label,
+                           COALESCE(pp.region,'') AS region {AUDIENCE_CONTACTS}{segments.where(clauses)}
+                    GROUP BY slug,region ORDER BY slug,region LIMIT 51""", args,
+            ).fetchall()
+            if len(rows) > 50:
+                raise Invalid("This audience spans more than 50 niche and state pairs. Narrow the filters and try again.")
+            criteria = scope.get("criteria") or self.desk.prospect_criteria(draft)
+            created = 0
+            for row in rows:
+                slug, region = row["slug"], row["region"]
+                niche = segments.option_label("niche", slug, row["label"])
+                place = segments.option_label("region", region)
+                copy = draft["niche_sequences"].get(slug, {})
+                saved = {**draft, "name": f"{niche} — {place}"[:100], "segment_id": 0,
+                         "list_id": 0, "after_contact_id": 0, "niche_sequences": {},
+                         "criteria": {**criteria, "filters": {**criteria["filters"], "niche": [slug], "region": [region]}},
+                         "subject": copy.get("subject") or draft["subject"], "body": copy.get("body") or draft["body"],
+                         "steps": copy.get("steps", draft["steps"]), "variant_b": None if copy else draft.get("variant_b")}
+                pair = hashlib.sha256(json.dumps([slug, region]).encode()).hexdigest()[:12]
+                created += db.execute("INSERT OR IGNORE INTO campaign_drafts(request_id,payload,updated) VALUES (?,?,?)",
+                                      (f"split:{token}:{pair}", json.dumps(saved, ensure_ascii=False), now())).rowcount
+        return {"created": created, "matched_pairs": len(rows), "launched": 0}
 
     def delete_draft(self, data):
         with self.desk.db(True) as db:
@@ -214,58 +256,102 @@ class Campaigns:
         return result
 
     def contact_page(self, data):
-        list_id = number(data, "list_id")
-        channel = channel_of(data)
         after = number({"after": 0, **data}, "after", 0)
         with self.desk.db() as db:
             db.execute("BEGIN")
-            if not db.execute("SELECT 1 FROM lists WHERE id=?", (list_id,)).fetchone():
-                raise Invalid("Choose a customer list.")
-            return self.list_contacts(db, list_id, channel, after)
+            scope, clauses, args = self.desk.audience_source(db, data)
+            return self.list_contacts(db, scope, clauses, args, after)
 
-    def list_contacts(self, db, list_id, channel, after=0):
+    def segment_preview(self, data):
+        after = number({"after": 0, **data}, "after", 0)
+        criteria = self.desk.prospect_criteria(data.get("criteria", data))
+        request = {**data, "channel": "email", "criteria": criteria}
+        with self.desk.db() as db:
+            db.execute("BEGIN")
+            scope, clauses, args = self.desk.audience_source(db, request, allow_unfiltered=True)
+            roster = self.list_contacts(db, scope, clauses, args, after)
+            if data.get("options") is not False:
+                selected = scope["criteria"]
+                scoped, params = criteria_scope(selected)
+                if scope["stage"] and scope["stage"] != selected["stage"]:
+                    scoped.append(f"{STAGE_SQL}=?")
+                    params.append(scope["stage"])
+                roster["options"] = segments.facet_options(db, scoped, params, selected["filters"])
+        return roster
+
+    def list_contacts(self, db, scope, clauses, args, after=0):
+        population = AUDIENCE_CONTACTS + segments.where(clauses)
         excludes = dict(db.execute(
-            """SELECT COUNT(*) AS channel_total,
+            f"""SELECT COUNT(*) AS channel_total,
                       COUNT(*) FILTER (WHERE c.suppressed=0 AND c.opted_in=1) AS eligible,
                       COUNT(*) FILTER (WHERE c.suppressed!=0) AS opted_out,
                       COUNT(*) FILTER (WHERE c.suppressed=0 AND c.opted_in!=1) AS needs_consent
-               FROM list_members lm JOIN contacts c ON c.id=lm.contact_id
-               WHERE lm.list_id=? AND c.channel=?""", (list_id, channel),
+                {population}""", args,
         ).fetchone())
         rows = db.execute(
-            """SELECT c.id,c.address,c.name AS contact_name,p.name AS prospect_name,COALESCE(p.company,'') AS company,
-                      CASE WHEN c.suppressed!=0 THEN 'suppressed' WHEN c.opted_in=1 THEN 'eligible'
-                           ELSE 'needs_consent' END AS status
-               FROM list_members lm JOIN contacts c ON c.id=lm.contact_id
-               LEFT JOIN prospect_channels pc ON pc.contact_id=c.id LEFT JOIN prospects p ON p.id=pc.prospect_id
-               WHERE lm.list_id=? AND c.channel=? AND c.id>? ORDER BY c.id LIMIT ?""",
-            (list_id, channel, after, CONTACT_PAGE_SIZE + 1),
+            f"SELECT {CONTACT_COLUMNS} {population} AND c.id>? ORDER BY c.id LIMIT ?",
+            (*args, after, CONTACT_PAGE_SIZE + 1),
         ).fetchall()
         contacts = [{"id": row["id"], "address": row["address"], "company": row["company"], "status": row["status"],
-                     "name": known_name(row["prospect_name"]) or known_name(row["contact_name"])}
+                     "name": known_name(row["prospect_name"]) or known_name(row["name"])}
                     for row in rows[:CONTACT_PAGE_SIZE]]
+        niches = [
+            {"value": row["slug"], "label": segments.option_label("niche", row["slug"], row["label"]), "count": row["total"]}
+            for row in db.execute(f"""SELECT COALESCE(pp.niche_slug,'') AS slug, MIN(NULLIF(pp.niche,'')) AS label,
+                                      COUNT(*) AS total {population} GROUP BY slug ORDER BY label COLLATE NOCASE""", args)
+        ]
+        prospect_total = None
+        if criteria := scope.get("criteria"):
+            selected, params = criteria_scope(criteria)
+            extra, extra_args = segments.predicates(criteria["filters"])
+            if scope["stage"] and scope["stage"] != criteria["stage"]:
+                selected.append(f"{STAGE_SQL}=?")
+                params.append(scope["stage"])
+            prospect_total = db.execute("SELECT COUNT(*) " + segments.PROSPECT_SOURCE + segments.where(selected + extra),
+                                        params + extra_args).fetchone()[0]
         return {"contacts": contacts, "excludes": excludes,
+                "prospect_total": prospect_total, "niches": niches,
                 "next_contact": contacts[-1]["id"] if len(rows) > CONTACT_PAGE_SIZE else None}
 
     def preview(self, data):
         channel = channel_of(data)
         subject, body, steps, variant = self.desk.campaign_content(data)
+        overrides = self.desk.niche_sequences(data)
         if data.get("offer") is not None:
             self.desk.offer_data(data)
         window = self.desk.campaign_window(data)
         first = self.desk.first_send(data, window)
         with self.desk.db() as db:
             db.execute("BEGIN")
-            audience, eligible, more, fingerprint = self.desk.audience(db, data)
-            roster = self.list_contacts(db, audience["list_id"], channel)
-        candidates = eligible[:5]
+            _, eligible, more, fingerprint = self.desk.audience(db, data)
+            scope, clauses, args = self.desk.audience_source(db, data)
+            roster = self.list_contacts(db, scope, clauses, args)
+            candidates = {row["id"]: dict(row, status="eligible", preview_only=False) for row in eligible[:5]}
+            preview_niches = list(dict.fromkeys([*overrides, *(item["value"] for item in roster["niches"])]))[:50] if overrides else []
+            for slug in preview_niches:
+                current = next((contact for contact in candidates.values() if contact["niche_slug"] == slug), None)
+                if current:
+                    continue
+                row = db.execute(f"""SELECT {CONTACT_COLUMNS} {AUDIENCE_CONTACTS}{segments.where(clauses)}
+                                     AND COALESCE(pp.niche_slug,'')=? ORDER BY c.suppressed,c.opted_in DESC,c.id LIMIT 1""",
+                                 (*args, slug)).fetchone()
+                if row:
+                    candidates[row["id"]] = dict(row, preview_only=True)
+        candidates = list(candidates.values())
         chosen = next((row for row in candidates if row["id"] == data.get("sample_id")), None)
         if chosen is None:
             chosen = candidates[0] if candidates else {"name": "Jordan", "company": "Example Company"}
+        slug = chosen.get("niche_slug")
+        if slug in overrides:
+            copy = overrides[slug]
+            subject, body, steps, variant = copy["subject"], copy["body"], copy["steps"], None
         return {
             **roster, "count": len(eligible), "audience_key": fingerprint, "has_more": more,
-            "samples": [{key: c[key] for key in ("id", "name", "company", "address", "prospect_name")} for c in candidates],
+            "ab_eligible": sum(row["niche_slug"] not in overrides for row in eligible),
+            "samples": [{key: c[key] for key in ("id", "name", "company", "address", "prospect_name", "status", "preview_only")}
+                        for c in candidates],
             "sample_id": chosen["id"] if candidates else None,
+            "preview_niche": slug if slug in overrides else None,
             "messages": self.messages(channel, subject, body, steps, variant, chosen),
             "times": [first, *(due for due, _ in self.desk.followup_times(first, steps, window))],
             "sender_ready": self.connections()[channel]["ready"],
@@ -279,6 +365,11 @@ class Campaigns:
         request_id = field(data, "request_id", 80)
         address = address_for(channel, field(data, "destination", 254))
         subject, body, steps, variant = self.desk.campaign_content(data)
+        overrides = self.desk.niche_sequences(data)
+        niche = data.get("preview_niche")
+        if isinstance(niche, str) and niche in overrides:
+            copy = overrides[niche]
+            subject, body, steps, variant = copy["subject"], copy["body"], copy["steps"], None
         step = number(data, "step", 0, len(steps))
         use_b = data.get("variant") == "B"
         if use_b and not variant:
@@ -352,6 +443,9 @@ class Campaigns:
                    WHERE m.campaign_id=? AND (?=0 OR m.id<?) ORDER BY m.id DESC LIMIT 31""",
                 (campaign_id, before, before),
             ).fetchall()
+            overrides = {row["niche_slug"]: {"subject": row["subject"], "body": row["body"],
+                                              "steps": json.loads(row["sequence_json"])}
+                         for row in db.execute("SELECT * FROM campaign_niche_sequences WHERE campaign_id=?", (campaign_id,))}
         audience = json.loads(campaign["audience_json"])
         sequence = json.loads(campaign["sequence_json"])
         if not sequence and campaign["followup"]:
@@ -365,11 +459,14 @@ class Campaigns:
             "auto_reply": bool(campaign["auto_reply"]), "auto_payment": bool(campaign["auto_payment"]),
             "list_id": audience.get("list_id", 0), "stage": audience.get("stage", ""),
             "recipient_limit": audience.get("recipient_limit", 1000), "after_contact_id": 0,
+            "criteria": audience.get("criteria"), "segment_id": audience.get("segment_id", 0),
+            "niche_sequences": overrides,
         }
         return {
             "id": campaign_id, "paused": bool(campaign["paused"]), "cancelled": bool(campaign["cancelled"]),
             "next_batch": campaign["next_batch"], "starts": campaign["starts"], "payload": payload,
-            "list_name": audience.get("list_name", ""), "stats": [dict(row) for row in rows],
+            "list_name": audience.get("list_name") or audience.get("segment_name") or ("Prospect segment" if payload["criteria"] else ""),
+            "stats": [dict(row) for row in rows],
             "steps": [dict(row) for row in stages], "activity": [dict(row) for row in events[:30]],
             "next": events[29]["id"] if len(events) > 30 else None,
         }
