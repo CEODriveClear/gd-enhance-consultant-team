@@ -1015,12 +1015,14 @@ class Desk:
             group = field(data, "group", 160, False) if "group" in data else None
             with self.db() as db:
                 db.execute("BEGIN")
+                keys = prospect_scale.facet_keys(data, Invalid)
+                if data.get("facets_only") is True:
+                    return {"options": prospects.directory_options(db, settings, keys, available_only=True)}
                 cursor = data.get("cursor")
                 if cursor is not None and (not isinstance(cursor, list) or len(cursor) not in (2, 4)
                         or type(cursor[-1]) is not int or cursor[-1] < 1
                         or any(not isinstance(value, str) or len(value) > 240 for value in cursor[:-1])):
                     raise Invalid("Choose a valid directory page.")
-                keys = prospect_scale.facet_keys(data, Invalid)
                 return prospects.directory(db, settings, settings["sort"], settings["direction"].upper(), offset,
                                            grouped=settings["grouped"], group=group, facet_keys=keys, cursor=cursor)
         criteria = self.prospect_criteria(data)

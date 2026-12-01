@@ -352,7 +352,7 @@ def facet_labels(db, key):
     )}
 
 
-def facets(db, criteria, keys):
+def facets(db, criteria, keys, *, available_only=False):
     options = {}
     filters = criteria.get("filters") or {}
     for key in keys:
@@ -362,7 +362,8 @@ def facets(db, criteria, keys):
         selected = {row["value"]: dict(row) for row in db.execute(
             f"SELECT {field} AS value,SUM(s.total) AS count{label} {selected_sql} GROUP BY 1", args,
         )}
-        options[key] = segments.format_options(key, filters, selected, facet_labels(db, key))
+        labels = {} if available_only else facet_labels(db, key)
+        options[key] = segments.format_options(key, filters, selected, labels, available_only=available_only)
     return options
 
 

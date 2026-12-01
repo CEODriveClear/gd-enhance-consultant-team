@@ -122,10 +122,10 @@ def option_label(key, value, niche_label=""):
     return value
 
 
-def facet_options(db, clauses, args, filters, keys=FACETS):
+def facet_options(db, clauses, args, filters, keys=FACETS, *, available_only=False):
     import prospect_scale as scale
 
-    accelerated = bool(keys) and scale.ready(db)
+    accelerated = bool(keys) and not available_only and scale.ready(db)
     options = {}
     for key in keys:
         value = expression(key)
@@ -134,17 +134,20 @@ def facet_options(db, clauses, args, filters, keys=FACETS):
         query = f"SELECT {value} AS value, COUNT(*) AS count{label} {PROSPECT_SOURCE}"
         scoped = db.execute(query + where(clauses + extra) + " GROUP BY 1", (*args, *params))
         scope = {row["value"]: dict(row) for row in scoped}
-        if accelerated:
+        if available_only:
+            labels = {}
+        elif accelerated:
             labels = scale.facet_labels(db, key)
         else:
             domain = db.execute(f"SELECT {value} AS value{label} FROM prospect_profiles pp GROUP BY 1")
             labels = {row["value"]: dict(row).get("label") or "" for row in domain}
-        options[key] = format_options(key, filters, scope, labels)
+        options[key] = format_options(key, filters, scope, labels, available_only=available_only)
     return options
 
 
-def format_options(key, filters, scope, labels):
-    labels.update({value: labels.get(value, "") for value in (*DEFAULT_VALUES.get(key, ()), "", *filters.get(key, ()), *scope)})
+def format_options(key, filters, scope, labels, *, available_only=False):
+    defaults = () if available_only else (*DEFAULT_VALUES.get(key, ()), "")
+    labels.update({value: labels.get(value, "") for value in (*defaults, *filters.get(key, ()), *scope)})
     choices = [
         {"value": value, "label": option_label(key, value, niche_label or scope.get(value, {}).get("label") or ""),
          "count": scope.get(value, {}).get("count", 0)}
