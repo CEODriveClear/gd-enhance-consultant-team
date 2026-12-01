@@ -76,8 +76,12 @@ def classify_demo(body):
 
 
 class Providers:
-    def __init__(self, settings):
+    def __init__(self, settings, mailbox=None):
         self.settings = settings
+        self.mailbox = mailbox
+
+    def attach_mailbox(self, mailbox):
+        self.mailbox = mailbox
 
     def send(self, row):
         s = self.settings
@@ -96,6 +100,18 @@ class Providers:
             )
             key = "sid"
         else:
+            if self.mailbox and self.mailbox.ready:
+                from mailbox import MailboxError
+                try:
+                    return self.mailbox.send_email(
+                        to_addr=row["address"],
+                        subject=row.get("subject") or "Message",
+                        text_body=row.get("body") or "",
+                        html_body=row.get("html_body") or "",
+                        in_reply_to=row.get("in_reply_to") or None,
+                    )
+                except MailboxError as exc:
+                    raise ProviderError(str(exc), exc.outcome == "unknown") from exc
             if not s.email_ready:
                 raise ProviderError("Email is not configured")
             payload = {

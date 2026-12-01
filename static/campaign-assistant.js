@@ -213,7 +213,7 @@
 
     $("#rail-eligible").textContent = audiencePreview ? count(audiencePreview.eligible) : "—";
     $("#rail-ab").textContent = abOn ? "50 / 50 split" : "Off";
-    $("#rail-domain").textContent = dom ? dom.domain : "Default SES";
+    $("#rail-domain").textContent = dom ? dom.domain : "Connected email";
     $("#rail-cost").textContent = quote ? money.format(quote.price_usd) : (
       audiencePreview ? money.format((audiencePreview.eligible * (1 + stepCount)) / 10000) : "—"
     );
@@ -640,13 +640,17 @@
       card.setAttribute("role", "radio");
       card.setAttribute("aria-checked", String(selected));
       const top = node("div", undefined, "studio-domain-top");
-      const statusText = dom.status === "verified" ? "Verified" : dom.status === "demo" ? "Demo ready" : "DNS pending";
+      const isSmtp = dom.checks && ("smtp" in dom.checks);
+      const statusText = dom.status === "verified" ? (isSmtp ? "Connected" : "Verified") : dom.status === "demo" ? "Demo ready" : (isSmtp ? "Connect in Inbox" : "DNS pending");
       top.append(node("strong", dom.domain), node("span", statusText, dom.ready ? "studio-pill is-mint" : "studio-pill is-amber"));
       const fromLine = node("div",
         `From: ${dom.from_name ? dom.from_name + " <" + dom.from_email + ">" : dom.from_email} · Cap ${count(dom.daily_cap)}/day`,
         "studio-domain-meta");
       const checksWrap = node("div", undefined, "studio-dns-checks");
-      for (const [k, lbl] of [["ses_verified", "SES"], ["dkim", "DKIM"], ["spf", "SPF"], ["dmarc", "DMARC"]]) {
+      const checkItems = isSmtp
+        ? [["smtp", "SMTP Sending"], ["imap", "IMAP Inbox"]]
+        : [["ses_verified", "SES"], ["dkim", "DKIM"], ["spf", "SPF"], ["dmarc", "DMARC"]];
+      for (const [k, lbl] of checkItems) {
         const ok = Boolean(dom.checks?.[k] || dom.status === "demo");
         checksWrap.append(node("span", (ok ? "✓ " : "○ ") + lbl, "studio-dns-pill" + (ok ? " is-ok" : "")));
       }

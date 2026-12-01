@@ -15,6 +15,7 @@ import prospects
 from providers import ProviderError, call
 import segments
 from segments import where
+from mailbox import SmtpBulk
 from ses_bulk import SendError, SesBulk
 
 BATCH_SIZE = 1000
@@ -138,7 +139,12 @@ class BulkCampaigns:
     def __init__(self, desk, sender=None):
         self.desk = desk
         self.s = desk.s
-        self.sender = sender or SesBulk(self.s)
+        if sender is not None:
+            self.sender = sender
+        elif self.s.live and not self.s.ses_region:
+            self.sender = SmtpBulk(self.s, desk.mailbox)
+        else:
+            self.sender = SesBulk(self.s)
         self.last_feedback = 0
         with desk.db(True) as db:
             db.execute("INSERT OR IGNORE INTO bulk_state(id,unsubscribe_key) VALUES (1,?)", (secrets.token_hex(32),))
@@ -160,6 +166,35 @@ class BulkCampaigns:
                      self.s.ses_daily_cap, "pending", "[]", "{}",
                      "Configured from server environment variables.", 0 if has_default else 1, stamp, stamp),
                 )
+        elif self.s.live and not self.s.ses_region:
+            mb = self.desk.mailbox.status()
+            if mb["email"] and "@" in mb["email"]:
+                domain = mb["email"].rsplit("@", 1)[-1].lower()
+                existing = db.execute("SELECT id FROM bulk_domains WHERE domain=?", (domain,)).fetchone()
+                status_str = "verified" if mb["configured"] else "pending"
+                checks = json.dumps({"smtp": mb["configured"], "imap": mb["configured"],
+                                     "ses_verified": mb["configured"], "dkim": mb["configured"],
+                                     "mail_from": mb["configured"], "spf": mb["configured"], "dmarc": mb["configured"]})
+                detail = (
+                    f"Connected via {mb['provider']} ({mb['email']}). Ready to send."
+                    if mb["configured"]
+                    else f"Enter your {mb['provider']} password in Inbox to activate {mb['email']}."
+                )
+                if existing:
+                    db.execute(
+                        """UPDATE bulk_domains SET from_name=?,from_email=?,reply_to=?,daily_cap=?,
+                                                   status=?,checks_json=?,detail=?,updated=? WHERE id=?""",
+                        (mb["from_name"], mb["email"], mb["email"], mb["daily_cap"], status_str, checks, detail, stamp, existing["id"]),
+                    )
+                else:
+                    has_default = db.execute("SELECT 1 FROM bulk_domains WHERE is_default=1").fetchone()
+                    db.execute(
+                        """INSERT INTO bulk_domains(domain,from_name,from_email,reply_to,mail_from,daily_cap,status,
+                                                    dkim_tokens,checks_json,detail,is_default,created,updated)
+                           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (domain, mb["from_name"], mb["email"], mb["email"], f"mail.{domain}",
+                         mb["daily_cap"], status_str, "[]", checks, detail, 0 if has_default else 1, stamp, stamp),
+                    )
         elif not self.s.live:
             count = db.execute("SELECT COUNT(*) FROM bulk_domains").fetchone()[0]
             if count == 0:
@@ -296,7 +331,7 @@ class BulkCampaigns:
 
     def status(self):
         status = self.sender.status()
-        if self.s.live and status["ready"] and now() - self.last_feedback > 60:
+        if self.s.live and status["ready"] and not isinstance(self.sender, SmtpBulk) and now() - self.last_feedback > 60:
             status = {**status, "ready": False, "detail": "Waiting for the authenticated SES feedback queue."}
         return {**status, "anthropic": bool(self.s.anthropic_key)}
 
@@ -1411,7 +1446,7 @@ class BulkCampaigns:
         url = f"{self.s.base_url}/bulk-unsubscribe/{self.token(row['contact_id'])}"
         body = rendered["body"].removesuffix("To unsubscribe, reply UNSUBSCRIBE.") + "Unsubscribe: " + url
         try:
-            if row.get("from_email") and isinstance(self.sender, SesBulk):
+            if row.get("from_email") and isinstance(self.sender, (SesBulk, SmtpBulk)):
                 provider_id = self.sender.send(
                     row["address"], rendered["subject"], body, url, attempt,
                     from_email=row["from_email"], from_name=row.get("from_name") or None,

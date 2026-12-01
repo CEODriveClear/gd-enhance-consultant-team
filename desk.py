@@ -151,8 +151,19 @@ class Settings:
         self.twilio_service = get("TWILIO_MESSAGING_SERVICE_SID", "")
         self.postmark_token = get("POSTMARK_SERVER_TOKEN", "")
         self.postmark_secret = get("POSTMARK_WEBHOOK_PASSWORD", "")
-        self.email_from = get("EMAIL_FROM", "")
-        self.email_reply_to = get("EMAIL_REPLY_TO", "")
+        self.smtp_user = get("SMTP_USER", "").strip().lower()
+        self.smtp_password = get("SMTP_PASSWORD", "")
+        self.smtp_host = get("SMTP_HOST", "mail.privateemail.com" if self.smtp_user else "").strip()
+        self.smtp_port = int(get("SMTP_PORT", "465") or "465")
+        self.smtp_from_name = get("SMTP_FROM_NAME", self.business).strip()
+        self.smtp_daily_cap = max(1, int(get("SMTP_DAILY_CAP", "100") or "100"))
+        self.imap_host = get("IMAP_HOST", self.smtp_host).strip()
+        self.imap_port = int(get("IMAP_PORT", "993") or "993")
+        self.imap_user = get("IMAP_USER", self.smtp_user).strip().lower()
+        self.imap_password = get("IMAP_PASSWORD", self.smtp_password)
+        self.imap_sync_interval = max(10, int(get("IMAP_SYNC_INTERVAL", "30") or "30"))
+        self.email_from = get("EMAIL_FROM", self.smtp_user)
+        self.email_reply_to = get("EMAIL_REPLY_TO", self.smtp_user)
         self.email_stream = get("EMAIL_BROADCAST_STREAM", "")
         self.track_opens = get("TRACK_EMAIL_OPENS", "false").lower() in YES
         self.track_clicks = get("TRACK_EMAIL_CLICKS", "false").lower() in YES
@@ -185,8 +196,11 @@ class Settings:
         self.stripe_secret = get("STRIPE_WEBHOOK_SECRET", "")
         self.sms_ready = bool(re.fullmatch(r"AC[0-9a-fA-F]{32}", self.twilio_sid)
                               and self.twilio_token and re.fullmatch(r"MG[0-9a-fA-F]{32}", self.twilio_service))
-        self.email_ready = bool(self.postmark_token and len(self.postmark_secret) >= 24
-                                and self.email_from and self.email_reply_to and self.email_stream and self.address)
+        self.smtp_ready = bool(self.smtp_host and self.smtp_user and self.smtp_password)
+        self.imap_ready = bool(self.imap_host and self.imap_user and self.imap_password)
+        self.postmark_ready = bool(self.postmark_token and len(self.postmark_secret) >= 24
+                                   and self.email_from and self.email_reply_to and self.email_stream and self.address)
+        self.email_ready = self.smtp_ready or self.postmark_ready
         self.payments_ready = not self.live or bool(self.stripe_secret and self.stripe_link and self.stripe_link_id.startswith("plink_"))
         if get("APP_MODE", "demo") not in {"demo", "live"}:
             raise Invalid("APP_MODE must be demo or live.")
@@ -234,6 +248,13 @@ class Desk:
         with self.db() as db:
             prospect_scale.install(db)
         self.scale_installed = True
+        from mailbox import MailboxManager
+        self.mailbox = MailboxManager(self)
+        if hasattr(self.providers, "attach_mailbox"):
+            self.providers.attach_mailbox(self.mailbox)
+
+    def email_is_ready(self):
+        return bool(self.s.postmark_ready or self.s.smtp_ready or self.mailbox.ready)
 
     def migrate(self):
         with self.db(True) as db:
@@ -248,7 +269,8 @@ class Desk:
                 "messages": {"step": "INTEGER NOT NULL DEFAULT 0", "variant": "TEXT NOT NULL DEFAULT 'A'",
                              "delivery": "TEXT NOT NULL DEFAULT ''", "delivery_detail": "TEXT NOT NULL DEFAULT ''",
                              "send_attempted": "INTEGER", "clicked": "INTEGER",
-                             "unsubscribe": "INTEGER NOT NULL DEFAULT 0", "niche_slug": "TEXT NOT NULL DEFAULT ''"},
+                             "unsubscribe": "INTEGER NOT NULL DEFAULT 0", "niche_slug": "TEXT NOT NULL DEFAULT ''",
+                             "email_message_id": "TEXT NOT NULL DEFAULT ''"},
                 "bulk_runs": {"variant_b": "TEXT NOT NULL DEFAULT '{}'",
                               "sender_domain": "TEXT NOT NULL DEFAULT ''",
                               "from_email": "TEXT NOT NULL DEFAULT ''",
@@ -639,7 +661,7 @@ class Desk:
         return {"campaign_id": campaign, "queued": len(contacts), "starts": starts, "next_batch": next_batch}
 
     def require_sender(self, channel):
-        if self.s.live and not (self.s.sms_ready if channel == "sms" else self.s.email_ready):
+        if self.s.live and not (self.s.sms_ready if channel == "sms" else self.email_is_ready()):
             raise Invalid(f"Connect a live {channel} sender first.")
 
     def audience_source(self, db, data, *, for_send=False, allow_unfiltered=False):
@@ -726,19 +748,25 @@ class Desk:
                AND status IN ('queued','pending_ai','classifying')""", (detail, now(), channel, address),
         )
 
-    def receive(self, channel, address, body, source, provider_flag="", automated=False):
-        stamp = now()
+    def receive(self, channel, address, body, source, provider_flag="", automated=False,
+                subject="", sender_name="", received_at=None, message_id_header=""):
+        stamp = int(received_at) if received_at else now()
+        clean_subject = re.sub(r"[\r\n]+", " ", str(subject or "")).strip()[:180]
+        clean_name = re.sub(r"[\r\n]+", " ", str(sender_name or "")).strip()[:120]
+        clean_msg_id = re.sub(r"[\r\n]+", " ", str(message_id_header or "")).strip()[:180]
         with self.db(True) as db:
             if db.execute("SELECT id FROM messages WHERE source_id=?", (source,)).fetchone():
-                return
+                return False
             stop = provider_flag == "STOP" or (not automated and opt_out(channel, body))
             if stop:
                 self.suppress(db, channel, address)
             contact = db.execute("SELECT * FROM contacts WHERE channel=? AND address=?", (channel, address)).fetchone()
             if not contact:
-                db.execute("INSERT INTO contacts(channel,address,name,opted_in,consent_source,consent_at) VALUES (?,?,'',0,'','')",
-                           (channel, address))
+                db.execute("INSERT INTO contacts(channel,address,name,opted_in,consent_source,consent_at) VALUES (?,?,?,0,'','')",
+                           (channel, address, clean_name))
                 contact = db.execute("SELECT * FROM contacts WHERE channel=? AND address=?", (channel, address)).fetchone()
+            elif clean_name and not (contact["name"] or "").strip():
+                db.execute("UPDATE contacts SET name=? WHERE id=?", (clean_name, contact["id"]))
             last = db.execute(
                 """SELECT m.*,c.auto_reply,c.paused,c.cancelled FROM messages m JOIN campaigns c ON c.id=m.campaign_id
                    WHERE m.contact_id=? AND m.kind IN ('initial','followup','auto_reply','manual')
@@ -765,11 +793,12 @@ class Desk:
                        WHERE contact_id=? AND status IN ('pending_ai','classifying')""", (stamp, contact["id"]),
                 )
             db.execute(
-                """INSERT INTO messages(contact_id,campaign_id,kind,body,status,due,created,updated,source_id,detail,variant,unsubscribe)
-                   VALUES (?,?,'inbound',?,?,?,?,?,?,?,?,?)""",
-                (contact["id"], campaign, body, status, stamp, stamp, stamp, source, detail,
-                 last["variant"] if last else "A", stop),
+                """INSERT INTO messages(contact_id,campaign_id,kind,subject,body,status,due,created,updated,source_id,detail,variant,unsubscribe,email_message_id)
+                   VALUES (?,?,'inbound',?,?,?,?,?,?,?,?,?,?,?)""",
+                (contact["id"], campaign, clean_subject, body, status, stamp, stamp, stamp, source, detail,
+                 last["variant"] if last else "A", stop, clean_msg_id),
             )
+            return True
 
     def claim(self, queued, working):
         stamp = now()
@@ -925,16 +954,22 @@ class Desk:
             if len(message.encode("utf-16-le")) // 2 > 1500:
                 raise Invalid("Rendered SMS is too long. Shorten the template.")
             return dict(row, body=message, subject="", html_body="")
+        use_smtp = bool(getattr(self, "mailbox", None) and self.mailbox.ready)
+        if row["kind"] == "manual" and use_smtp:
+            paragraphs = html.escape(message).replace("\n", "<br>")
+            paragraphs = re.sub(r"https://[^\s<]+|http://127\.0\.0\.1:\d+/[^\s<]+",
+                                lambda m: '<a href="' + m[0] + '">' + m[0] + "</a>", paragraphs)
+            return dict(row, body=message, subject=subject or "Your message", html_body=f"<p>{paragraphs}</p>")
         disclosure = "Promotional message · " if row["kind"] in ("initial", "followup") else ""
-        plain = f"{message}\n\n{disclosure}{self.s.business}\n{self.s.address}\nTo unsubscribe, reply UNSUBSCRIBE."
+        addr_line = f"\n{self.s.address}" if self.s.address else ""
+        plain = f"{message}\n\n{disclosure}{self.s.business}{addr_line}\nTo unsubscribe, reply UNSUBSCRIBE."
         # Escaping content before linking keeps contact and operator text inert.
         paragraphs = html.escape(message).replace("\n", "<br>")
         paragraphs = re.sub(r"https://[^\s<]+|http://127\.0\.0\.1:\d+/[^\s<]+",
                             lambda m: '<a href="' + m[0] + '">' + m[0] + "</a>", paragraphs)
-        markup = (
-            f"<p>{paragraphs}</p><p>{html.escape(disclosure + self.s.business)}<br>{html.escape(self.s.address)}<br>"
-            '<a href="{{{ pm:unsubscribe }}}">Unsubscribe</a></p>'
-        )
+        addr_html = f"<br>{html.escape(self.s.address)}" if self.s.address else ""
+        unsub_html = "<br>To unsubscribe, reply UNSUBSCRIBE." if use_smtp else '<br><a href="{{{ pm:unsubscribe }}}">Unsubscribe</a>'
+        markup = f"<p>{paragraphs}</p><p>{html.escape(disclosure + self.s.business)}{addr_html}{unsub_html}</p>"
         return dict(row, body=plain, subject=subject or "Your message", html_body=markup)
 
     def delay_outreach(self, db, row, window, stamp):
@@ -979,7 +1014,7 @@ class Desk:
                 if current["paused"] and row["kind"] != "manual":
                     self.set_status(db, row["id"], "sending", "queued")
                     return True
-                if not current["opted_in"] or current["suppressed"]:
+                if (not current["opted_in"] and not (row["kind"] == "manual" and row["channel"] == "email")) or current["suppressed"]:
                     self.set_status(db, row["id"], "sending", "skipped", "Consent is unavailable")
                     return True
                 if row["kind"] in ("initial", "followup") and self.delay_outreach(db, row, window, now()):
@@ -1000,6 +1035,15 @@ class Desk:
                     self.set_status(db, row["id"], "sending", "skipped", "Previous delivery failed")
                     return True
                 outgoing = self.render(db, row)
+                if row["channel"] == "email":
+                    prior_msg = db.execute(
+                        """SELECT email_message_id FROM messages
+                           WHERE contact_id=? AND kind='inbound' AND email_message_id!=''
+                           ORDER BY id DESC LIMIT 1""",
+                        (row["contact_id"],),
+                    ).fetchone()
+                    if prior_msg and prior_msg["email_message_id"]:
+                        outgoing["in_reply_to"] = prior_msg["email_message_id"]
                 db.execute("UPDATE messages SET rendered=?,send_attempted=? WHERE id=?",
                            (outgoing["body"], now(), row["id"]))
             provider_id = self.providers.send(outgoing)
@@ -1399,12 +1443,12 @@ class Desk:
                    FROM messages""",
             ).fetchone())
             inbox = db.execute(
-                """SELECT c.id,c.name,c.address,c.channel,c.opted_in,c.suppressed,m.body,m.updated,m.status,m.detail,m.kind
+                """SELECT c.id,c.name,c.address,c.channel,c.opted_in,c.suppressed,m.subject,m.body,m.created,m.updated,m.status,m.detail,m.kind
                    FROM (SELECT contact_id,MAX(id) AS id FROM messages
-                         WHERE kind='inbound' OR status IN ('accepted','failed','unknown') GROUP BY contact_id) latest
+                         WHERE kind='inbound' OR status IN ('accepted','failed','unknown','queued') GROUP BY contact_id) latest
                    JOIN messages m ON m.id=latest.id JOIN contacts c ON c.id=latest.contact_id
                    ORDER BY EXISTS(SELECT 1 FROM messages WHERE contact_id=c.id AND status='review') DESC,
-                            m.id DESC LIMIT 100""",
+                            m.created DESC, m.id DESC LIMIT 100""",
             ).fetchall()
             slots = db.execute(
                 """SELECT s.id,s.starts,s.booked,c.name,c.channel,c.id AS contact_id FROM slots s
@@ -1414,7 +1458,8 @@ class Desk:
             mission = self._mission_payload(db)
         return {
             "mode": "live" if self.s.live else "demo", "business": self.s.business,
-            "channels": {"sms": not self.s.live or self.s.sms_ready, "email": not self.s.live or self.s.email_ready},
+            "channels": {"sms": not self.s.live or self.s.sms_ready, "email": not self.s.live or self.email_is_ready()},
+            "mailbox": self.mailbox.status(),
             "open_tracking": not self.s.live or self.s.track_opens, "click_tracking": self.s.track_clicks,
             "timezone": self.s.timezone.key, "ai_ready": not self.s.live or bool(self.s.openai_key),
             "claude_ready": not self.s.live or bool(self.s.anthropic_key), "payments_ready": self.s.payments_ready,
@@ -1441,15 +1486,15 @@ class Desk:
             if db.execute("SELECT 1 FROM messages WHERE source_id=?", (request_id,)).fetchone():
                 return
             contact = db.execute("SELECT * FROM contacts WHERE id=?", (contact_id,)).fetchone()
-            if not contact or not contact["opted_in"] or contact["suppressed"]:
-                raise Invalid("This contact is unavailable or hasn’t opted in.")
+            if not contact or contact["suppressed"] or (contact["channel"] != "email" and not contact["opted_in"]):
+                raise Invalid("This contact is unavailable or has opted out.")
             channel = contact["channel"]
             body = field(data, "body", 1000 if channel == "sms" else 12000)
             subject = field(data, "subject", 130, False) if channel == "email" else ""
             if "\r" in subject or "\n" in subject:
                 raise Invalid("Subject must be a single line.")
-            if self.s.live and not (self.s.sms_ready if channel == "sms" else self.s.email_ready):
-                raise Invalid("This channel is not configured.")
+            if self.s.live and not (self.s.sms_ready if channel == "sms" else self.email_is_ready()):
+                raise Invalid("Connect your email mailbox in Inbox first.")
             last = db.execute(
                 "SELECT campaign_id FROM messages WHERE contact_id=? AND campaign_id IS NOT NULL ORDER BY id DESC LIMIT 1",
                 (contact_id,),
@@ -1464,6 +1509,36 @@ class Desk:
                 """UPDATE messages SET status='skipped', detail='Team replied', updated=?
                    WHERE contact_id=? AND kind IN ('auto_reply','followup') AND status='queued'""", (now(), contact_id),
             )
+
+    def compose_email(self, data):
+        to_addr = address_for("email", field(data, "to", 254))
+        name = field(data, "name", 120, False)
+        subject = field(data, "subject", 130)
+        body = field(data, "body", 12000)
+        request_id = "compose:" + field(data, "request_id", 80)
+        if "\r" in subject or "\n" in subject:
+            raise Invalid("Subject must be a single line.")
+        if self.s.live and not self.email_is_ready():
+            raise Invalid("Connect your email mailbox in Inbox first.")
+        with self.db(True) as db:
+            existing_msg = db.execute("SELECT contact_id FROM messages WHERE source_id=?", (request_id,)).fetchone()
+            if existing_msg:
+                return {"contact_id": existing_msg["contact_id"], "queued": True}
+            contact = db.execute("SELECT * FROM contacts WHERE channel='email' AND address=?", (to_addr,)).fetchone()
+            if contact and contact["suppressed"]:
+                raise Invalid("This email address has opted out.")
+            if not contact:
+                contact_id = db.execute(
+                    "INSERT INTO contacts(channel,address,name,opted_in,consent_source,consent_at) VALUES ('email',?,?,0,'','')",
+                    (to_addr, name),
+                ).lastrowid
+            else:
+                contact_id = contact["id"]
+                if name and not (contact["name"] or "").strip():
+                    db.execute("UPDATE contacts SET name=? WHERE id=?", (name, contact_id))
+            queued = self.make_message(db, contact_id, None, "manual", body, subject)
+            db.execute("UPDATE messages SET source_id=? WHERE id=?", (request_id, queued))
+        return {"contact_id": contact_id, "queued": True}
 
     def suppress_contact(self, contact_id):
         with self.db(True) as db:

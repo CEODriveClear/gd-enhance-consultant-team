@@ -232,12 +232,19 @@
   }
 
   function showConnections(connections, origin) {
+    const isSmtp = connections.email && connections.email.mode === "smtp";
+    const emailSetup = isSmtp
+      ? ["email", "Email", "mail", [
+          "Connected directly via PrivateEmail (SMTP & IMAP) — no AWS SES or Postmark required.",
+          "Manage your email address, password, and inbox sync right from the Inbox page.",
+        ], ["SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASSWORD", "IMAP_HOST", "IMAP_PORT"], [], "#inbox"]
+      : ["email", "Email", "mail", [
+          "Connect your PrivateEmail mailbox directly from the Inbox tab, or verify a Postmark sender below.",
+          "For Postmark, set EMAIL_REPLY_TO and use Basic Auth username postmark with POSTMARK_WEBHOOK_PASSWORD.",
+        ], ["SMTP_USER", "SMTP_PASSWORD", "POSTMARK_SERVER_TOKEN", "POSTMARK_WEBHOOK_PASSWORD", "EMAIL_FROM", "EMAIL_REPLY_TO"],
+        ["/webhooks/postmark/inbound", "/webhooks/postmark/events"], "https://postmarkapp.com/developer/webhooks/webhooks-overview"];
     const setup = [
-      ["email", "Email", "mail", [
-        "Verify the sender in Postmark and use a broadcast message stream.",
-        "Set EMAIL_REPLY_TO to the inbound email address. Use Basic Auth username postmark and your configured webhook password for both endpoints.",
-      ], ["POSTMARK_SERVER_TOKEN", "POSTMARK_WEBHOOK_PASSWORD", "EMAIL_FROM", "EMAIL_REPLY_TO", "EMAIL_BROADCAST_STREAM", "BUSINESS_MAILING_ADDRESS"],
-      ["/webhooks/postmark/inbound", "/webhooks/postmark/events"], "https://postmarkapp.com/developer/webhooks/webhooks-overview"],
+      emailSetup,
       ["sms", "SMS", "message-square", [
         "Use a registered, two-way number in a Twilio Messaging Service.",
         "Enable Advanced Opt-Out and use the URL below for inbound messages. The CRM supplies a status callback for each send.",
@@ -264,9 +271,12 @@
       if (callbacks.length) config.append(node("strong", "Webhook URLs"), ...callbacks.map(path => node("code", origin + path)));
       card.append(config);
       if (url) {
-        const docs = link("Provider guide ↗", url);
-        docs.target = "_blank";
-        docs.rel = "noopener noreferrer";
+        const isInternal = url.startsWith("#");
+        const docs = link(isInternal ? "Open Inbox settings →" : "Provider guide ↗", url);
+        if (!isInternal) {
+          docs.target = "_blank";
+          docs.rel = "noopener noreferrer";
+        }
         card.append(docs);
       }
       return card;
@@ -538,7 +548,8 @@
     $("#campaign-side-steps").textContent = (count + 1) + (count ? " messages" : " message") +
       (fields.ab.checked ? " · A/B" : "");
     const sender = $("#campaign-side-sender");
-    sender.textContent = state.mode === "demo" ? "Simulated" : !connected ? "Setup needed" : email ? "Postmark" : "Twilio";
+    sender.textContent = state.mode === "demo" ? "Simulated" : !connected ? "Setup needed"
+      : email ? (state.mailbox && state.mailbox.configured ? state.mailbox.provider : "Postmark") : "Twilio";
     sender.classList.toggle("campaign-offline", !connected);
     $("#campaign-side-subject").textContent = email ? fields.subject.value : "";
     $("#campaign-side-subject").hidden = !email || !fields.subject.value;

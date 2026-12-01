@@ -403,6 +403,8 @@ class Handler(BaseHTTPRequestHandler):
                                     {"Content-Disposition": 'attachment; filename="business-search.csv"'})
                     else:
                         self.output(200, self.server.leads.report(run_id))
+                elif path == "/api/inbox/status":
+                    self.output(200, self.desk.mailbox.status())
                 elif path == "/api/state":
                     self.output(200, {
                         **self.desk.dashboard(), "demo_offer": DEMO_OFFER if not s.live else None,
@@ -577,6 +579,16 @@ class Handler(BaseHTTPRequestHandler):
             desk.pause_campaign(data)
         elif path == "/api/reply":
             desk.manual(data)
+        elif path == "/api/inbox/compose":
+            result = desk.compose_email(data)
+        elif path == "/api/inbox/config":
+            result = desk.mailbox.save_config(data, address_for, field, number, Invalid)
+        elif path == "/api/inbox/disconnect":
+            result = desk.mailbox.disconnect()
+        elif path == "/api/inbox/test":
+            result = desk.mailbox.test_connection()
+        elif path == "/api/inbox/sync":
+            result = desk.mailbox.sync_inbox(limit=50)
         elif path == "/api/suppress":
             desk.suppress_contact(number(data, "contact_id"))
         elif path == "/api/slot":
@@ -915,6 +927,19 @@ def bulk_feedback_worker(bulk, stop):
             stop.wait(5)
 
 
+def imap_worker(desk, stop):
+    while not stop.is_set():
+        try:
+            if desk.mailbox.imap_ready:
+                desk.mailbox.sync_inbox(limit=50)
+                stop.wait(desk.s.imap_sync_interval)
+            else:
+                stop.wait(5)
+        except Exception as exc:
+            print(f"Inbox sync failed ({type(exc).__name__}); will check again.", flush=True)
+            stop.wait(15)
+
+
 def main():
     settings = load_settings()
     desk = Desk(settings, Providers(settings))
@@ -940,8 +965,9 @@ def main():
                    for target in (worker, import_worker, prospect_index_worker)]
         threads.extend(threading.Thread(target=lead_worker, args=(jobs, stop), daemon=True)
                        for jobs in (server.leads, server.people_search.jobs, server.people_search.enrichment))
-        if not settings.live or settings.ses_region:
-            threads.append(threading.Thread(target=bulk_worker, args=(server.bulk_campaigns, stop), daemon=True))
+        threads.append(threading.Thread(target=bulk_worker, args=(server.bulk_campaigns, stop), daemon=True))
+        if settings.live:
+            threads.append(threading.Thread(target=imap_worker, args=(desk, stop), daemon=True))
         if settings.live and settings.ses_region and settings.ses_event_queue and settings.ses_topic:
             threads.append(threading.Thread(target=bulk_feedback_worker, args=(server.bulk_campaigns, stop), daemon=True))
         for thread in threads:

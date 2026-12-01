@@ -46,9 +46,25 @@ class Campaigns:
 
     def connections(self):
         s = self.s
+        mb = self.desk.mailbox.status()
+        if mb["configured"] or (not s.postmark_ready and mb["email"]):
+            email_info = {
+                "ready": not s.live or mb["configured"],
+                "provider": f"{mb['provider']} (SMTP/IMAP)",
+                "mode": "smtp",
+                "sender": mb["email"],
+                "reply_to": mb["email"],
+            }
+        else:
+            email_info = {
+                "ready": not s.live or self.desk.email_is_ready(),
+                "provider": "Postmark",
+                "mode": "postmark",
+                "sender": s.email_from,
+                "reply_to": s.email_reply_to,
+            }
         return {
-            "email": {"ready": not s.live or s.email_ready, "provider": "Postmark",
-                      "sender": s.email_from, "reply_to": s.email_reply_to},
+            "email": email_info,
             "sms": {"ready": not s.live or s.sms_ready, "provider": "Twilio"},
             "ai": {"ready": not s.live or bool(s.openai_key), "provider": "OpenAI"},
         }

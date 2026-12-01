@@ -45,7 +45,8 @@ CREATE TABLE IF NOT EXISTS messages (
     replied_to INTEGER REFERENCES messages(id),
     step INTEGER NOT NULL DEFAULT 0,
     niche_slug TEXT NOT NULL DEFAULT '',
-    detail TEXT NOT NULL DEFAULT ''
+    detail TEXT NOT NULL DEFAULT '',
+    email_message_id TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS message_queue ON messages(status, due, id);
 CREATE INDEX IF NOT EXISTS message_thread ON messages(contact_id, id DESC);
@@ -441,4 +442,26 @@ CREATE TABLE IF NOT EXISTS bulk_domains (
     is_default INTEGER NOT NULL DEFAULT 0,
     created INTEGER NOT NULL,
     updated INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mailbox_config (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    email TEXT NOT NULL DEFAULT '',
+    from_name TEXT NOT NULL DEFAULT '',
+    smtp_host TEXT NOT NULL DEFAULT 'mail.privateemail.com',
+    smtp_port INTEGER NOT NULL DEFAULT 465,
+    imap_host TEXT NOT NULL DEFAULT 'mail.privateemail.com',
+    imap_port INTEGER NOT NULL DEFAULT 993,
+    username TEXT NOT NULL DEFAULT '',
+    password TEXT NOT NULL DEFAULT '',
+    daily_cap INTEGER NOT NULL DEFAULT 100,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    updated INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS mailbox_sync (
+    account TEXT PRIMARY KEY,
+    uidvalidity INTEGER NOT NULL DEFAULT 0,
+    last_uid INTEGER NOT NULL DEFAULT 0,
+    last_sync INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT NOT NULL DEFAULT '',
+    synced_count INTEGER NOT NULL DEFAULT 0
 );

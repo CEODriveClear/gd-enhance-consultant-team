@@ -22,6 +22,9 @@ let importPoll;
 let activeImports = false;
 let contactId = null;
 let replyId = crypto.randomUUID();
+let composeId = crypto.randomUUID();
+let mailboxSettingsOpen = false;
+let mailboxPrefilled = false;
 
 function node(tag, content, className) {
   const el = document.createElement(tag);
@@ -228,21 +231,83 @@ function render() {
       await refresh();
     }),
   ]), 4, "No appointment times yet.");
+  renderMailbox();
   renderConversations();
+}
+
+function renderMailbox() {
+  const mb = state.mailbox;
+  if (!mb) return;
+  const summary = $("#mailbox-summary");
+  const card = $("#mailbox-setup-card");
+  const badge = $("#mailbox-status-badge");
+  const form = $("#mailbox-config-form");
+  const syncBtn = $("#inbox-sync-btn");
+  const disconnectBtn = $("#mailbox-disconnect-btn");
+  const closeBtn = $("#mailbox-close-btn");
+  const composeHint = $("#compose-from-hint");
+  if (!summary || !card || !form) return;
+
+  if (state.mode === "demo") {
+    summary.textContent = "Demo mode · Simulated inbox and replies.";
+    badge.textContent = "Demo mode";
+    card.hidden = !mailboxSettingsOpen;
+    syncBtn.hidden = true;
+    disconnectBtn.hidden = true;
+    closeBtn.hidden = !mailboxSettingsOpen;
+  } else if (mb.configured) {
+    const syncText = mb.last_sync ? " · Synced " + campaignDate(mb.last_sync) : " · Syncing automatically";
+    summary.textContent = `${mb.email} · ${mb.provider} connected${syncText}` + (mb.last_error ? ` · ${mb.last_error}` : "");
+    badge.textContent = "Connected";
+    badge.dataset.state = "ok";
+    card.hidden = !mailboxSettingsOpen;
+    syncBtn.hidden = false;
+    disconnectBtn.hidden = false;
+    closeBtn.hidden = false;
+    if (composeHint) composeHint.textContent = `Sending from ${mb.from_name ? mb.from_name + " <" + mb.email + ">" : mb.email}`;
+  } else {
+    summary.textContent = mb.email
+      ? `${mb.email} is pre-filled — enter your password below to connect your inbox and send emails.`
+      : "Connect your PrivateEmail address below to read your inbox and send emails from this site.";
+    badge.textContent = "Password needed";
+    badge.dataset.state = "warn";
+    card.hidden = false;
+    syncBtn.hidden = true;
+    disconnectBtn.hidden = true;
+    closeBtn.hidden = true;
+    if (composeHint) composeHint.textContent = "Connect your PrivateEmail password first to send emails.";
+  }
+
+  if (!mailboxPrefilled) {
+    const f = form.elements;
+    if (mb.email) f.email.value = mb.email;
+    if (mb.from_name) f.from_name.value = mb.from_name;
+    if (mb.smtp_host) f.smtp_host.value = mb.smtp_host;
+    if (mb.smtp_port) f.smtp_port.value = mb.smtp_port;
+    if (mb.imap_host) f.imap_host.value = mb.imap_host;
+    if (mb.imap_port) f.imap_port.value = mb.imap_port;
+    if (mb.daily_cap) f.daily_cap.value = mb.daily_cap;
+    mailboxPrefilled = true;
+  }
 }
 
 function renderConversations() {
   const parent = $("#conversations");
   parent.replaceChildren();
   if (!state.inbox.length) {
-    parent.append(node("p", "No conversations yet.", "pill"));
+    const msg = state.mailbox && state.mailbox.configured
+      ? "No emails synced yet. Click Sync inbox or New email to send one."
+      : "No conversations yet.";
+    parent.append(node("p", msg, "pill"));
     return;
   }
   for (const thread of state.inbox) {
     const button = control(thread.name || thread.address, () => openThread(thread.id));
     button.className = "conversation";
     button.setAttribute("aria-pressed", String(thread.id === contactId));
-    const summary = thread.status === "review" ? "Needs team review" : thread.body;
+    const subjectLine = thread.subject ? thread.subject + " — " : "";
+    const preview = (thread.body || "").replace(/\s+/g, " ").trim().slice(0, 90);
+    const summary = thread.status === "review" && !thread.subject ? "Needs team review · " + preview : subjectLine + preview;
     button.append(node("small", channelName(thread.channel) + " · " + summary));
     parent.append(button);
   }
@@ -305,9 +370,16 @@ async function openThread(id) {
     }
     return box;
   }));
-  $("#reply").hidden = !contact.opted_in || !!contact.suppressed;
+  const canReply = !contact.suppressed && (contact.channel === "email" || !!contact.opted_in);
+  $("#reply").hidden = !canReply;
   $("#reply-subject").hidden = contact.channel !== "email";
   $("#reply").elements.body.maxLength = contact.channel === "sms" ? 1000 : 12000;
+  if (changed && contact.channel === "email") {
+    const lastSubject = [...messages].reverse().find(m => m.subject)?.subject || "";
+    $("#reply").elements.subject.value = lastSubject
+      ? (/^re:/i.test(lastSubject) ? lastSubject : "Re: " + lastSubject)
+      : "";
+  }
   $("#simulate").hidden = state.mode !== "demo";
 }
 
@@ -379,8 +451,101 @@ listen($("#reply"), async e => {
   replyId = crypto.randomUUID();
   $("#reply").reset();
   await openThread(contactId);
-  flash("Team reply queued.");
+  flash("Reply queued and sending now.");
+  window.setTimeout(() => { if (contactId) void openThread(contactId); }, 2000);
 });
+
+listen($("#mailbox-config-form"), async e => {
+  const btn = $("#mailbox-save-btn");
+  const prev = btn.textContent;
+  btn.textContent = "Connecting & syncing…";
+  try {
+    const res = await api("/api/inbox/config", {
+      email: e.email.value,
+      password: e.password.value,
+      from_name: e.from_name.value,
+      smtp_host: e.smtp_host.value,
+      smtp_port: Number(e.smtp_port.value || 465),
+      imap_host: e.imap_host.value,
+      imap_port: Number(e.imap_port.value || 993),
+      daily_cap: Number(e.daily_cap.value || 100),
+    });
+    e.password.value = "";
+    mailboxSettingsOpen = false;
+    mailboxPrefilled = false;
+    await refresh();
+    const synced = res.sync && res.sync.synced ? ` Pulled ${res.sync.synced} email(s).` : "";
+    flash((res.test && res.test.detail ? res.test.detail : "Email connected.") + synced);
+  } finally {
+    btn.textContent = prev;
+  }
+});
+
+listen($("#compose-email-form"), async e => {
+  const res = await api("/api/inbox/compose", {
+    to: e.to.value,
+    name: e.name.value,
+    subject: e.subject.value,
+    body: e.body.value,
+    request_id: composeId,
+  });
+  composeId = crypto.randomUUID();
+  $("#compose-email-form").reset();
+  $("#compose-email-panel").hidden = true;
+  await refresh();
+  if (res && res.contact_id) await openThread(res.contact_id);
+  flash("Email queued and sending from your PrivateEmail address.");
+  window.setTimeout(() => { if (res && res.contact_id) void openThread(res.contact_id); }, 2000);
+});
+
+$("#inbox-compose-toggle")?.addEventListener("click", () => {
+  const panel = $("#compose-email-panel");
+  panel.hidden = !panel.hidden;
+  if (!panel.hidden) {
+    $("#compose-email-form").elements.to.focus();
+  }
+});
+
+$("#compose-cancel-btn")?.addEventListener("click", () => {
+  $("#compose-email-panel").hidden = true;
+});
+
+$("#inbox-settings-toggle")?.addEventListener("click", () => {
+  mailboxSettingsOpen = !mailboxSettingsOpen;
+  renderMailbox();
+});
+
+$("#mailbox-close-btn")?.addEventListener("click", () => {
+  mailboxSettingsOpen = false;
+  renderMailbox();
+});
+
+$("#inbox-sync-btn")?.addEventListener("click", event => run(event.currentTarget, async () => {
+  const btn = $("#inbox-sync-btn");
+  const prev = btn.textContent;
+  btn.textContent = "Syncing…";
+  try {
+    const res = await api("/api/inbox/sync", {});
+    await refresh();
+    if (contactId) await openThread(contactId);
+    if (res.error) {
+      flash(res.error, true);
+    } else {
+      flash(res.synced ? `Synced ${res.synced} new email(s) from PrivateEmail.` : "Inbox is up to date.");
+    }
+  } finally {
+    btn.textContent = prev;
+  }
+}));
+
+$("#mailbox-disconnect-btn")?.addEventListener("click", event => run(event.currentTarget, async () => {
+  if (!confirm("Disconnect this PrivateEmail account from the website?")) return;
+  await api("/api/inbox/disconnect", {});
+  mailboxSettingsOpen = true;
+  mailboxPrefilled = false;
+  await refresh();
+  flash("Mailbox disconnected.");
+}));
 
 listen($("#simulate"), async e => {
   await api("/api/demo/reply", {contact_id: contactId, body: e.body.value});

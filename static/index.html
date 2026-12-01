@@ -1219,7 +1219,72 @@
       </section>
     </section>
     <section data-view="inbox" hidden>
-      <header class="page-head"><p class="eyebrow">Outreach</p><h1>Inbox</h1><p>Read responses and take over conversations that need a person.</p></header>
+      <header class="page-head inbox-head">
+        <div>
+          <p class="eyebrow">Email &amp; Conversations</p>
+          <h1>Inbox</h1>
+          <p id="mailbox-summary">Read incoming emails and send replies directly from your address.</p>
+        </div>
+        <div class="actions inbox-head-actions">
+          <button type="button" id="inbox-compose-toggle" class="primary">New email</button>
+          <button type="button" id="inbox-sync-btn" class="secondary">Sync inbox</button>
+          <button type="button" id="inbox-settings-toggle" class="secondary">Email settings</button>
+        </div>
+      </header>
+
+      <section id="mailbox-setup-card" class="panel mailbox-card stack compact" hidden>
+        <div class="section-head">
+          <div>
+            <h2 id="mailbox-setup-title">Connect your PrivateEmail inbox</h2>
+            <p id="mailbox-setup-hint">Pre-configured for <strong>mail.privateemail.com</strong>. Enter your email password once to pull in your inbox and send emails from this site.</p>
+          </div>
+          <span id="mailbox-status-badge" class="pill">Not connected</span>
+        </div>
+        <form id="mailbox-config-form" class="mailbox-form stack compact">
+          <div class="mailbox-grid">
+            <label>Email address<input name="email" type="email" maxlength="254" placeholder="mark@gdenhance.agency" required></label>
+            <label>Email password<input name="password" type="password" autocomplete="current-password" placeholder="Enter your PrivateEmail password"></label>
+            <label>Your display name<input name="from_name" maxlength="80" placeholder="Mark - GD Enhance"></label>
+          </div>
+          <details class="mailbox-advanced">
+            <summary>Advanced server settings (already pre-filled for PrivateEmail)</summary>
+            <div class="mailbox-grid">
+              <label>SMTP host<input name="smtp_host" maxlength="253" value="mail.privateemail.com"></label>
+              <label>SMTP port<input name="smtp_port" type="number" min="1" max="65535" value="465"></label>
+              <label>IMAP host<input name="imap_host" maxlength="253" value="mail.privateemail.com"></label>
+              <label>IMAP port<input name="imap_port" type="number" min="1" max="65535" value="993"></label>
+              <label>Daily send cap<input name="daily_cap" type="number" min="1" max="2000" value="100"></label>
+            </div>
+          </details>
+          <div class="actions">
+            <button type="submit" id="mailbox-save-btn" class="primary">Connect &amp; Sync Inbox</button>
+            <button type="button" id="mailbox-disconnect-btn" class="secondary" hidden>Disconnect</button>
+            <button type="button" id="mailbox-close-btn" class="secondary" hidden>Close</button>
+          </div>
+        </form>
+      </section>
+
+      <section id="compose-email-panel" class="panel mailbox-card stack compact" hidden>
+        <div class="section-head">
+          <div>
+            <h2>New email</h2>
+            <p id="compose-from-hint">Send an email straight from your connected address.</p>
+          </div>
+          <button type="button" id="compose-cancel-btn" class="secondary">Cancel</button>
+        </div>
+        <form id="compose-email-form" class="stack compact">
+          <div class="mailbox-grid">
+            <label>To (email address)<input name="to" type="email" maxlength="254" placeholder="client@company.com" required></label>
+            <label>Recipient name (optional)<input name="name" maxlength="120" placeholder="Alex Rivera"></label>
+          </div>
+          <label>Subject<input name="subject" maxlength="130" placeholder="Quick question" required></label>
+          <label>Message<textarea name="body" rows="5" maxlength="12000" placeholder="Write your email here..." required></textarea></label>
+          <div class="actions">
+            <button type="submit" id="compose-send-btn" class="primary">Send email</button>
+          </div>
+        </form>
+      </section>
+
       <div class="inbox-layout">
         <section id="conversations" class="panel conversations" aria-label="Conversations"></section>
         <section class="panel thread" aria-label="Selected conversation">
