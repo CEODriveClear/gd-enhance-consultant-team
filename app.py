@@ -32,6 +32,8 @@ from providers import Providers, basic, twilio_signature
 
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
+    "/favicon.svg": ("favicon.svg", "image/svg+xml"),
+    "/favicon.ico": ("favicon.ico", "image/x-icon"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/geist.woff2": ("geist.woff2", "font/woff2"),
     "/workspace-icons.woff2": ("workspace-icons.woff2", "font/woff2"),
@@ -632,7 +634,7 @@ class Handler(BaseHTTPRequestHandler):
             main = f'<main class="public-page panel"><p class="eyebrow">{business}{mode}</p><h1>{title}</h1>{content}</main>'
         self.output(status, f"""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport"
             content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0a0b15">
-            <title>{title}</title><link rel="stylesheet" href="/style.css">
+            <title>{title}</title><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="icon" href="/favicon.ico" sizes="32x32"><link rel="stylesheet" href="/style.css">
             <link rel="stylesheet" href="/workspace-brand.css">{main}</html>""",
             "text/html; charset=utf-8", extra)
 
