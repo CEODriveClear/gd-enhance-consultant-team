@@ -7,6 +7,7 @@ import json
 import time
 
 from geography import locate_record
+import prospect_scale as scale
 from prospects import CSV_PROFILE_FIELDS, PROFILE_FIELDS, known_name
 from segments import derived_fields
 
@@ -121,6 +122,8 @@ def write_contacts(db, list_name, rows):
     db.execute("INSERT OR IGNORE INTO lists(name) VALUES (?)", (list_name,))
     list_id = db.execute("SELECT id FROM lists WHERE name=?", (list_name,)).fetchone()["id"]
     stamp = int(time.time())
+    if write_new_email_batch(db, list_id, rows, stamp):
+        return
     for record in rows:
         contact_ids = []
         for row in record.channels:
@@ -139,6 +142,62 @@ def write_contacts(db, list_name, rows):
         prospect = attach_prospect(db, record, contact_ids, stamp)
         if prospect and not contact_ids:
             db.execute("INSERT OR IGNORE INTO prospect_lists VALUES (?,?)", (prospect, list_id))
+
+
+def write_new_email_batch(db, list_id, rows, stamp):
+    """Set-based insertion for new company inboxes. Reimports use the upserts."""
+    if len(rows) < 32 or not scale.ready(db) or any(
+        record.name or len(record.channels) != 1 or
+        record.channels[0][0] != "email" or record.channels[0][2] or record.channels[0][3]
+        for record in rows
+    ):
+        return False
+    addresses = [record.channels[0][1] for record in rows]
+    if len(set(addresses)) != len(addresses):
+        return False
+    profile_fields = ", ".join(PROFILE_FIELDS)
+    columns = ("prospect_id", "contact_id", "company", "address", "niche", "location", "city", "region",
+               "country", *PROFILE_FIELDS)
+    db.execute("CREATE TEMP TABLE IF NOT EXISTS csv_batch(prospect_id INTEGER PRIMARY KEY,contact_id INTEGER," +
+               ",".join(f"{column} TEXT" for column in columns[2:]) + ")")
+    first_prospect = db.execute("SELECT COALESCE(MAX(id),0) FROM prospects").fetchone()[0]
+    first_contact = db.execute("SELECT COALESCE(MAX(id),0) FROM contacts").fetchone()[0]
+    if max(first_prospect, first_contact) + len(rows) >= 2**63:
+        return False
+    places, attributes = {}, {}
+    staged = []
+    for i, record in enumerate(rows, 1):
+        location = (record.city, record.state, record.country, record.location)
+        if location not in places:
+            places[location] = locate_record(*location)
+        place = places[location]
+        key = (record.niche, record.profile.get("notes", ""))
+        if key not in attributes:
+            attributes[key] = derived_fields(*key)
+        profile = record.profile | attributes[key]
+        staged.append((first_prospect + i, first_contact + i, record.company, record.channels[0][1],
+                       record.niche, record.location, place["city"], place["region"], place["country"],
+                       *(profile.get(key, "") for key in PROFILE_FIELDS)))
+    db.execute("DELETE FROM csv_batch")
+    db.executemany("INSERT INTO csv_batch VALUES (" + ",".join("?" for _ in columns) + ")", staged)
+    if db.execute("""SELECT 1 FROM csv_batch b CROSS JOIN contacts c
+                      ON c.channel='email' AND c.address=b.address LIMIT 1""").fetchone():
+        return False
+    # The same transaction publishes the new read-model rows in bulk.
+    db.execute("UPDATE scale_checkpoint SET bulk=1")
+    db.execute("INSERT INTO prospects(id,name,company,created) SELECT prospect_id,'',company,? FROM csv_batch", (stamp,))
+    db.execute("""INSERT INTO contacts(id,channel,address,name,opted_in,consent_source,consent_at)
+                  SELECT contact_id,'email',address,'',0,'','' FROM csv_batch""")
+    db.execute("INSERT INTO prospect_channels(contact_id,prospect_id) SELECT contact_id,prospect_id FROM csv_batch")
+    db.execute("INSERT INTO list_members(list_id,contact_id) SELECT ?,contact_id FROM csv_batch", (list_id,))
+    fields = ("niche", "location", "city", "region", *PROFILE_FIELDS)
+    profile_present = " OR ".join(f"{key}!=''" for key in fields)
+    db.execute(f"""INSERT INTO prospect_profiles(prospect_id,niche,location,city,region,country,{profile_fields})
+                   SELECT prospect_id,niche,location,city,region,country,{profile_fields}
+                   FROM csv_batch WHERE {profile_present}""")
+    scale.append_csv_batch(db, list_id)
+    db.execute("UPDATE scale_checkpoint SET bulk=0")
+    return True
 
 
 def attach_prospect(db, record, contact_ids, stamp):

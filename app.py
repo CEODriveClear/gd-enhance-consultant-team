@@ -16,6 +16,8 @@ from datetime import datetime
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 import uuid
 
+import prospect_scale
+
 from campaigns import Campaigns
 from discovery import DiscoveryError, discover, target
 from desk import Desk, Invalid, ROOT, address_for, field, load_settings, number, now, read_date
@@ -710,6 +712,23 @@ def import_worker(desk, stop):
             stop.wait(1)
 
 
+def prospect_index_worker(desk, stop):
+    with desk.db() as db:
+        if prospect_scale.ready(db):
+            return
+    started = time.monotonic()
+    print("Building the prospect read models in background batches.", flush=True)
+    while not stop.is_set():
+        try:
+            if not prospect_scale.backfill_step(desk):
+                print(f"Prospect read models ready in {time.monotonic() - started:.1f} seconds.", flush=True)
+                return
+            stop.wait(0.02)
+        except Exception as exc:
+            print(f"Prospect backfill will retry ({type(exc).__name__}).", flush=True)
+            stop.wait(3)
+
+
 def lead_worker(leads, stop):
     while not stop.is_set():
         try:
@@ -740,7 +759,7 @@ def main():
         server.campaign_ai_limit = threading.BoundedSemaphore(1)
         server.upload_limit = threading.BoundedSemaphore(1)
         threads = [threading.Thread(target=target, args=(desk, stop), daemon=True)
-                   for target in (worker, import_worker)]
+                   for target in (worker, import_worker, prospect_index_worker)]
         threads.extend(threading.Thread(target=lead_worker, args=(jobs, stop), daemon=True)
                        for jobs in (server.leads, server.people_search.jobs, server.people_search.enrichment))
         for thread in threads:

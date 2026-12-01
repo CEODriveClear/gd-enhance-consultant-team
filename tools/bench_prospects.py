@@ -156,7 +156,7 @@ def fixture(path, first, count, state, city):
                              city, state, "US", f"Sub-industry: {niche} services; Office phone: 555-0100", "no", "no"))
 
 
-def measure(bench, rounds, trace):
+def measure(bench, rounds, trace, rows):
     results = {}
     for name, (path, payload) in cases().items():
         if trace:
@@ -164,8 +164,12 @@ def measure(bench, rounds, trace):
         timings = []
         for _ in range(rounds):
             start = time.perf_counter()
-            bench.request(path, payload)
+            result = bench.request(path, payload)
             timings.append(time.perf_counter() - start)
+            if name in ("map", "directory", "territory") and result["total"] != rows:
+                raise RuntimeError(f"{name} reports {result['total']} prospects. Expected {rows}.")
+            if name == "state + mission" and sum(x["email_total"] for x in result["lists"]) != rows:
+                raise RuntimeError("Customer list counts do not match the imported email population.")
         results[name] = {"median_seconds": statistics.median(timings),
                          "p95_seconds": sorted(timings)[math.ceil(.95 * len(timings)) - 1]}
     return results
@@ -234,7 +238,7 @@ def run(opts):
                         db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
                     info = {"prospects": rows, "import_seconds": import_seconds, "records_per_second": rows / import_seconds,
                             "database_bytes": database.stat().st_size, "bytes_per_record": database.stat().st_size / rows}
-                    info["requests"] = measure(bench, opts.runs, opts.explain)
+                    info["requests"] = measure(bench, opts.runs, opts.explain, rows)
                     if opts.explain:
                         info["query_plans"] = explain(database, trace, opts.app_dir)
                         trace.unlink()

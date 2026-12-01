@@ -8,6 +8,7 @@ from offers import OFFER_FIELDS, write_sequence
 from prospects import STAGE_SQL, criteria_scope, known_name
 from providers import ProviderError
 import segments
+import prospect_scale as scale
 
 GSM_BASIC = frozenset(
     "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?"
@@ -270,47 +271,94 @@ class Campaigns:
             db.execute("BEGIN")
             scope, clauses, args = self.desk.audience_source(db, request, allow_unfiltered=True)
             roster = self.list_contacts(db, scope, clauses, args, after)
-            if data.get("options") is not False:
+            keys = scale.facet_keys(data, Invalid)
+            if keys:
                 selected = scope["criteria"]
-                scoped, params = criteria_scope(selected)
+                scoped, params = criteria_scope(selected, indexed=scale.indexed_search(db))
                 if scope["stage"] and scope["stage"] != selected["stage"]:
                     scoped.append(f"{STAGE_SQL}=?")
                     params.append(scope["stage"])
-                roster["options"] = segments.facet_options(db, scoped, params, selected["filters"])
+                rollup = self.rollup_scope(db, scope)
+                if rollup is not None and not self.conflicting_stages(scope):
+                    roster["options"] = scale.facets(db, rollup, keys)
+                else:
+                    roster["options"] = segments.facet_options(db, scoped, params, selected["filters"], keys)
         return roster
 
+    @staticmethod
+    def conflicting_stages(scope):
+        selected = (scope.get("criteria") or {}).get("stage")
+        return bool(selected and scope["stage"] and scope["stage"] != selected)
+
+    @staticmethod
+    def rollup_scope(db, scope):
+        if not scale.ready(db):
+            return None
+        if criteria := scope.get("criteria"):
+            if criteria["q"]:
+                return None
+            return {key: criteria[key] for key in ("list_id", "filters", "called")} | {
+                "stage": criteria["stage"] or scope["stage"],
+            }
+        return {"list_id": scope["list_id"]}
+
     def list_contacts(self, db, scope, clauses, args, after=0):
+        channel = args[0]
         population = AUDIENCE_CONTACTS + segments.where(clauses)
-        excludes = dict(db.execute(
-            f"""SELECT COUNT(*) AS channel_total,
-                      COUNT(*) FILTER (WHERE c.suppressed=0 AND c.opted_in=1) AS eligible,
-                      COUNT(*) FILTER (WHERE c.suppressed!=0) AS opted_out,
-                      COUNT(*) FILTER (WHERE c.suppressed=0 AND c.opted_in!=1) AS needs_consent
-                {population}""", args,
-        ).fetchone())
-        rows = db.execute(
-            f"SELECT {CONTACT_COLUMNS} {population} AND c.id>? ORDER BY c.id LIMIT ?",
-            (*args, after, CONTACT_PAGE_SIZE + 1),
-        ).fetchall()
+        rollup = self.rollup_scope(db, scope)
+        if self.conflicting_stages(scope):
+            excludes = dict.fromkeys(("channel_total", "eligible", "opted_out", "needs_consent"), 0)
+            return {"contacts": [], "excludes": excludes, "prospect_total": 0, "niches": [], "next_contact": None}
+        if rollup is not None:
+            excludes = dict(scale.audition(db, channel, rollup, include_orphans="criteria" not in scope))
+            excludes["needs_consent"] = excludes["channel_total"] - excludes["eligible"] - excludes["opted_out"]
+            rollup_source, rollup_args = scale.scope(**rollup, contact_totals=True,
+                                                   include_orphans="criteria" not in scope)
+            niche_rows = db.execute(f"""
+                SELECT COALESCE(d.niche_slug,'') AS slug,MIN(NULLIF(d.niche,'')) AS label,
+                       SUM(s.{channel}_total) AS total {rollup_source} AND s.{channel}_total>0
+                GROUP BY slug ORDER BY label COLLATE NOCASE
+                """, rollup_args)
+            prospect_total = scale.total(db, **rollup) if "criteria" in scope else None
+        else:
+            excludes = dict(db.execute(
+                f"""SELECT COUNT(*) AS channel_total,
+                          COUNT(*) FILTER (WHERE c.suppressed=0 AND c.opted_in=1) AS eligible,
+                          COUNT(*) FILTER (WHERE c.suppressed!=0) AS opted_out,
+                          COUNT(*) FILTER (WHERE c.suppressed=0 AND c.opted_in!=1) AS needs_consent
+                    {population}""", args,
+            ).fetchone())
+            niche_rows = db.execute(f"""SELECT COALESCE(pp.niche_slug,'') AS slug, MIN(NULLIF(pp.niche,'')) AS label,
+                                        COUNT(*) AS total {population} GROUP BY slug ORDER BY label COLLATE NOCASE""", args)
+            prospect_total = None
+            if criteria := scope.get("criteria"):
+                selected, params = criteria_scope(criteria, indexed=scale.indexed_search(db))
+                extra, extra_args = segments.predicates(criteria["filters"])
+                if scope["stage"] and scope["stage"] != criteria["stage"]:
+                    selected.append(f"{STAGE_SQL}=?")
+                    params.append(scope["stage"])
+                prospect_total = db.execute("SELECT COUNT(*) " + segments.PROSPECT_SOURCE + segments.where(selected + extra),
+                                            params + extra_args).fetchone()[0]
+        rows = []
+        if excludes["channel_total"]:
+            if list_id := (scope.get("criteria") or scope)["list_id"]:
+                base = AUDIENCE_CONTACTS.replace("FROM contacts c",
+                    "FROM list_members picked CROSS JOIN contacts c ON c.id=picked.contact_id")
+                rows = db.execute(
+                    f"""SELECT {CONTACT_COLUMNS} {base}{segments.where(clauses)}
+                        AND picked.list_id=? AND picked.contact_id>? ORDER BY picked.contact_id LIMIT ?""",
+                    (*args, list_id, after, CONTACT_PAGE_SIZE + 1),
+                ).fetchall()
+            else:
+                base = population.replace("FROM contacts c", "FROM contacts c NOT INDEXED") if rollup is not None else population
+                rows = db.execute(f"SELECT {CONTACT_COLUMNS} {base} AND c.id>? ORDER BY c.id LIMIT ?",
+                                  (*args, after, CONTACT_PAGE_SIZE + 1)).fetchall()
         contacts = [{"id": row["id"], "address": row["address"], "company": row["company"], "status": row["status"],
                      "name": known_name(row["prospect_name"]) or known_name(row["name"])}
                     for row in rows[:CONTACT_PAGE_SIZE]]
-        niches = [
-            {"value": row["slug"], "label": segments.option_label("niche", row["slug"], row["label"]), "count": row["total"]}
-            for row in db.execute(f"""SELECT COALESCE(pp.niche_slug,'') AS slug, MIN(NULLIF(pp.niche,'')) AS label,
-                                      COUNT(*) AS total {population} GROUP BY slug ORDER BY label COLLATE NOCASE""", args)
-        ]
-        prospect_total = None
-        if criteria := scope.get("criteria"):
-            selected, params = criteria_scope(criteria)
-            extra, extra_args = segments.predicates(criteria["filters"])
-            if scope["stage"] and scope["stage"] != criteria["stage"]:
-                selected.append(f"{STAGE_SQL}=?")
-                params.append(scope["stage"])
-            prospect_total = db.execute("SELECT COUNT(*) " + segments.PROSPECT_SOURCE + segments.where(selected + extra),
-                                        params + extra_args).fetchone()[0]
-        return {"contacts": contacts, "excludes": excludes,
-                "prospect_total": prospect_total, "niches": niches,
+        niches = [{"value": row["slug"], "label": segments.option_label("niche", row["slug"], row["label"]),
+                   "count": row["total"]} for row in niche_rows]
+        return {"contacts": contacts, "excludes": excludes, "prospect_total": prospect_total, "niches": niches,
                 "next_contact": contacts[-1]["id"] if len(rows) > CONTACT_PAGE_SIZE else None}
 
     def preview(self, data):

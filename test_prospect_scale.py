@@ -1,0 +1,156 @@
+import csv
+from io import StringIO
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+import threading
+import unittest
+from unittest.mock import patch
+
+from campaigns import Campaigns
+from desk import Desk, Settings
+import prospect_scale as scale
+from providers import Providers
+from test_crm_features import old_database
+
+
+CSV_HEADER = ["full_name", "company", "niche", "email", "phone", "city", "state", "country",
+              "notes", "email_opt_in", "sms_opt_in"]
+
+
+def rows(count):
+    output = StringIO()
+    writer = csv.writer(output)
+    writer.writerow(CSV_HEADER)
+    for index in range(count):
+        city, state = ("Dallas", "TX") if index % 2 else ("Toronto", "ON")
+        writer.writerow(("", f"Shared office {index:04}", "Dental",
+                         f"office{index}@example.test", "", city, state,
+                         "US" if state == "TX" else "CA", "Sub-industry: Dental offices", "no", "no"))
+    return output.getvalue()
+
+
+def make_desk(path):
+    settings = Settings({"APP_DB": str(path)})
+    return Desk(settings, Providers(settings))
+
+
+class ScaleTests(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "fixture.sqlite3"
+
+    def check_exact(self, desk):
+        campaigns = Campaigns(desk)
+        criteria = {"filters": {"region": ["US-TX"]}}
+
+        def read():
+            directory = desk.prospect_map({**criteria, "directory": True})
+            directory.pop("cursor", None)
+            segment = campaigns.segment_preview({**criteria, "facet": "sub_niche"})
+            dashboard = desk.dashboard()
+            return (directory, segment, dashboard["lists"], dashboard["mission"]["won"],
+                    desk.prospect_map({}), desk.territory({"list_id": 0, "options": True}),
+                    campaigns.contact_page({"channel": "email", "list_id": 1}))
+
+        accelerated = read()
+        try:
+            with desk.db(True) as db:
+                db.execute("UPDATE scale_checkpoint SET ready=0")
+            self.assertEqual(read(), accelerated)
+        finally:
+            with desk.db(True) as db:
+                db.execute("UPDATE scale_checkpoint SET ready=1")
+
+    def test_bulk_and_generic_writes_are_exact_after_changes(self):
+        desk = make_desk(self.path)
+        original = rows(72)
+        desk.import_csv({"confirm_consent": True, "list_name": "Shared inboxes", "csv": original})
+        desk.import_csv({"confirm_consent": True, "list_name": "Overlap", "csv": original})
+        desk.import_csv({"confirm_consent": True, "list_name": "Overlap", "csv": (
+            "full_name,company,niche,email,phone,city,state,country,email_opt_in,sms_opt_in\n"
+            "María Silva,Some Company,Manufacturing,maria@example.test,2145550123,Dallas,TX,US,no,no\n"
+        )})
+        with desk.db(True) as db:
+            email = db.execute("SELECT id FROM contacts WHERE address='office1@example.test'").fetchone()[0]
+            db.execute("UPDATE contacts SET opted_in=1 WHERE id=?", (email,))
+            db.execute("UPDATE contacts SET suppressed=1 WHERE address='office3@example.test'")
+            db.execute("DELETE FROM list_members WHERE list_id=1 AND contact_id=?", (email,))
+            db.execute("INSERT INTO prospect_lists VALUES(1,2) ON CONFLICT DO NOTHING")
+        desk.prospect_stage({"prospect_id": 4, "stage": "won"})
+        desk.prospect_call({"prospect_id": 2, "outcome": "connected", "request_id": "test-scale-call-123"})
+        self.assertEqual(desk.prospect_map({})["total"], 73)
+        self.check_exact(desk)
+        with desk.db() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM scale_eligible").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM scale_dirty").fetchone()[0], 0)
+
+    def test_indexed_substrings_phone_and_real_cursor(self):
+        desk = make_desk(self.path)
+        desk.import_csv({"confirm_consent": True, "list_name": "Directory", "csv": rows(110)})
+        first = desk.prospect_map({"directory": True})
+        second = desk.prospect_map({"directory": True, "cursor": first["cursor"], "offset": first["next"]})
+        by_offset = desk.prospect_map({"directory": True, "offset": 32})
+        self.assertEqual(second, by_offset)
+        self.assertFalse({row["id"] for row in first["records"]} & {row["id"] for row in second["records"]})
+        desk.import_csv({"confirm_consent": True, "list_name": "Directory", "csv":
+                         "full_name,company,niche,phone,city,state,country\n"
+                         "Mara,Other Company,Legal,2145550123,Dallas,TX,US\n"})
+        for query in ("office32@", "Ed office 00", "business nowhere", "44", "(214) 555-0123"):
+            request = {"q": query, "directory": True, "options": False}
+            indexed = desk.prospect_map(request)
+            with patch("prospect_scale.indexed_search", return_value=False):
+                self.assertEqual(indexed, desk.prospect_map(request))
+        with desk.db() as db:
+            plan = [row[3] for row in db.execute("""
+                EXPLAIN QUERY PLAN SELECT id FROM scale_directory
+                WHERE (niche,region,name)>(?,?,?)
+                ORDER BY niche,region,name,id LIMIT 32
+            """, ("Dental", "Ontario", "Shared office 0031"))]
+            self.assertTrue(any("SEARCH" in line and "scale_default_order" in line for line in plan), plan)
+
+    def test_existing_database_backfills_in_restartable_batches(self):
+        old_database(self.path, 75)
+        desk = make_desk(self.path)
+        with desk.db() as db:
+            self.assertFalse(scale.ready(db))
+        expected = desk.prospect_map({})
+        self.assertTrue(scale.backfill_step(desk, batch=13))
+        reopened = make_desk(self.path)
+        with reopened.db() as db:
+            self.assertEqual(db.execute("SELECT last_prospect FROM scale_checkpoint").fetchone()[0], 13)
+        while scale.backfill_step(reopened, batch=13):
+            pass
+        self.assertEqual(reopened.prospect_map({}), expected)
+        self.assertFalse(scale.backfill_step(make_desk(self.path)))
+        with reopened.db() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM scale_directory").fetchone()[0], 75)
+            self.assertTrue(scale.ready(db))
+            self.assertIsNone(db.execute("PRAGMA foreign_key_check").fetchone())
+
+    def test_background_import_resumes_after_batch_commit(self):
+        desk = make_desk(self.path)
+        raw = rows(4200).encode("utf-8")
+        desk.uploads.mkdir()
+        job = "fixture"
+        (desk.uploads / (job + ".csv")).write_bytes(raw)
+        desk.register_upload(job, "Resume", len(raw))
+        stop = threading.Event()
+        original = desk.commit_import_batch
+
+        def pause(*args, **kwargs):
+            original(*args, **kwargs)
+            stop.set()
+
+        with patch.object(desk, "commit_import_batch", side_effect=pause):
+            desk.process_import(stop)
+        job_state = desk.import_jobs()[0]
+        self.assertEqual(job_state["status"], "processing")
+        self.assertGreater(job_state["records"], 0)
+        self.assertLess(job_state["records"], 4200)
+        restarted = make_desk(self.path)
+        restarted.process_import(threading.Event())
+        self.assertEqual(restarted.import_jobs()[0]["records"], 4200)
+        self.assertEqual(restarted.import_jobs()[0]["status"], "done")
+        self.assertEqual(restarted.prospect_map({})["total"], 4200)

@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from contacts_csv import contact_rows, mark_import, write_contacts
 import prospects
+import prospect_scale
 import segments
 from providers import ProviderError
 from offers import OFFER_FIELDS, offer_reply, write_sequence
@@ -27,6 +28,7 @@ YES = {"yes", "true", "1"}
 TOKEN_FIELDS = {"first_name", "company", "business", "booking_link", "payment_link"}
 SUBJECT_TOKENS = {"first_name", "company", "business"}
 STEP_LIMIT = {"email": 5, "sms": 3}
+IMPORT_BATCH_ROWS = 4000
 AUDIENCE_CONTACTS = """FROM contacts c LEFT JOIN prospect_channels pc ON pc.contact_id=c.id
     LEFT JOIN prospects p ON p.id=pc.prospect_id LEFT JOIN prospect_profiles pp ON pp.prospect_id=p.id"""
 STOP_WORDS = {"STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT", "REVOKE", "OPTOUT"}
@@ -196,11 +198,15 @@ def load_settings():
 class Desk:
     def __init__(self, settings, providers):
         self.s = settings
+        self.scale_installed = False
         self.providers = providers
         settings.db.parent.mkdir(parents=True, exist_ok=True)
         with self.db() as db:
             db.executescript((ROOT / "schema.sql").read_text())
         self.migrate()
+        with self.db() as db:
+            prospect_scale.install(db)
+        self.scale_installed = True
 
     def migrate(self):
         with self.db(True) as db:
@@ -237,7 +243,8 @@ class Desk:
             db.execute("CREATE INDEX IF NOT EXISTS prospect_profiles_niche_region ON prospect_profiles(niche_slug,region,prospect_id)")
             for column in ("sub_niche", "headcount", "owner", "outreach_status", "email_verification"):
                 db.execute(f"CREATE INDEX IF NOT EXISTS prospect_profiles_{column} ON prospect_profiles({column},prospect_id)")
-            segments.backfill(db, bool(set(segments.DERIVED_FIELDS) - profiles))
+            if set(segments.DERIVED_FIELDS) - profiles:
+                segments.backfill(db, True)
             db.execute("""CREATE TABLE IF NOT EXISTS mission_goal (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
                 target_cents INTEGER NOT NULL,
@@ -251,8 +258,8 @@ class Desk:
                     "INSERT INTO mission_goal(id,target_cents,start_date,day_count,revenue_mode,manual_cents) VALUES (1,10000000,?,45,'auto',NULL)",
                     (local_today(self.s.timezone).isoformat(),),
                 )
-            backfill_places(db)
-            prospects.backfill(db, now())
+            if {"city", "region", "country"} - profiles:
+                backfill_places(db)
 
     def campaign_window(self, data):
         window = data.get("window")
@@ -311,13 +318,24 @@ class Desk:
         db = sqlite3.connect(self.s.db, timeout=10)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys = ON")
+        db.execute("PRAGMA synchronous=NORMAL")
+        db.execute("PRAGMA cache_size=-8192")
+        db.execute("PRAGMA mmap_size=134217728")
+        if write:
+            db.execute("PRAGMA temp_store=MEMORY")
         try:
-            if write:
-                db.execute("BEGIN IMMEDIATE")
-            with db:
+            with self.write_transaction(db) if write else db:
                 yield db
         finally:
             db.close()
+
+    @contextmanager
+    def write_transaction(self, db):
+        db.execute("BEGIN IMMEDIATE")
+        with db:
+            yield
+            if self.scale_installed:
+                prospect_scale.flush(db)
 
     @property
     def uploads(self):
@@ -356,8 +374,8 @@ class Desk:
                    created DESC LIMIT 30""",
             )]
 
-    def commit_import_batch(self, job, processed, contacts, error_count, sample):
-        with self.db(True) as db:
+    def commit_import_batch(self, job, processed, contacts, error_count, sample, *, db):
+        with self.write_transaction(db):
             if contacts:
                 write_contacts(db, job["list_name"], contacts)
             db.execute(
@@ -379,7 +397,10 @@ class Desk:
         batch, sample, error_count = [], json.loads(job["errors"]), 0
         completed, count = job["records"], 0
         try:
-            with path.open(encoding="utf-8-sig", newline="") as stream:
+            with self.db() as writer, path.open(encoding="utf-8-sig", newline="") as stream:
+                writer.execute("PRAGMA temp_store=MEMORY")
+                writer.execute("PRAGMA cache_size=-32768")
+                writer.execute("PRAGMA wal_autocheckpoint=4096")
                 for count, (record, issues) in enumerate(self.csv_entries(stream), 1):
                     if stop.is_set():
                         return True
@@ -389,11 +410,11 @@ class Desk:
                         batch.append(record)
                     error_count += len(issues)
                     sample.extend(issues[:max(0, 25 - len(sample))])
-                    if count % 1000 == 0:
-                        self.commit_import_batch(job, count, batch, error_count, sample)
+                    if count % IMPORT_BATCH_ROWS == 0:
+                        self.commit_import_batch(job, count, batch, error_count, sample, db=writer)
                         completed, batch, error_count = count, [], 0
                 if count > completed:
-                    self.commit_import_batch(job, count, batch, error_count, sample)
+                    self.commit_import_batch(job, count, batch, error_count, sample, db=writer)
         except (Invalid, OSError, UnicodeError) as exc:
             detail = str(exc) if isinstance(exc, Invalid) else "The upload could not be read as UTF-8 CSV."
             with self.db(True) as db:
@@ -406,6 +427,10 @@ class Desk:
                 else:
                     mark_import(db, job["id"], "failed", "No valid prospect records were found.")
         path.unlink(missing_ok=True)
+        if count >= 50_000:
+            with self.db() as db:
+                db.execute("PRAGMA analysis_limit=1000")
+                db.execute("PRAGMA optimize=0x10002")
         return True
 
     def make_message(self, db, contact, campaign, kind, body, subject="", due=None, reply=None, step=0, variant="A", niche_slug=""):
@@ -588,7 +613,7 @@ class Desk:
                 segments.require_segment(criteria["filters"], Invalid)
             scope.update(segment_id=segment_id, segment_name=saved["name"] if saved else "", criteria=criteria)
             list_id = criteria["list_id"]
-            selected, values = prospects.criteria_scope(criteria)
+            selected, values = prospects.criteria_scope(criteria, indexed=prospect_scale.indexed_search(db))
             facets, facet_values = segments.predicates(criteria["filters"])
             clauses += ["p.id IS NOT NULL", *selected, *facets]
             params += values + facet_values
@@ -621,10 +646,18 @@ class Desk:
         after = number({"after_contact_id": 0, **data}, "after_contact_id", 0)
         scope, clauses, params = self.audience_source(db, data, for_send=True)
         clauses += ["c.opted_in=1", "c.suppressed=0", "c.id>?"]
+        params.append(after)
+        source = AUDIENCE_CONTACTS
+        order = "c.id"
+        if prospect_scale.ready(db):
+            source = source.replace("FROM contacts c", "FROM scale_eligible qe CROSS JOIN contacts c ON c.id=qe.id")
+            clauses += ["qe.channel=?", "qe.id>?"]
+            params += [channel_of(data), after]
+            order = "qe.id"
         rows = db.execute(
             f"""SELECT c.id,c.name,c.address,p.name AS prospect_name,p.company,COALESCE(pp.niche_slug,'') AS niche_slug
-                {AUDIENCE_CONTACTS}{segments.where(clauses)} ORDER BY c.id LIMIT ?""",
-            (*params, after, limit + 1),
+                {source}{segments.where(clauses)} ORDER BY {order} LIMIT ?""",
+            (*params, limit + 1),
         ).fetchall()
         scope.update(recipient_limit=limit, after_contact_id=after)
         batch = rows[:limit]
@@ -977,8 +1010,14 @@ class Desk:
             group = field(data, "group", 160, False) if "group" in data else None
             with self.db() as db:
                 db.execute("BEGIN")
+                cursor = data.get("cursor")
+                if cursor is not None and (not isinstance(cursor, list) or len(cursor) not in (2, 4)
+                        or type(cursor[-1]) is not int or cursor[-1] < 1
+                        or any(not isinstance(value, str) or len(value) > 240 for value in cursor[:-1])):
+                    raise Invalid("Choose a valid directory page.")
+                keys = prospect_scale.facet_keys(data, Invalid)
                 return prospects.directory(db, settings, settings["sort"], settings["direction"].upper(), offset,
-                                           grouped=settings["grouped"], group=group)
+                                           grouped=settings["grouped"], group=group, facet_keys=keys, cursor=cursor)
         criteria = self.prospect_criteria(data)
         after = number({"after": 0, **data}, "after", 0)
         with self.db() as db:
@@ -1075,7 +1114,7 @@ class Desk:
         with self.db() as db:
             db.execute("BEGIN")
             if search:
-                return prospects.graph_matches(db, search)
+                return prospects.graph_matches(db, search, number({"through": 0, **data}, "through", 0))
             return prospects.graph_page(db, number(data, "after", 0), number(data, "through", 0))
 
     def prospect_stage(self, data):
@@ -1119,7 +1158,8 @@ class Desk:
         ).fetchall()
         usd = next((row for row in payments if row["currency"] in {"usd", ""}), None)
         other = sum(row["total"] for row in payments if row["currency"] not in {"usd", ""})
-        won = db.execute("SELECT COUNT(*) AS total FROM prospects WHERE stage='won'").fetchone()["total"]
+        won = (prospect_scale.total(db, stage="won") if prospect_scale.ready(db) else
+               db.execute("SELECT COUNT(*) FROM prospects WHERE stage='won'").fetchone()[0])
         today = local_today(self.s.timezone)
         window = mission_window(goal["start_date"], goal["day_count"], today)
         if goal["revenue_mode"] == "manual":
@@ -1159,6 +1199,7 @@ class Desk:
 
     def mission(self):
         with self.db() as db:
+            db.execute("BEGIN")
             return self._mission_payload(db)
 
     def update_mission(self, data):
@@ -1204,6 +1245,7 @@ class Desk:
     def territory(self, data):
         _, list_id, search, niche, call_filter, requested, slug = self._territory_args(data)
         with self.db() as db:
+            db.execute("BEGIN")
             return prospects.territory(db, list_id, search, niche, call_filter, requested, slug, data.get("options") is True)
 
     def territory_prospects(self, data):
@@ -1212,19 +1254,33 @@ class Desk:
             raise Invalid("Choose a state or province.")
         after = number(data, "after", 0)
         with self.db() as db:
+            db.execute("BEGIN")
             return prospects.territory_prospects(db, region, list_id, search, niche, call_filter, requested, after, slug)
 
     def dashboard(self):
         with self.db() as db:
-            lists = db.execute(
-                """SELECT l.id,l.name, COUNT(lm.contact_id) AS total,
-                          COUNT(*) FILTER (WHERE c.channel='sms') AS sms_total,
-                          COUNT(*) FILTER (WHERE c.channel='email') AS email_total,
-                          SUM(CASE WHEN c.channel='sms' AND c.opted_in=1 AND c.suppressed=0 THEN 1 ELSE 0 END) AS sms,
-                          SUM(CASE WHEN c.channel='email' AND c.opted_in=1 AND c.suppressed=0 THEN 1 ELSE 0 END) AS email
-                   FROM lists l LEFT JOIN list_members lm ON lm.list_id=l.id
-                   LEFT JOIN contacts c ON c.id=lm.contact_id GROUP BY l.id ORDER BY l.name""",
-            ).fetchall()
+            db.execute("BEGIN")
+            if prospect_scale.ready(db):
+                lists = db.execute("""
+                    WITH totals AS (
+                        SELECT list_id,SUM(sms_total) AS sms_total,SUM(email_total) AS email_total,
+                               SUM(sms) AS sms,SUM(email) AS email FROM scale_totals WHERE list_id>0 GROUP BY list_id
+                    )
+                    SELECT l.id,l.name,COALESCE(t.email_total+t.sms_total,0) AS total,
+                           COALESCE(t.sms_total,0) AS sms_total,COALESCE(t.email_total,0) AS email_total,
+                           COALESCE(t.sms,0) AS sms,COALESCE(t.email,0) AS email
+                    FROM lists l LEFT JOIN totals t ON t.list_id=l.id ORDER BY l.name
+                """).fetchall()
+            else:
+                lists = db.execute(
+                    """SELECT l.id,l.name, COUNT(lm.contact_id) AS total,
+                              COUNT(*) FILTER (WHERE c.channel='sms') AS sms_total,
+                              COUNT(*) FILTER (WHERE c.channel='email') AS email_total,
+                              SUM(CASE WHEN c.channel='sms' AND c.opted_in=1 AND c.suppressed=0 THEN 1 ELSE 0 END) AS sms,
+                              SUM(CASE WHEN c.channel='email' AND c.opted_in=1 AND c.suppressed=0 THEN 1 ELSE 0 END) AS email
+                       FROM lists l LEFT JOIN list_members lm ON lm.list_id=l.id
+                       LEFT JOIN contacts c ON c.id=lm.contact_id GROUP BY l.id ORDER BY l.name""",
+                ).fetchall()
             campaigns = db.execute(
                 """SELECT p.id,p.name,p.channel,p.paused,p.created,p.starts,p.next_batch,
                           MIN(CASE WHEN m.status='queued' THEN m.due END) AS next_send,
@@ -1252,8 +1308,9 @@ class Desk:
             ).fetchone())
             inbox = db.execute(
                 """SELECT c.id,c.name,c.address,c.channel,c.opted_in,c.suppressed,m.body,m.updated,m.status,m.detail,m.kind
-                   FROM contacts c JOIN messages m ON m.id=(SELECT id FROM messages WHERE contact_id=c.id
-                       AND (kind='inbound' OR status IN ('accepted','failed','unknown')) ORDER BY id DESC LIMIT 1)
+                   FROM (SELECT contact_id,MAX(id) AS id FROM messages
+                         WHERE kind='inbound' OR status IN ('accepted','failed','unknown') GROUP BY contact_id) latest
+                   JOIN messages m ON m.id=latest.id JOIN contacts c ON c.id=latest.contact_id
                    ORDER BY EXISTS(SELECT 1 FROM messages WHERE contact_id=c.id AND status='review') DESC,
                             m.id DESC LIMIT 100""",
             ).fetchall()
