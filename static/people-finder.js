@@ -173,24 +173,42 @@
       };
     }
     if (kind === "signals") {
-      const choicesControl = listControl(parent, "Signal categories", choices);
-      const days = add(parent, "Within days", node("input"));
-      days.type = "number";
-      days.min = 1;
-      days.max = 365;
-      const words = add(parent, "Signal keywords", node("input"));
-      let loaded = [], loadedDays = "", loadedWords = "";
+      const rows = node("div"), append = node("button", "Add a signal");
+      rows.className = "people-signal-list";
+      append.type = "button";
+      append.className = "secondary";
+      parent.append(rows, append);
+      function addSignal(signal = {}) {
+        const group = node("fieldset");
+        group.className = "people-signal-row";
+        group.append(node("legend", "Signal"));
+        const key = add(group, "Category", select({"": "Choose a category",
+          ...Object.fromEntries(choices.map(key => [key, key.replaceAll("_", " ")]))}));
+        const days = add(group, "Within days", node("input"));
+        days.type = "number";
+        days.min = 1;
+        days.max = 365;
+        const words = add(group, "Keywords for this signal", node("input"));
+        const remove = node("button", "Remove signal");
+        remove.type = "button";
+        remove.className = "secondary";
+        remove.onclick = () => { group.remove(); append.focus(); schedule(); };
+        group.append(remove);
+        rows.append(group);
+        key.value = signal.key || (typeof signal === "string" ? signal : "");
+        days.value = signal.period_days || 30;
+        words.value = signal.keywords?.join(", ") || "";
+        return key;
+      }
+      append.onclick = () => addSignal().focus();
       return {
-        read: () => keys(choicesControl.read()).map(key => {
-          const old = loaded.find(signal => (signal.key || signal) === key);
-          if (old && loadedDays === days.value && loadedWords === words.value) return old;
-          return {key, period_days: Number(days.value || 30), keywords: split(words.value)};
-        }),
+        read: () => Array.from(rows.children, group => {
+          const [key, days, words] = group.querySelectorAll("select, input");
+          return key.value ? {key: key.value, period_days: Number(days.value || 30), keywords: split(words.value)} : null;
+        }).filter(Boolean),
         write: (value = []) => {
-          loaded = value;
-          choicesControl.write(asMap(value.map(signal => signal.key || signal)));
-          days.value = loadedDays = value[0]?.period_days || "30";
-          words.value = loadedWords = value[0]?.keywords?.join(", ") || "";
+          rows.replaceChildren();
+          for (const signal of value) addSignal(signal);
         },
       };
     }
@@ -226,11 +244,11 @@
     return Object.fromEntries(controls.map(control => [control.key, control.read()])
       .filter(([key, value]) => key !== "employees" ? nonempty(value) : nonempty(value.include) || value.customRanges.length));
   }
-  function syncFilters() {
+  function syncFilters(write = true) {
     const summaries = new Set();
     let count = 0;
     for (const control of controls) {
-      control.write(searchState[control.key]);
+      if (write) control.write(searchState[control.key]);
       if (control.summary) {
         if (nonempty(searchState[control.key])) summaries.add(control.summary);
       } else if (searchState[control.key]) count++;
@@ -301,7 +319,7 @@
     find("result-count").textContent = selected.size ? selected.size + " selected" : (result?.label || "0") + " results";
     find("convert").textContent = selected.size ? "Add selected" : "Add to lists";
   }
-  async function preview(filters, writeUrl) {
+  async function preview(filters, writeUrl, writeFilters = false) {
     clearTimeout(timer);
     pending?.abort();
     const controller = new AbortController();
@@ -332,7 +350,7 @@
       result = next;
       searchState = result.state;
       if (writeUrl) updateUrl(true);
-      syncFilters();
+      syncFilters(writeFilters);
       find("result-status").textContent = result.total
         ? result.label + " results" : "No profiles match. Try removing a filter.";
       find("result-table").hidden = !result.leads.length;
@@ -383,9 +401,8 @@
       if (mountedHash === location.hash) return;
       mountedHash = location.hash;
       searchState = restore();
-      syncFilters();
-      if (location.hash.includes("?q=")) void preview(searchState, false);
-      else { find("landing").hidden = false; find("results").hidden = true; }
+      if (location.hash.includes("?q=")) void preview(searchState, false, true);
+      else { syncFilters(); find("landing").hidden = false; find("results").hidden = true; }
     } catch (error) {
       configRequest = null;
       flash(error.message, true);
@@ -444,7 +461,7 @@
         name.className = "secondary";
         name.onclick = () => {
           find("search-library").close();
-          void preview(entry.state, true);
+          void preview(entry.state, true, true);
         };
         card.append(name);
         if (recent) {
@@ -561,6 +578,7 @@
   };
   let quoteSequence = 0, conversionKey;
   let jobTimer, jobController;
+  const completedJobs = new Set();
   async function readJobs() {
     const request = new AbortController();
     jobController = request;
@@ -571,6 +589,12 @@
         panel.hidden = jobs.length === 0;
         panel.replaceChildren(...(jobs.length ? [node("h3", "Profile imports")] : []),
           ...jobs.map(importProgress));
+      }
+      const changed = jobs.some(job => job.status === "complete" && !completedJobs.has(job.id));
+      for (const job of jobs) if (job.status === "complete") completedJobs.add(job.id);
+      if (changed) {
+        await refresh();
+        if (jobController !== request) return;
       }
       if (jobs.some(job => ["queued", "starting", "running"].includes(job.status))) {
         jobTimer = setTimeout(() => void readJobs(), 1000);
@@ -593,7 +617,7 @@
         job.status === "failed" || job.status === "review" ? "Import needs attention" :
           "Importing profiles · " + job.progress + "%");
     card.className = "people-import-card";
-    card.append(label);
+    card.append(node("span", job.name), label);
     if (job.mode === "mock" && job.status === "complete") card.append(node("p", job.charged + " demo credits used"));
     if (job.error) card.append(node("p", job.error));
     if (["queued", "starting", "running"].includes(job.status)) {
@@ -643,7 +667,9 @@
       const price = await api(base + "/estimate", options);
       if (sequence !== quoteSequence) return;
       quote.textContent = "~" + price.estimate.toLocaleString() + " credits for " + price.count.toLocaleString() +
-        " profiles · up to " + price.maximum.toLocaleString() + " credits";
+        " profiles" + (config.capabilities.mode === "mock"
+          ? " · up to " + price.maximum.toLocaleString() + " demo credits"
+          : " · billed by the provider");
       if (creditInfo?.mode === "mock" && creditInfo.balance < price.maximum) {
         quote.textContent += " · Add demo credits or lower the count.";
       } else submit.disabled = false;
@@ -678,7 +704,12 @@
   convertField("custom").addEventListener("input", () => void estimate());
   form.addEventListener("submit", event => {
     event.preventDefault();
-    void run(event.submitter, async () => {
+    const button = event.submitter;
+    button.disabled = true;
+    void submitConversion(button);
+  });
+  async function submitConversion(button) {
+    try {
       const job = await api(base + "/convert", {...conversion(), key: conversionKey, state: searchState,
         name: convertField("name").value, destination: convertField("destination").value,
         list_id: Number(convertField("list").value), selected: [...selected]});
@@ -686,8 +717,9 @@
       flash(job.status === "complete" ? "Profiles already imported." : "Profile import queued.");
       scheduleJobUpdates(true);
       await refreshCredits();
-    });
-  });
+    } catch (error) { convertField("estimate").textContent = error.message; }
+    finally { button.disabled = false; }
+  }
   let enrichmentMetadata, convertAi, listAi;
   function enrichmentOptions() {
     enrichmentMetadata ||= api(base + "/enrichment-options").catch(error => {
@@ -833,7 +865,7 @@
     try {
       const run = await api(base + "/enrich", {list_id: Number(enrichField("list").value), kind,
         signal: enrichField("signal").value, ai: kind === "ai" ? listAi.read() : null,
-        limit: test ? 10 : Number(enrichField("limit").value), auto_update: !test && enrichField("auto").checked});
+        limit: test ? 10 : Number(enrichField("limit").value), trial: test, auto_update: !test && enrichField("auto").checked});
       await loadEnrichment();
       enrichField("status").textContent = run.processed + " rows updated · " + run.charged + " demo credits used";
       if (creditInfo) void refreshCredits();
@@ -885,11 +917,53 @@
           if (column.trail?.length) item.append(providerTrail(column.trail));
         }
         if (row.providers.length) item.append(providerTrail(row.providers));
+        const remove = node("button", "Delete People Search data");
+        remove.type = "button";
+        remove.className = "secondary";
+        remove.onclick = async () => {
+          if (!window.confirm("Delete this profile’s People Search data and block future imports? Saved CRM activity is kept.")) return;
+          remove.disabled = true;
+          try {
+            const deletion = await api(base + "/privacy/delete", {prospect_id: row.id, confirm: true});
+            await refresh();
+            await loadEnrichment(after);
+            status.textContent = deletion.crm_profile_removed ? "Profile deleted." : "People Search data deleted. The CRM profile was retained.";
+          } catch (error) { status.textContent = error.message; remove.disabled = false; }
+        };
+        item.append(remove);
         return item;
       }) : [node("p", "No profile results yet.")]));
       enrichmentCursor = report.next;
       enrichField("next").hidden = !report.next;
     } catch (error) { if (sequence === historySequence) status.textContent = error.message; }
   }
+  find("open-privacy").onclick = () => void run(null, async () => {
+    const report = await api(base + "/metrics");
+    const number = new Intl.NumberFormat(undefined, {maximumFractionDigits: 2});
+    const metric = number.format.bind(number);
+    const entries = [["Searches", metric(report.searches)], ["Conversion requests", metric(report.conversions)],
+      ["Profiles saved", metric(report.saved)], ["Email hit rate", report.email_hit_rate === null
+        ? "—" : metric(report.email_hit_rate * 100) + "%"],
+      ["Demo credits per profile", report.credits_per_lead === null ? "—" : metric(report.credits_per_lead)]];
+    find("metrics").replaceChildren(...entries.map(([name, value]) => {
+      const row = node("div");
+      row.append(node("dt", name), node("dd", value));
+      return row;
+    }));
+    find("privacy-status").textContent = "";
+    find("privacy-dialog").showModal();
+  });
+  find("privacy-close").onclick = () => find("privacy-dialog").close();
+  find("privacy-form").onsubmit = async event => {
+    event.preventDefault();
+    event.submitter.disabled = true;
+    const status = find("privacy-status");
+    try {
+      await api(base + "/privacy/suppress", {value: find("privacy-value").value});
+      find("privacy-value").value = "";
+      status.textContent = "Blocked from future People Search imports.";
+    } catch (error) { status.textContent = error.message; }
+    finally { event.submitter.disabled = false; }
+  };
   document.addEventListener("gd:navigate", event => void enter(event.detail));
 })();

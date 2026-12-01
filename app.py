@@ -293,7 +293,11 @@ class Handler(BaseHTTPRequestHandler):
                     raise Rejected(403, "Open the dashboard to perform this action.")
                 data = self.read_json(64_000) if self.command in ("POST", "PATCH", "PUT") else None
                 query = parse_qs(urlsplit(self.path).query, max_num_fields=10)
-                self.output(200, self.server.people_search.route(self.command, path, query, data))
+                try:
+                    payload = self.server.people_search.route(self.command, path, query, data)
+                except ValueError as exc:
+                    raise Rejected(400, str(exc)) from None
+                self.output(200, payload)
                 return
             if not post:
                 if path in STATIC:

@@ -91,7 +91,8 @@ class EmailFinderProvider(Protocol):
 
 
 def preview_row(row):
-    raw = [row.get(field) for field in PUBLIC_FIELDS[:6]]
+    identity = ("jobTitle", "location", "companyId") if row.get("identityHidden") else PUBLIC_FIELDS[:6]
+    raw = [row.get(field) for field in identity]
     result = {key: str(row.get(key) or "")[:400] for key in PUBLIC_FIELDS}
     result["id"] = str(row.get("id") or hashlib.sha256(json.dumps(raw).encode()).hexdigest()[:32])
     result["isOwned"] = row.get("isOwned") is True
@@ -194,12 +195,16 @@ class InstantlyProvider:
     @staticmethod
     def import_row(item):
         payload = item.get("payload") or {}
+        profile = {**payload, "headcount": payload.get("headcount") or payload.get("employeeCount"),
+                   "industry": payload.get("industry"), "department": payload.get("department"),
+                   "description": payload.get("description") or payload.get("companyDescription"),
+                   "contactDescription": payload.get("contactDescription")}
         return {"id": item.get("id"), "fullName": " ".join(filter(None, (
                     item.get("first_name"), item.get("last_name")))),
                 "companyName": item.get("company_name"), "jobTitle": payload.get("jobTitle") or payload.get("title"),
                 "linkedIn": payload.get("linkedIn") or payload.get("linkedin"),
                 "location": payload.get("location"), "domain": item.get("website"),
-                "email": item.get("email"), "profile": payload,
+                "email": item.get("email"), "profile": profile,
                 "verified": item.get("verification_status") == "verified" or
                             payload.get("email_verification") == "verified"}
 
@@ -333,7 +338,7 @@ class MockProvider:
         companies = set()
         for row in mock_rows():
             owned = row["id"] in options.get("owned", ())
-            if owned and options.get("skip_owned_leads"):
+            if row["id"] in options.get("blocked", ()) or (owned and options.get("skip_owned_leads")):
                 continue
             if not matches(row, filters) or any(options.get(key) and not row[key] for key in QUALITY):
                 continue

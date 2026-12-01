@@ -4,6 +4,7 @@ import re
 import sqlite3
 import time
 
+from .hardening import add_metric, audit
 from .filters import normalize_state, search_title
 from .providers import ProviderError
 
@@ -24,10 +25,12 @@ class Searches:
     def __init__(self, desk):
         self.desk = desk
 
-    def record(self, state):
+    def record(self, state, mode):
         raw = encode(state)
         timestamp = int(time.time())
         with self.desk.db(True) as db:
+            add_metric(db, mode, "searches")
+            audit(db, "search.previewed")
             db.execute("""INSERT INTO leadfinder_recent_searches(state,updated) VALUES (?,?)
                 ON CONFLICT(state) DO UPDATE SET updated=excluded.updated""", (raw, timestamp))
             db.execute("""DELETE FROM leadfinder_recent_searches WHERE state IN (
@@ -57,6 +60,7 @@ class Searches:
                     "SELECT * FROM leadfinder_saved_searches ORDER BY updated DESC,id DESC LIMIT 200")]}
             if method == "DELETE" and row:
                 db.execute("DELETE FROM leadfinder_saved_searches WHERE id=?", (search_id,))
+                audit(db, "search.deleted", search_id)
                 return {"deleted": True}
             if not ((method == "POST" and not search_id) or (method == "PATCH" and row)):
                 raise ProviderError(405, "Choose a saved-search action.")
@@ -74,4 +78,5 @@ class Searches:
                                            (name, encode(state), timestamp, timestamp)).lastrowid
             except sqlite3.IntegrityError:
                 raise ProviderError(409, "A saved search already uses that name.") from None
+            audit(db, "search.updated" if row else "search.saved", search_id)
             return describe(db.execute("SELECT * FROM leadfinder_saved_searches WHERE id=?", (search_id,)).fetchone())

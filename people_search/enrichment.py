@@ -4,6 +4,7 @@ import time
 
 from .assist import ai_column, canned_column
 from .filters import integer, string
+from .hardening import audit, is_suppressed
 from .imports import add_entry, balance_units, units_as_credits
 from .providers import ProviderError, mock_rows, mock_waterfall
 from .waterfall import steps_for
@@ -41,7 +42,7 @@ class Enrichment:
         signal = string(data.get("signal", "job_change"), "signals") if kind == "signals" else None
         column = "ai:" + ai["name"].casefold() if ai else "signals:" + signal if signal else kind
         return {"kind": kind, "list_id": list_id, "limit": limit, "column": column,
-                "ai": ai, "signal": signal, "auto_update": data.get("auto_update") is True,
+                "ai": ai, "signal": signal, "auto_update": data.get("auto_update") is True and data.get("trial") is not True,
                 "price": ai["cost"] if ai else ENRICHMENTS[kind][1]}
 
     def run(self, data):
@@ -55,14 +56,16 @@ class Enrichment:
             request["flow"] = [step["id"] for step in steps_for(db) if step["enabled"]]
             if request["kind"] == "custom_flow" and not request["flow"]:
                 raise ValueError("Enable a provider before running the email waterfall.")
-            db.execute("""UPDATE leadfinder_enrich_runs SET auto_update=0
-                          WHERE list_id=? AND column_key=? AND auto_update=1""",
-                       (request["list_id"], request["column"]))
-            db.execute("""DELETE FROM leadfinder_enrich_pending
-                          WHERE run_id IN (SELECT id FROM leadfinder_enrich_runs WHERE auto_update=0)""")
+            if data.get("trial") is not True:
+                db.execute("""UPDATE leadfinder_enrich_runs SET auto_update=0
+                              WHERE list_id=? AND column_key=? AND auto_update=1""",
+                           (request["list_id"], request["column"]))
+                db.execute("""DELETE FROM leadfinder_enrich_pending
+                              WHERE run_id IN (SELECT id FROM leadfinder_enrich_runs WHERE auto_update=0)""")
             run_id = db.execute("""INSERT INTO leadfinder_enrich_runs(list_id,kind,column_key,request,auto_update,created)
                                   VALUES (?,?,?,?,?,?)""", (request["list_id"], request["kind"], request["column"],
                                     json.dumps(request), int(request["auto_update"]), int(time.time()))).lastrowid
+            audit(db, "enrichment.started", run_id)
             for row in rows:
                 self.process(db, run_id, request, row["prospect_id"])
             return self.history_row(db.execute("SELECT * FROM leadfinder_enrich_runs WHERE id=?", (run_id,)).fetchone())
@@ -81,6 +84,11 @@ class Enrichment:
                             LEFT JOIN prospect_profiles x ON x.prospect_id=p.id
                             WHERE l.list_id=? AND l.prospect_id=?""", (list_id, prospect_id)).fetchone()
         if not row:
+            return
+        emails = [email[0] for email in db.execute("""SELECT c.address FROM prospect_channels pc
+                  JOIN contacts c ON c.id=pc.contact_id WHERE pc.prospect_id=? AND c.channel='email'""",
+                                                    (prospect_id,))]
+        if any(is_suppressed(db, email) for email in emails):
             return
         owned = db.execute("""SELECT provider_id FROM leadfinder_owned
                               WHERE mode='mock' AND prospect_id=? ORDER BY provider_id LIMIT 1""", (prospect_id,)).fetchone()
@@ -134,6 +142,13 @@ class Enrichment:
                 row["columns"] = [value for item in db.execute("""SELECT value FROM leadfinder_enrich_results
                        WHERE list_id=? AND prospect_id=? ORDER BY column_key LIMIT 50""", (list_id, row["id"]))
                        if (value := json.loads(item[0])).get("mode") == self.service.jobs.mode]
+                profile = db.execute("""SELECT d.details FROM leadfinder_profile_details d
+                    JOIN leadfinder_owned o ON d.mode=o.mode AND d.provider_id=o.provider_id
+                    WHERE o.prospect_id=? AND o.mode=? ORDER BY o.provider_id LIMIT 1""",
+                                     (row["id"], self.service.jobs.mode)).fetchone()
+                if profile:
+                    row["columns"].extend({"label": label, "value": value}
+                                          for label, value in json.loads(profile[0]).items())
                 row["providers"] = [hit for item in db.execute("""SELECT provider_results FROM leadfinder_owned
                        WHERE prospect_id=? AND mode=? LIMIT 1""", (row["id"], self.service.jobs.mode))
                                     for hit in json.loads(item[0])]
@@ -144,11 +159,15 @@ class Enrichment:
         with self.desk.db(True) as db:
             db.execute("UPDATE leadfinder_enrich_runs SET auto_update=0 WHERE id=?", (run_id,))
             db.execute("DELETE FROM leadfinder_enrich_pending WHERE run_id=?", (run_id,))
+            audit(db, "enrichment.auto-update-stopped", run_id)
         return {"stopped": True}
 
     def step(self):
         if self.service.jobs.mode != "mock":
             return False
+        with self.desk.db() as db:
+            if not db.execute("SELECT 1 FROM leadfinder_enrich_pending LIMIT 1").fetchone():
+                return False
         with self.desk.db(True) as db:
             row = db.execute("""SELECT p.run_id,p.prospect_id,r.request FROM leadfinder_enrich_pending p
                                 JOIN leadfinder_enrich_runs r ON r.id=p.run_id WHERE r.auto_update=1

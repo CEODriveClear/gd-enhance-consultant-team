@@ -12,3 +12,7 @@
 - AI and places — mock mode always uses canned fixtures. Live mode optionally uses OPENAI_API_KEY and GOOGLE_PLACES_API_KEY with server-side validation and the existing model setting.
 - Existing-list enrichment — run it on local sample fixtures and store simulated outputs separately from CRM contact details. Live enrichment runs at conversion because CRM lists can mix local profiles and multiple remote lists and the public API targets a remote resource.
 - Waterfall — retain the order and enabled state centrally, and snapshot the enabled steps into each conversion. Demo waterfalls only return reserved .example addresses.
+- Live credits — use the provider as the paid billing authority. The public v2 reference does not document the balance endpoint from the study, so the CRM tracks demo balances and exposes live import activity without presenting an unverified paid balance.
+- Deletion — remove People Search data and block future imports using hashed identifiers. Remove a CRM prospect only when this feature created it and there is no independent contact permission or CRM history to retain.
+- Rate limiting — apply rolling request windows to the existing shared workspace and expose aggregate telemetry in Customer lists → People Search settings. Keep personal data out of audit events.
+- Verification — run the existing unittest suite and a Playwright browser flow on a temporary SQLite database. No production dependency was added.

@@ -541,11 +541,23 @@
       <section class="panel spaced">
         <div class="section-head">
           <h2>Imported lists</h2>
-          <button type="button" id="people-open-enrich" class="secondary">Enrich a list</button>
+          <div class="actions"><button type="button" id="people-open-privacy" class="secondary">People Search settings</button>
+          <button type="button" id="people-open-enrich" class="secondary">Enrich a list</button></div>
         </div>
         <div class="table-wrap"><table><thead><tr><th>List</th><th>Email addresses</th><th>Eligible email</th><th>Phone numbers</th><th>Eligible SMS</th></tr></thead><tbody id="list-rows"></tbody></table></div>
       </section>
     </section>
+    <dialog id="people-privacy-dialog" class="people-convert-dialog" aria-labelledby="people-privacy-title">
+      <div class="section-head"><h2 id="people-privacy-title">People Search settings</h2><button type="button" id="people-privacy-close" class="secondary">Close</button></div>
+      <form id="people-privacy-form" class="stack compact">
+        <h3>Import suppression</h3>
+        <label>Email or company domain<input id="people-privacy-value" maxlength="254" required placeholder="example.com"></label>
+        <button type="submit" class="primary">Block from future imports</button>
+        <p id="people-privacy-status" role="status"></p>
+      </form>
+      <h3>Search activity</h3>
+      <dl id="people-metrics" class="people-metrics"></dl>
+    </dialog>
     <dialog id="people-enrich-dialog" class="people-convert-dialog people-wide-dialog" aria-labelledby="people-enrich-title">
       <div class="section-head">
         <h2 id="people-enrich-title">List enrichment</h2>

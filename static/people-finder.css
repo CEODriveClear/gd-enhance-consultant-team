@@ -50,3 +50,7 @@
 .people-waterfall-steps li input { width: 1rem; }
 .people-waterfall-steps li button { margin: .25rem .25rem 0 0; }
 .people-enrichment-row { border-top: 1px solid #39344e; padding: .5rem 0; overflow-wrap: anywhere; }
+.people-metrics > div { display: flex; justify-content: space-between; gap: 1rem; border-top: 1px solid #39344e; padding: .5rem 0; }
+.people-metrics dd { margin: 0; font-variant-numeric: tabular-nums; }
+.people-signal-list, .people-signal-row { display: grid; gap: .45rem; min-width: 0; }
+.people-signal-row { padding: .6rem; border: 1px solid var(--work-edge); border-radius: .6rem; }

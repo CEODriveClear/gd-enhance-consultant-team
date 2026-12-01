@@ -1,12 +1,12 @@
 """Service entry points shared by the HTTP handler and worker."""
 import json
-import os
 import threading
 import time
 from collections import OrderedDict
 
 from .assist import AiFilterGenerator, PlacesResolver, ai_column
 from .enrichment import Enrichment
+from .hardening import Privacy, RateLimit, audit, digest
 from .waterfall import steps_for, update_steps
 from .searches import PATH as SAVED_SEARCHES, Searches
 from .filters import FIELDS, OPTIONS, TAXONOMY, normalize_state, to_search_filters
@@ -14,27 +14,35 @@ from .imports import ImportJobs, pricing
 from .providers import InstantlyProvider, MockProvider, ProviderError, QUALITY
 
 
+MOCK_KEYS = {digest("mock:" + str(index)): str(index) for index in range(1, 251)}
+
+
 class PeopleSearch:
     def __init__(self, desk, provider=None, places=None):
         self.desk = desk
+        settings = desk.s if desk else None
         self.provider = provider if provider is not None else (
-            InstantlyProvider(os.environ.get("INSTANTLY_API_KEY", ""))
-            if os.environ.get("LEADFINDER_PROVIDER") == "instantly" else MockProvider()
+            InstantlyProvider(settings.instantly_key)
+            if settings.leadfinder_provider == "instantly" else MockProvider()
         )
-        self.places = places or PlacesResolver(os.environ.get("GOOGLE_PLACES_API_KEY", ""))
         live = self.provider.capabilities()["mode"] == "instantly"
-        if not live and places is None:
-            self.places = PlacesResolver()
-        self.ai = AiFilterGenerator(self.places, os.environ.get("OPENAI_API_KEY", "") if live else "",
-                                    os.environ.get("OPENAI_MODEL", "gpt-4.1-mini"))
+        self.places = places or PlacesResolver(settings.google_places_key if settings and live else "")
+        self.ai = AiFilterGenerator(self.places, settings.openai_key if settings and live else "",
+                                    settings.openai_model if settings else "gpt-4.1-mini")
         self.jobs = ImportJobs(self)
         self.searches = Searches(desk)
         self.enrichment = Enrichment(self)
+        self.privacy = Privacy(desk)
+        self.limits = RateLimit()
         self.cache = OrderedDict()
         self.lock = threading.Lock()
 
-    def owned(self, db):
-        return {row[0] for row in db.execute("SELECT provider_id FROM leadfinder_owned WHERE mode='mock'")}
+    @staticmethod
+    def mock_options(db):
+        owned = {row[0] for row in db.execute("SELECT provider_id FROM leadfinder_owned WHERE mode='mock'")}
+        blocked = {MOCK_KEYS[row[0]] for row in db.execute("SELECT digest FROM leadfinder_suppression WHERE reason='deletion'")
+                   if row[0] in MOCK_KEYS}
+        return {"owned": owned, "blocked": blocked}
 
     def options(self, state):
         return {api: True for key, api in OPTIONS.items() if state.get(key)}
@@ -45,9 +53,9 @@ class PeopleSearch:
         key = json.dumps([filters, options], sort_keys=True)
         if self.desk and self.provider.capabilities()["mode"] == "mock":
             with self.desk.db() as db:
-                owned = self.owned(db)
-            options["owned"] = owned
-            key += "|" + ",".join(sorted(owned))
+                mock_options = self.mock_options(db)
+            options.update(mock_options)
+            key += json.dumps({key: sorted(values) for key, values in mock_options.items()}, sort_keys=True)
         with self.lock:
             cached = self.cache.get(key)
             if cached and cached[0] > time.monotonic():
@@ -62,7 +70,28 @@ class PeopleSearch:
                 self.cache.popitem(last=False)
         return result
 
+    def telemetry(self):
+        with self.desk.db() as db:
+            metrics = dict(db.execute("SELECT metric,value FROM leadfinder_metrics WHERE mode=?", (self.jobs.mode,)).fetchall())
+            events = [dict(row) for row in db.execute("SELECT event,subject,created FROM leadfinder_audit ORDER BY id DESC LIMIT 40")]
+        checked, saved = metrics.get("email_checked", 0), metrics.get("saved", 0)
+        return {"mode": self.jobs.mode, "searches": metrics.get("searches", 0),
+                "conversions": metrics.get("conversions", 0), "saved": saved,
+                "email_hit_rate": metrics.get("email_hits", 0) / checked if checked else None,
+                "credits_per_lead": (metrics.get("charged_units", 0) / 4 / saved if saved else None)
+                if self.jobs.mode == "mock" else None, "events": events}
+
     def route(self, method, path, query, data=None):
+        if path.endswith("/ai-filters"):
+            self.limits.check("ai", 24)
+        elif path.endswith(("/convert", "/enrich")):
+            self.limits.check("conversion", 30)
+        elif path.endswith(("/preview", "/quality-counts")):
+            self.limits.check("search", 160)
+        elif method == "GET":
+            self.limits.check("read", 300)
+        else:
+            self.limits.check("settings", 60)
         if path == SAVED_SEARCHES or path.startswith(SAVED_SEARCHES + "/"):
             return self.searches.saved(method, path, data)
         if path == "/api/leadfinder/waterfall":
@@ -71,8 +100,12 @@ class PeopleSearch:
                     return {"steps": steps_for(db)}
             if method == "PUT":
                 with self.desk.db(True) as db:
-                    return {"steps": update_steps(db, data)}
+                    steps = update_steps(db, data)
+                    audit(db, "waterfall.updated")
+                    return {"steps": steps}
         if method == "GET":
+            if path == "/api/leadfinder/metrics":
+                return self.telemetry()
             if path == "/api/leadfinder/enrichment-options":
                 return self.enrichment.definitions()
             if path == "/api/leadfinder/enrichments":
@@ -98,6 +131,13 @@ class PeopleSearch:
             if path == "/api/leadfinder/places":
                 return {"places": self.places.suggest(query.get("q", [""])[0])}
         if method == "POST":
+            if path == "/api/leadfinder/privacy/suppress":
+                return self.privacy.suppress(data)
+            if path == "/api/leadfinder/privacy/delete":
+                response = self.privacy.delete(data)
+                with self.lock:
+                    self.cache.clear()
+                return response
             if path == "/api/leadfinder/enrich":
                 return self.enrichment.run(data)
             if path == "/api/leadfinder/enrichments/stop":
@@ -114,7 +154,7 @@ class PeopleSearch:
             if path == "/api/leadfinder/preview":
                 result = self.preview(data)
                 if self.desk:
-                    self.searches.record(result["state"])
+                    self.searches.record(result["state"], self.jobs.mode)
                 return result
             if path == "/api/leadfinder/quality-counts":
                 if not self.provider.capabilities()["quality"]:
@@ -123,6 +163,9 @@ class PeopleSearch:
                 options = self.options(state)
                 filters = to_search_filters(state)
                 options = {key: value for key, value in options.items() if key not in QUALITY}
+                if self.desk:
+                    with self.desk.db() as db:
+                        options.update(self.mock_options(db))
                 total = self.provider.count(filters, options)
                 counts = {key: {"matching": self.provider.count(filters, {**options, key: True})}
                           for key in QUALITY}

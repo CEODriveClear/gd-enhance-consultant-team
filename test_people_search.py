@@ -311,3 +311,87 @@ class EnrichmentTests(WorkspaceTest):
                             for column in row["columns"] for hit in column["trail"]))
         self.service.enrichment.stop({"id": run["id"]})
         self.assertFalse(self.service.enrichment.history(self.list_id)["runs"][0]["auto_update"])
+
+
+class HardeningTests(WorkspaceTest):
+    def run_import(self, key, **options):
+        job = self.service.route("POST", "/api/leadfinder/convert", {}, {"key": key, "count": 5, **options})
+        while self.service.jobs.step():
+            pass
+        return self.service.jobs.report(job["id"])
+
+    def test_suppression_deletion_and_metrics(self):
+        base = "/api/leadfinder"
+        self.service.route("POST", base + "/preview", {}, {"state": {}})
+        self.service.route("POST", base + "/privacy/suppress", {}, {"value": "HARboradvisory01.example"})
+        first = self.run_import("privacy-first-fixtures")
+        self.assertEqual((first["saved"], first["checked"]), (4, 5))
+        with self.desk.db() as db:
+            row = db.execute("""SELECT o.prospect_id,p.name,c.address FROM leadfinder_owned o
+                    JOIN prospects p ON p.id=o.prospect_id JOIN prospect_channels pc ON pc.prospect_id=p.id
+                    JOIN contacts c ON c.id=pc.contact_id WHERE o.provider_id='1'""").fetchone()
+        self.service.searches.saved("POST", base + "/saved-searches", {
+            "name": "Contains deleted profile", "state": {"name": {row["name"]: True}}})
+        self.assertEqual(self.service.route("POST", base + "/privacy/delete", {}, {
+            "prospect_id": row["prospect_id"], "confirm": True}), {"deleted": True, "crm_profile_removed": True})
+        second = self.run_import("privacy-retry-fixtures")
+        self.assertEqual(second["checked"], 5)
+        with self.desk.db() as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM contacts WHERE address=?", (row["address"],)).fetchone())
+            self.assertIsNone(db.execute("SELECT 1 FROM leadfinder_owned WHERE provider_id='1'").fetchone())
+        metrics = self.service.route("GET", base + "/metrics", {})
+        self.assertEqual((metrics["searches"], metrics["conversions"]), (1, 2))
+        self.assertEqual(metrics["email_hit_rate"], 1)
+        self.assertNotIn(row["address"], str(metrics))
+        self.assertIn("privacy.deleted", [event["event"] for event in metrics["events"]])
+        self.assertEqual(self.service.route("GET", base + "/saved-searches", {})["searches"], [])
+
+    def test_rate_limits_expire(self):
+        from people_search.hardening import RateLimit
+        from people_search.providers import ProviderError
+
+        timestamp = 10
+        limit = RateLimit(lambda: timestamp)
+        limit.check("test", 1)
+        with self.assertRaises(ProviderError) as error:
+            limit.check("test", 1)
+        self.assertEqual((error.exception.status, error.exception.retry_after), (429, 60))
+        timestamp = 70
+        limit.check("test", 1)
+
+    def test_stubbed_http_error_mapping(self):
+        import io
+        from email.message import Message
+        from urllib.error import HTTPError
+        from unittest.mock import Mock, patch
+
+        from people_search.providers import ProviderError, request_json
+
+        for status in (400, 402, 403, 429):
+            headers = Message()
+            headers["Retry-After"] = "17"
+            response = HTTPError("https://provider.example/test", status, "stubbed", headers,
+                                 io.BytesIO(b'{"field":"domains","size":20,"limit":10,"unit":"items"}'))
+            with patch("people_search.providers.build_opener", return_value=Mock(open=Mock(side_effect=response))):
+                with self.assertRaises(ProviderError) as error:
+                    request_json("https://provider.example/test", {})
+                self.assertEqual(error.exception.status, status)
+                if status == 400:
+                    self.assertEqual(error.exception.detail["field"], "domains")
+                if status == 429:
+                    self.assertEqual(error.exception.retry_after, 17)
+
+    def test_crash_mid_provider_creation_needs_review(self):
+        from unittest.mock import Mock
+        from people_search.providers import InstantlyProvider
+        from people_search.service import PeopleSearch
+
+        transport = Mock()
+        service = PeopleSearch(self.desk, InstantlyProvider("stub-key", transport))
+        job = service.jobs.enqueue({"key": "live-review-fixture", "count": 2})
+        with self.desk.db(True) as db:
+            db.execute("UPDATE lead_import_jobs SET status='starting' WHERE id=?", (job["id"],))
+        service.jobs.recover()
+        self.assertEqual(service.jobs.report(job["id"])["status"], "review")
+        self.assertFalse(service.jobs.step())
+        transport.assert_not_called()

@@ -280,9 +280,7 @@ CREATE TABLE IF NOT EXISTS leadfinder_owned (
     PRIMARY KEY(mode, provider_id)
 );
 CREATE INDEX IF NOT EXISTS leadfinder_owned_prospect ON leadfinder_owned(prospect_id);
-CREATE INDEX IF NOT EXISTS leadfinder_linkedin ON prospect_profiles(
-    lower(rtrim(replace(replace(replace(linkedin,'https://',''),'http://',''),'www.',''),'/'))
-) WHERE linkedin != '';
+
 
 CREATE TABLE IF NOT EXISTS leadfinder_saved_searches (
     id INTEGER PRIMARY KEY,
@@ -337,3 +335,35 @@ BEGIN
         SELECT id, NEW.prospect_id FROM leadfinder_enrich_runs
         WHERE list_id=NEW.list_id AND auto_update=1;
 END;
+
+CREATE TABLE IF NOT EXISTS leadfinder_suppression (
+    digest TEXT PRIMARY KEY,
+    reason TEXT NOT NULL,
+    created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS leadfinder_created_prospects (
+    prospect_id INTEGER PRIMARY KEY REFERENCES prospects(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS leadfinder_created_contacts (
+    contact_id INTEGER PRIMARY KEY REFERENCES contacts(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS leadfinder_audit (
+    id INTEGER PRIMARY KEY,
+    event TEXT NOT NULL,
+    subject TEXT NOT NULL DEFAULT '',
+    created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS leadfinder_metrics (
+    mode TEXT NOT NULL,
+    metric TEXT NOT NULL,
+    value INTEGER NOT NULL,
+    PRIMARY KEY(mode,metric)
+);
+
+CREATE TABLE IF NOT EXISTS leadfinder_profile_details (
+    mode TEXT NOT NULL,
+    provider_id TEXT NOT NULL,
+    details TEXT NOT NULL,
+    PRIMARY KEY(mode,provider_id),
+    FOREIGN KEY(mode,provider_id) REFERENCES leadfinder_owned(mode,provider_id) ON DELETE CASCADE
+);
