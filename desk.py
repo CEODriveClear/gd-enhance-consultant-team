@@ -2,7 +2,7 @@
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
-from geography import backfill_places, local_today, mission_window
+from geography import backfill_places, local_today, mission_window, region_name
 import hashlib
 import html
 import io
@@ -25,8 +25,12 @@ from offers import OFFER_FIELDS, offer_reply, write_sequence
 
 ROOT = Path(__file__).resolve().parent
 YES = {"yes", "true", "1"}
-TOKEN_FIELDS = {"first_name", "company", "business", "booking_link", "payment_link"}
-SUBJECT_TOKENS = {"first_name", "company", "business"}
+SUBJECT_TOKENS = {
+    "first_name", "full_name", "company", "business",
+    "title", "city", "state", "location",
+    "niche", "sub_niche", "website", "headcount", "owner",
+}
+TOKEN_FIELDS = SUBJECT_TOKENS | {"booking_link", "payment_link"}
 STEP_LIMIT = {"email": 5, "sms": 3}
 IMPORT_BATCH_ROWS = 4000
 AUDIENCE_CONTACTS = """FROM contacts c LEFT JOIN prospect_channels pc ON pc.contact_id=c.id
@@ -858,15 +862,39 @@ class Desk:
         row = dict(row)
         first_name = prospects.known_name(row.get("name")) or prospects.known_name(row.get("prospect_name"))
         company = prospects.known_name(row.get("company"))
+        region_raw = (row.get("region") or "").strip()
+        state_label = region_name(region_raw) if region_raw else ""
+        city = (row.get("city") or "").strip()
+        location = ", ".join(part for part in (city, state_label or region_raw) if part) or (row.get("location") or "").strip()
 
         def replace(match):
             name = match[1]
             if name == "first_name":
                 return first_name.split()[0] if first_name and first_name.casefold() != company.casefold() else "there"
+            if name == "full_name":
+                return first_name if first_name and first_name.casefold() != company.casefold() else "there"
             if name == "company":
                 return company or "your team"
             if name == "business":
                 return self.s.business
+            if name == "title":
+                return (row.get("title") or "").strip() or "team leader"
+            if name == "city":
+                return city or "your area"
+            if name == "state":
+                return state_label or region_raw or "your state"
+            if name == "location":
+                return location or "your area"
+            if name == "niche":
+                return (row.get("niche") or "").strip() or "your industry"
+            if name == "sub_niche":
+                return (row.get("sub_niche") or "").strip() or (row.get("niche") or "").strip() or "your space"
+            if name == "website":
+                return (row.get("website") or "").strip() or "your website"
+            if name == "headcount":
+                return (row.get("headcount") or "").strip() or "your team"
+            if name == "owner":
+                return (row.get("owner") or "").strip() or self.s.business
             if preview:
                 return "[Booking link]" if name == "booking_link" else "[Payment link]"
             return self.link(db, row, "booking" if name == "booking_link" else "payment")
@@ -874,7 +902,8 @@ class Desk:
         if row["kind"] == "manual":
             message, subject = row["body"], row["subject"]
         else:
-            pattern = r"{(first_name|company|business|booking_link|payment_link)}"
+            pattern = (r"{(first_name|full_name|company|business|title|city|state|location|"
+                       r"niche|sub_niche|website|headcount|owner|booking_link|payment_link)}")
             message = re.sub(pattern, replace, row["body"])
             subject = re.sub(pattern, replace, row["subject"])
         if row["channel"] == "sms":
@@ -1361,7 +1390,8 @@ class Desk:
             "mode": "live" if self.s.live else "demo", "business": self.s.business,
             "channels": {"sms": not self.s.live or self.s.sms_ready, "email": not self.s.live or self.s.email_ready},
             "open_tracking": not self.s.live or self.s.track_opens, "click_tracking": self.s.track_clicks,
-            "timezone": self.s.timezone.key, "ai_ready": not self.s.live or bool(self.s.openai_key), "payments_ready": self.s.payments_ready,
+            "timezone": self.s.timezone.key, "ai_ready": not self.s.live or bool(self.s.openai_key),
+            "claude_ready": not self.s.live or bool(self.s.anthropic_key), "payments_ready": self.s.payments_ready,
             "totals": totals, "lists": [dict(x) for x in lists], "campaigns": [dict(x) for x in campaigns],
             "inbox": [dict(x) for x in inbox], "slots": [dict(x) for x in slots],
             "mission": mission,

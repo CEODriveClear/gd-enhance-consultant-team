@@ -371,52 +371,77 @@
             <span class="assistant-badge"><span class="assistant-spark" aria-hidden="true">✦</span> Campaign Studio</span>
           </div>
           <div class="assistant-top-actions">
-            <span id="assistant-connection" class="studio-pill" role="status">Checking Claude…</span>
-            <button type="button" id="assistant-domains-open" class="secondary">Sending domains</button>
-            <a class="button secondary" href="#campaigns/setup">Sender setup</a>
+            <span id="assistant-connection" class="studio-pill" role="status">Connecting Claude…</span>
+            <button type="button" id="assistant-domains-open" class="studio-ghost-btn">Sending domains</button>
+            <a class="button studio-ghost-btn" href="#campaigns/setup">Sender setup</a>
           </div>
         </div>
-        <div class="assistant-layout">
-          <div class="assistant-main">
-            <section class="assistant-hero" aria-labelledby="assistant-title">
-              <div class="assistant-orbit" aria-hidden="true"><span></span></div>
-              <div class="assistant-hero-head">
-                <div>
-                  <div class="assistant-identity"><span class="assistant-spark" aria-hidden="true">✦</span><span>AI Campaign Studio</span></div>
-                  <h1 id="assistant-title">Pull any audience. Build, A/B test, and launch.</h1>
-                  <p>Ask in plain English to pull prospects from any list, state, niche, or filter — or jump straight into the workspace manually.</p>
+
+        <section id="assistant-hero" class="assistant-hero" aria-labelledby="assistant-title">
+          <div class="studio-singularity" aria-hidden="true">
+            <div class="studio-ring studio-ring-outer"></div>
+            <div class="studio-ring studio-ring-mid"></div>
+            <div class="studio-ring studio-ring-core"></div>
+            <div class="studio-eclipse"></div>
+          </div>
+          <div class="studio-plasma-beam" aria-hidden="true"><span></span></div>
+
+          <div class="assistant-hero-content">
+            <div class="assistant-identity"><span class="assistant-spark" aria-hidden="true">✦</span><span>Claude AI Campaign Studio</span></div>
+            <h1 id="assistant-title">Pull any audience.<br>Ship campaigns at scale.</h1>
+            <p class="assistant-hero-sub">Describe any prospect slice in plain English, let Claude auto-suggest personalization fields, A/B test your copy, and launch on your sending domain.</p>
+
+            <form id="assistant-prompt" class="assistant-composer">
+              <div class="studio-composer-glow" aria-hidden="true"></div>
+              <label for="assistant-request" class="sr-only">Describe the prospects and campaign you want to build</label>
+              <textarea id="assistant-request" rows="2" maxlength="2200" required placeholder="From the list GD Enhanced Prospect, pull all emails in Oklahoma and build an A/B tested campaign around that…"></textarea>
+              <div class="assistant-composer-actions">
+                <div id="assistant-examples" class="assistant-examples" aria-label="Example prompts"></div>
+                <div class="assistant-composer-buttons">
+                  <button type="button" id="assistant-manual" class="studio-ghost-btn">Build manually</button>
+                  <button type="submit" id="assistant-plan" class="assistant-primary">Pull &amp; build <span aria-hidden="true">↑</span></button>
                 </div>
               </div>
-              <form id="assistant-prompt" class="assistant-composer">
-                <label for="assistant-request" class="sr-only">Describe the prospects and campaign you want to build</label>
-                <textarea id="assistant-request" rows="3" maxlength="2200" required placeholder="From the list GD Enhanced Prospect, pull all emails in Oklahoma and build a campaign around that. Include an A/B test and 1 follow-up."></textarea>
-                <div class="assistant-composer-actions">
-                  <div id="assistant-examples" class="assistant-examples" aria-label="Example prompts"></div>
-                  <div class="assistant-composer-buttons">
-                    <button type="button" id="assistant-manual" class="secondary">Build manually</button>
-                    <button type="submit" id="assistant-plan" class="assistant-primary" disabled>Pull &amp; build <span aria-hidden="true">↑</span></button>
-                  </div>
-                </div>
-              </form>
-            </section>
-            <p id="assistant-error" class="assistant-error" role="alert" tabindex="-1" hidden></p>
-            <section id="assistant-conversation" class="assistant-conversation" aria-label="Latest assistant response" hidden>
-              <p id="assistant-last-request" class="assistant-user-message"></p>
-              <div class="assistant-reply" role="status"><span class="assistant-spark" aria-hidden="true">✦</span><p id="assistant-reply"></p></div>
-            </section>
+            </form>
+          </div>
+        </section>
 
-            <section id="assistant-audience" class="assistant-card studio-card" aria-labelledby="assistant-audience-title" hidden>
+        <p id="assistant-error" class="assistant-error" role="alert" tabindex="-1" hidden></p>
+
+        <section id="assistant-conversation" class="assistant-conversation" aria-label="Latest assistant response" hidden>
+          <p id="assistant-last-request" class="assistant-user-message"></p>
+          <div class="assistant-reply" role="status"><span class="assistant-spark" aria-hidden="true">✦</span><p id="assistant-reply"></p></div>
+        </section>
+
+        <nav id="assistant-stage-nav" class="studio-stage-nav" aria-label="Campaign studio stages" hidden>
+          <button type="button" class="studio-stage-tab" data-stage-tab="audience" aria-selected="true">
+            <span class="studio-stage-num">01</span><span>Audience</span><small id="tab-badge-audience">Pull</small>
+          </button>
+          <button type="button" class="studio-stage-tab" data-stage-tab="message" aria-selected="false">
+            <span class="studio-stage-num">02</span><span>Email &amp; A/B</span><small id="tab-badge-message">Studio</small>
+          </button>
+          <button type="button" class="studio-stage-tab" data-stage-tab="followups" aria-selected="false">
+            <span class="studio-stage-num">03</span><span>Follow-ups</span><small id="tab-badge-followups">0</small>
+          </button>
+          <button type="button" class="studio-stage-tab" data-stage-tab="delivery" aria-selected="false">
+            <span class="studio-stage-num">04</span><span>Domain &amp; Launch</span><small id="tab-badge-delivery">Ready</small>
+          </button>
+        </nav>
+
+        <div id="assistant-workspace" class="assistant-layout" hidden>
+          <div class="assistant-main">
+            <section id="assistant-audience" class="assistant-card studio-card studio-stage-panel" aria-labelledby="assistant-audience-title" hidden>
               <div class="studio-card-head">
                 <div>
-                  <span class="studio-step-kicker">Step 01 · Audience</span>
-                  <h2 id="assistant-audience-title" tabindex="-1">Prospect pull &amp; filters</h2>
+                  <span class="studio-step-kicker">Step 01 · Audience Intelligence</span>
+                  <h2 id="assistant-audience-title" tabindex="-1">Prospect pull &amp; CRM filters</h2>
                 </div>
                 <div class="studio-head-actions">
                   <span id="assistant-audience-badge" class="studio-pill">No filter yet</span>
-                  <button type="button" id="assistant-save-segment" class="secondary" hidden>Save as segment</button>
+                  <button type="button" id="assistant-save-segment" class="studio-ghost-btn" hidden>Save segment</button>
                 </div>
               </div>
-              <p id="assistant-match-note" class="studio-muted">Pull from any customer list, saved segment, or filter across your entire CRM.</p>
+              <p id="assistant-match-note" class="studio-muted">Pull from any customer list, saved segment, or combine any CRM attributes across your entire database.</p>
 
               <div class="studio-mode-bar" role="group" aria-label="Audience mode">
                 <button type="button" class="studio-mode-btn" data-aud-mode="criteria" aria-pressed="true">Dynamic prospect filter</button>
@@ -446,8 +471,17 @@
                   </label>
                 </div>
                 <details class="studio-more-filters">
-                  <summary>More CRM filters <small>(stage, calls, email verification, outreach status, owner)</small></summary>
+                  <summary>All CRM filters <small>(sub-niche, team size, country, stage, calls, email verification, outreach status, owner)</small></summary>
                   <div class="studio-filter-grid studio-filter-grid-more">
+                    <label>Add sub-industry
+                      <select id="af-subniche"></select>
+                    </label>
+                    <label>Add team size
+                      <select id="af-headcount"></select>
+                    </label>
+                    <label>Add country
+                      <select id="af-country"></select>
+                    </label>
                     <label>Pipeline stage
                       <select id="af-stage"></select>
                     </label>
@@ -464,7 +498,7 @@
                     <label>Outreach status
                       <select id="af-outreach"></select>
                     </label>
-                    <label>Owner
+                    <label>Account owner
                       <select id="af-owner"></select>
                     </label>
                   </div>
@@ -474,13 +508,13 @@
               <div class="studio-audience-metrics" id="assistant-audience-metrics" aria-label="Matched audience totals">
                 <div class="studio-metric"><span>Matched emails</span><strong id="af-count-total">—</strong></div>
                 <div class="studio-metric is-mint"><span>Eligible to send</span><strong id="af-count-eligible">—</strong></div>
-                <div class="studio-metric"><span>Excluded (no opt-in / suppressed)</span><strong id="af-count-excluded">—</strong></div>
+                <div class="studio-metric is-amber"><span>Excluded (no opt-in / suppressed)</span><strong id="af-count-excluded">—</strong></div>
               </div>
 
               <div id="assistant-prospects-wrap" class="studio-prospects-wrap" hidden>
                 <div class="studio-prospects-head">
                   <strong>Pulled prospect preview</strong>
-                  <small id="assistant-prospects-note">Click any row to preview how your email personalizes for them.</small>
+                  <small id="assistant-prospects-note">Click any row to live-preview personalization in Step 02.</small>
                 </div>
                 <div class="table-wrap studio-table">
                   <table>
@@ -497,17 +531,36 @@
               </div>
             </section>
 
-            <section id="assistant-message" class="assistant-card studio-card" aria-labelledby="assistant-message-title" hidden>
+            <section id="assistant-message" class="assistant-card studio-card studio-stage-panel" aria-labelledby="assistant-message-title" hidden>
               <div class="studio-card-head">
                 <div>
                   <span class="studio-step-kicker">Step 02 · Email Studio &amp; A/B Lab</span>
-                  <h2 id="assistant-message-title" tabindex="-1">Compose &amp; A/B test</h2>
+                  <h2 id="assistant-message-title" tabindex="-1">Compose, personalize &amp; A/B test</h2>
                 </div>
-                <label class="studio-switch">
-                  <input id="assistant-ab-toggle" type="checkbox">
-                  <span class="studio-switch-track" aria-hidden="true"></span>
-                  <span>A/B test <strong>50/50</strong></span>
-                </label>
+                <div class="studio-head-actions">
+                  <button type="button" id="assistant-suggest-fields" class="studio-ai-btn">✦ AI suggest fields</button>
+                  <label class="studio-switch">
+                    <input id="assistant-ab-toggle" type="checkbox">
+                    <span class="studio-switch-track" aria-hidden="true"></span>
+                    <span>A/B test <strong>50/50</strong></span>
+                  </label>
+                </div>
+              </div>
+
+              <div id="assistant-ai-fields-panel" class="studio-ai-panel" hidden>
+                <div class="studio-ai-panel-head">
+                  <div>
+                    <strong>✦ Claude personalization suggestions</strong>
+                    <small>Click any field to insert it, or apply Claude's personalized rewrite in one click.</small>
+                  </div>
+                  <div class="studio-head-actions">
+                    <button type="button" id="assistant-apply-ai-fields" class="assistant-primary studio-btn-sm">Apply AI rewrite</button>
+                    <button type="button" id="assistant-close-ai-fields" class="studio-mini-btn" aria-label="Dismiss suggestions">×</button>
+                  </div>
+                </div>
+                <div id="assistant-ai-field-cards" class="studio-ai-field-grid"></div>
+                <div id="assistant-ai-rewrite-preview" class="studio-ai-rewrite"></div>
+                <ul id="assistant-ai-tips" class="studio-ai-tips"></ul>
               </div>
 
               <form id="assistant-draft" class="assistant-draft" novalidate>
@@ -522,17 +575,17 @@
                         <button type="button" role="tab" id="tab-var-a" data-variant-tab="A" aria-selected="true">Variant A <span class="studio-tab-pill">50%</span></button>
                         <button type="button" role="tab" id="tab-var-b" data-variant-tab="B" aria-selected="false">Variant B <span class="studio-tab-pill">50%</span></button>
                       </div>
-                      <button type="button" id="assistant-gen-b" class="secondary studio-ai-btn">✦ Generate Variant B</button>
+                      <button type="button" id="assistant-gen-b" class="studio-ai-btn">✦ Generate Variant B</button>
                     </div>
 
                     <div id="pane-var-a" class="studio-variant-pane">
                       <label>
                         <span class="studio-field-row"><span>Subject line</span><small id="count-subject-a">0 / 130</small></span>
-                        <input name="subject" maxlength="130" placeholder="Write a concise, clear subject line…" required>
+                        <input name="subject" maxlength="130" placeholder="Write a sharp subject line — try {company} or {city}…" required>
                       </label>
                       <label>
                         <span class="studio-field-row"><span>Email body</span><small id="count-body-a">0 words</small></span>
-                        <textarea name="body" rows="8" maxlength="12000" placeholder="Hi {first_name},&#10;&#10;Write or paste your email here…" required></textarea>
+                        <textarea name="body" rows="8" maxlength="12000" placeholder="Hi {first_name},&#10;&#10;Write or paste your email here, or click “✦ AI suggest fields” above…" required></textarea>
                       </label>
                     </div>
 
@@ -548,17 +601,25 @@
                       </label>
                     </div>
 
-                    <div class="studio-token-bar" role="group" aria-label="Insert personalization variable">
-                      <span class="studio-token-label">Insert:</span>
-                      <button type="button" class="studio-chip-btn" data-insert-token="{first_name}">+ First name</button>
-                      <button type="button" class="studio-chip-btn" data-insert-token="{company}">+ Company</button>
-                      <button type="button" class="studio-chip-btn" data-insert-token="{business}">+ Sender name</button>
+                    <div class="studio-token-tray">
+                      <div class="studio-token-tray-head">
+                        <span class="studio-token-label">Insert personalization fields</span>
+                        <div class="studio-cat-tabs" role="group" aria-label="Filter insert fields">
+                          <button type="button" class="studio-cat-btn" data-token-cat="all" aria-pressed="true">All</button>
+                          <button type="button" class="studio-cat-btn" data-token-cat="ai" aria-pressed="false">✦ AI picks</button>
+                          <button type="button" class="studio-cat-btn" data-token-cat="contact" aria-pressed="false">Contact</button>
+                          <button type="button" class="studio-cat-btn" data-token-cat="company" aria-pressed="false">Company</button>
+                          <button type="button" class="studio-cat-btn" data-token-cat="location" aria-pressed="false">Location</button>
+                          <button type="button" class="studio-cat-btn" data-token-cat="sender" aria-pressed="false">Sender</button>
+                        </div>
+                      </div>
+                      <div id="assistant-token-bar" class="studio-token-bar" role="group" aria-label="Personalization variables"></div>
                     </div>
                   </div>
 
                   <aside class="studio-preview-pane" aria-label="Live inbox preview">
                     <div class="studio-preview-top">
-                      <span>Inbox preview</span>
+                      <span><span class="studio-live-dot" aria-hidden="true"></span> Live inbox preview</span>
                       <div class="studio-preview-controls">
                         <button type="button" id="preview-var-toggle" class="studio-mini-btn" hidden>Showing A</button>
                         <button type="button" id="preview-prev" class="studio-mini-btn" aria-label="Previous prospect">←</button>
@@ -575,21 +636,22 @@
                   </aside>
                 </div>
 
-                <div class="assistant-actions studio-card-footer">
+                <div class="assistant-actions assistant-edit-actions studio-card-footer">
+                  <button type="button" class="studio-ghost-btn" data-back-stage="audience">← Back to Audience</button>
                   <button type="submit" class="assistant-primary">Continue to Follow-ups <span aria-hidden="true">→</span></button>
                 </div>
               </form>
             </section>
 
-            <section id="assistant-followups" class="assistant-card studio-card" aria-labelledby="assistant-followups-title" hidden>
+            <section id="assistant-followups" class="assistant-card studio-card studio-stage-panel" aria-labelledby="assistant-followups-title" hidden>
               <div class="studio-card-head">
                 <div>
                   <span class="studio-step-kicker">Step 03 · Sequence (Optional)</span>
-                  <h2 id="assistant-followups-title" tabindex="-1">Optional follow-ups</h2>
+                  <h2 id="assistant-followups-title" tabindex="-1">Optional follow-up sequence</h2>
                 </div>
                 <div class="studio-head-actions">
-                  <button id="assistant-ai-step" type="button" class="secondary studio-ai-btn">✦ Draft follow-up</button>
-                  <button id="assistant-add-step" type="button" class="secondary">+ Add follow-up</button>
+                  <button id="assistant-ai-step" type="button" class="studio-ai-btn">✦ Draft follow-up</button>
+                  <button id="assistant-add-step" type="button" class="studio-ghost-btn">+ Add follow-up</button>
                 </div>
               </div>
               <p class="studio-muted">Follow-ups send automatically on schedule after the initial email is accepted. Leave empty to send a single email.</p>
@@ -606,23 +668,24 @@
                 <p id="assistant-no-steps" class="studio-empty-steps">No follow-ups added yet — this campaign will send the initial email only.</p>
               </div>
 
-              <div class="assistant-actions studio-card-footer">
+              <div class="assistant-actions assistant-edit-actions studio-card-footer">
+                <button type="button" class="studio-ghost-btn" data-back-stage="message">← Back to Email</button>
                 <button id="assistant-to-launch" type="button" class="assistant-primary">Continue to Domain &amp; Launch <span aria-hidden="true">→</span></button>
               </div>
             </section>
 
-            <section id="assistant-timing" class="assistant-card studio-card" aria-labelledby="assistant-timing-title" hidden>
+            <section id="assistant-timing" class="assistant-card studio-card studio-stage-panel" aria-labelledby="assistant-timing-title" hidden>
               <div class="studio-card-head">
                 <div>
                   <span class="studio-step-kicker">Step 04 · Domain &amp; Launch</span>
                   <h2 id="assistant-timing-title" tabindex="-1">Sending domain &amp; schedule</h2>
                 </div>
-                <button type="button" id="assistant-add-domain-inline" class="secondary">+ Connect domain</button>
+                <button type="button" id="assistant-add-domain-inline" class="studio-ghost-btn">+ Connect domain</button>
               </div>
 
               <div class="studio-domain-box">
                 <div class="studio-domain-help">
-                  <strong>How sending domains work:</strong> Buy or use a domain you own (e.g. via Cloudflare, Namecheap, or GoDaddy — a dedicated outreach domain or subdomain like <code>mail.yourdomain.com</code> protects your main domain). Connect it here to generate your Amazon SES DKIM, SPF, and DMARC records.
+                  <strong>How sending domains work:</strong> Buy or use a domain you own (Cloudflare, Namecheap, Porkbun, GoDaddy — a dedicated outreach domain or subdomain like <code>mail.yourdomain.com</code> protects your main domain). Connect it here to generate your Amazon SES DKIM, SPF, and DMARC records.
                 </div>
                 <div id="assistant-domain-list" class="studio-domain-grid" role="radiogroup" aria-label="Select sending domain"></div>
               </div>
@@ -632,7 +695,7 @@
                   <label>Start time <small>Optional · Blank sends right after launch</small>
                     <input name="starts" type="datetime-local">
                   </label>
-                  <button id="assistant-preview" type="submit" class="secondary">Refresh estimate</button>
+                  <button id="assistant-preview" type="submit" class="studio-ghost-btn">Refresh estimate</button>
                 </div>
               </form>
 
@@ -641,36 +704,41 @@
                 <p class="studio-muted">Estimated SES base sending cost excludes add-ons. Contacts without documented email permission are automatically excluded.</p>
                 <p id="assistant-delivery" role="status"></p>
                 <label class="assistant-check"><input id="assistant-confirm" type="checkbox"> I reviewed the pulled audience, email variants, sending domain, and start time.</label>
-                <div class="assistant-actions studio-card-footer">
+                <div class="assistant-actions assistant-edit-actions studio-card-footer">
+                  <button type="button" class="studio-ghost-btn" data-back-stage="followups">← Back to Follow-ups</button>
                   <button id="assistant-send" type="button" class="assistant-primary" disabled>Schedule campaign</button>
                 </div>
               </div>
             </section>
 
-            <section id="assistant-success" class="assistant-card assistant-success" aria-labelledby="assistant-success-title" hidden>
+            <section id="assistant-success" class="assistant-card assistant-success studio-stage-panel" aria-labelledby="assistant-success-title" hidden>
               <span class="studio-step-kicker">Launched</span>
               <h2 id="assistant-success-title" tabindex="-1">Campaign scheduled</h2>
               <p id="assistant-success-summary"></p>
               <div class="assistant-actions assistant-edit-actions">
-                <button id="assistant-new" type="button" class="secondary">Start another campaign</button>
+                <button id="assistant-new" type="button" class="studio-ghost-btn">Start another campaign</button>
                 <button id="assistant-report" type="button" class="assistant-primary">Open delivery report <span aria-hidden="true">↗</span></button>
               </div>
             </section>
           </div>
 
           <aside class="assistant-rail" aria-labelledby="assistant-plan-title">
-            <h2 id="assistant-plan-title">Campaign blueprint</h2>
+            <h2 id="assistant-plan-title">Live blueprint</h2>
             <ol id="assistant-progress" class="assistant-progress">
               <li data-step="audience"><button type="button" class="studio-rail-btn" data-jump="audience"><span class="assistant-step-symbol" aria-hidden="true"><span class="icon i-users-round"></span></span><span><strong>01 · Audience</strong><small id="assistant-audience-state">Pull prospects from CRM</small></span></button></li>
               <li data-step="message"><button type="button" class="studio-rail-btn" data-jump="message"><span class="assistant-step-symbol" aria-hidden="true"><span class="icon i-mail"></span></span><span><strong>02 · Email &amp; A/B</strong><small id="assistant-message-state">Write or generate copy</small></span></button></li>
               <li data-step="followups"><button type="button" class="studio-rail-btn" data-jump="followups"><span class="assistant-step-symbol" aria-hidden="true"><span class="icon i-workflow"></span></span><span><strong>03 · Follow-ups</strong><small id="assistant-followups-state">Optional · 0 added</small></span></button></li>
               <li data-step="delivery"><button type="button" class="studio-rail-btn" data-jump="delivery"><span class="assistant-step-symbol" aria-hidden="true"><span class="icon i-calendar-days"></span></span><span><strong>04 · Domain &amp; Launch</strong><small id="assistant-delivery-state">Select domain &amp; schedule</small></span></button></li>
             </ol>
-            <div id="assistant-rail-summary" class="studio-rail-summary" hidden>
+            <div id="assistant-rail-summary" class="studio-rail-summary">
               <div class="studio-rail-row"><span>Eligible</span><strong id="rail-eligible">—</strong></div>
               <div class="studio-rail-row"><span>A/B test</span><strong id="rail-ab">Off</strong></div>
               <div class="studio-rail-row"><span>Domain</span><strong id="rail-domain">—</strong></div>
               <div class="studio-rail-row"><span>Est. cost</span><strong id="rail-cost">—</strong></div>
+            </div>
+            <div id="assistant-rail-coverage" class="studio-rail-coverage" hidden>
+              <span class="studio-rail-kicker">Top populated fields</span>
+              <div id="assistant-rail-bars" class="studio-rail-bars"></div>
             </div>
           </aside>
         </div>

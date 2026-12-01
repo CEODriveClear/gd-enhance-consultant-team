@@ -355,8 +355,39 @@ class BulkCampaignTest(unittest.TestCase):
         fu = self.bulk.assist({"mode": "followup", "subject": "Quick audit", "body": "Hi {first_name}", "step_index": 0})
         self.assertEqual(fu["step"]["hours"], 72)
 
+        sf = self.bulk.assist({"mode": "suggest_fields", "subject": "Quick audit", "body": "Want a review?",
+                               "audience_label": "Oklahoma", "field_coverage": {"first_name": 100, "city": 90, "company": 100}})
+        self.assertTrue(len(sf["recommended_fields"]) >= 3)
+        self.assertIn("{first_name}", sf["suggested_body"])
+
         after_del = self.bulk.delete_domain({"id": dom["id"]})
         self.assertFalse(any(d["id"] == dom["id"] for d in after_del["domains"]))
+
+    def test_extended_personalization_fields_render_on_bulk_dispatch(self):
+        self.desk.import_csv({
+            "list_name": "Rich Profiles",
+            "confirm_consent": True,
+            "csv": (
+                "first_name,company,title,email,city,state,country,niche,website,email_opt_in,consent_source,consent_at\n"
+                "Ava,Sooner Dental,Practice Owner,ava@sooner.test,Tulsa,Oklahoma,United States,Dentists & Dental Practices,https://soonerdental.test,yes,form,2025-01-01T00:00:00Z\n"
+            ),
+        })
+        preview = self.bulk.audience_preview({"list_id": 1})
+        self.assertEqual(preview["field_coverage"]["city"], 100)
+        self.assertEqual(preview["field_coverage"]["title"], 100)
+        self.assertIn("city", preview["suggested_fields"])
+
+        data = self.prepare(
+            {"list_id": 1},
+            subject="For {title} at {company} in {city}, {state}",
+            body="Hi {first_name}, love what you do in {niche} at {website} ({location}).",
+            request_id="rich-fields-run",
+        )
+        self.bulk.schedule(data)
+        self.assertTrue(self.bulk.dispatch())
+        _, subj, body, _, _ = self.sender.sent[0]
+        self.assertEqual(subj, "For Practice Owner at Sooner Dental in Tulsa, Oklahoma")
+        self.assertIn("Hi Ava, love what you do in Dentists & Dental Practices at https://soonerdental.test (Tulsa, Oklahoma).", body)
 
 
 class SesTransportTest(unittest.TestCase):

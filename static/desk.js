@@ -214,7 +214,7 @@ function render() {
   $("#mode").textContent = locked ? "Sign-in required" : state.mode === "demo" ? "Demo mode" : "Live workspace";
   $("#connection").textContent = locked ? "Contact and call records protected" : state.mode === "demo" ? "Simulated email, SMS and replies" :
     [state.channels.email ? "Email connected" : "Email offline", state.channels.sms ? "SMS connected" : "SMS offline",
-      state.ai_ready ? "AI enabled" : "AI offline"].join(" · ");
+      (state.ai_ready || state.claude_ready) ? "AI enabled" : "AI offline"].join(" · ");
   $("#demo-import").hidden = state.mode !== "demo";
   rows("list-rows", state.lists.map(list => [list.name, list.email_total, list.email, list.sms_total, list.sms]), 5, "No lists imported.");
   rows("slots", state.slots.map(slot => [

@@ -20,7 +20,26 @@ from ses_bulk import SendError, SesBulk
 BATCH_SIZE = 1000
 LEASE_SECONDS = 120
 PERMISSION = "c.opted_in=1 AND c.suppressed=0 AND c.consent_source<>'' AND c.consent_at<>''"
-PERSONALIZATION = {"first_name", "company", "business"}
+PERSONALIZATION = {
+    "first_name", "full_name", "company", "business",
+    "title", "city", "state", "location",
+    "niche", "sub_niche", "website", "headcount", "owner",
+}
+PERSONALIZATION_META = [
+    {"token": "first_name", "label": "First name", "category": "contact", "fallback": "there"},
+    {"token": "full_name", "label": "Full name", "category": "contact", "fallback": "there"},
+    {"token": "title", "label": "Job title", "category": "contact", "fallback": "team leader"},
+    {"token": "company", "label": "Company", "category": "company", "fallback": "your team"},
+    {"token": "niche", "label": "Niche / Industry", "category": "company", "fallback": "your industry"},
+    {"token": "sub_niche", "label": "Sub-industry", "category": "company", "fallback": "your space"},
+    {"token": "website", "label": "Website", "category": "company", "fallback": "your website"},
+    {"token": "headcount", "label": "Team size", "category": "company", "fallback": "your team"},
+    {"token": "city", "label": "City", "category": "location", "fallback": "your area"},
+    {"token": "state", "label": "State / Province", "category": "location", "fallback": "your state"},
+    {"token": "location", "label": "City & State", "category": "location", "fallback": "your area"},
+    {"token": "business", "label": "Sender name", "category": "sender", "fallback": "our team"},
+    {"token": "owner", "label": "Account owner", "category": "sender", "fallback": "our team"},
+]
 TEXT_SCHEMA = {"type": "string"}
 BOOL_SCHEMA = {"type": "boolean"}
 STRING_LIST_SCHEMA = {"type": "array", "items": TEXT_SCHEMA}
@@ -51,7 +70,8 @@ CRITERIA_SCHEMA = {
 DRAFT_RULES = ("Draft editable, plain-text marketing email for a documented opt-in audience. Use only supplied facts. "
                "Never invent research, prices, claims, prior relationships, or urgency. Use one clear call to action. "
                "Use an internal campaign name up to 100 characters, subjects up to 130 characters, and bodies under "
-               "140 words. The only optional template variables are {first_name}, {company}, and {business}. "
+               "140 words. Supported template variables: {first_name}, {full_name}, {title}, {company}, {niche}, "
+               "{sub_niche}, {website}, {headcount}, {city}, {state}, {location}, {business}, and {owner}. "
                "Exclude compliance footers. Give each follow-up a distinct reason to respond.")
 AUDIENCE_GENERIC = {"a", "all", "an", "and", "around", "audience", "build", "campaign", "contacts", "customers",
                     "email", "emails", "for", "from", "in", "lead", "leads", "list", "my", "of", "our", "prospect",
@@ -346,8 +366,10 @@ class BulkCampaigns:
             select_cols = (
                 f"SELECT c.id, c.name, c.address, c.opted_in, c.suppressed, c.consent_source, c.consent_at, "
                 f"COALESCE(p.name,'') AS prospect_name, COALESCE(p.company,'') AS company, "
-                f"COALESCE(pp.city,'') AS city, COALESCE(pp.region,'') AS region, "
-                f"COALESCE(pp.niche,'') AS niche, COALESCE(pp.email_verification,'') AS email_verification, "
+                f"COALESCE(pp.title,'') AS title, COALESCE(pp.city,'') AS city, COALESCE(pp.region,'') AS region, "
+                f"COALESCE(pp.niche,'') AS niche, COALESCE(pp.sub_niche,'') AS sub_niche, "
+                f"COALESCE(pp.website,'') AS website, COALESCE(pp.headcount,'') AS headcount, "
+                f"COALESCE(pp.owner,'') AS owner, COALESCE(pp.email_verification,'') AS email_verification, "
                 f"COALESCE(pp.outreach_status,'') AS outreach_status, ({PERMISSION}) AS is_eligible "
             )
             rows = list(db.execute(
@@ -374,22 +396,52 @@ class BulkCampaigns:
                 "id": row["id"],
                 "name": row["name"] or row["prospect_name"] or "",
                 "company": row["company"] or "",
+                "title": row["title"] or "",
                 "email": row["address"],
                 "city": row["city"] or "",
                 "region": row["region"] or "",
+                "state": region_label or row["region"] or "",
                 "location": location,
                 "niche": row["niche"] or "",
+                "sub_niche": row["sub_niche"] or "",
+                "website": row["website"] or "",
+                "headcount": row["headcount"] or "",
+                "owner": row["owner"] or "",
                 "email_verification": row["email_verification"] or "",
                 "outreach_status": row["outreach_status"] or "",
                 "eligible": is_ok,
                 "reason": reason,
             })
+        coverage = {}
+        if samples:
+            n_samp = len(samples)
+            checks = {
+                "first_name": lambda s: bool(s["name"]),
+                "full_name": lambda s: bool(s["name"]),
+                "title": lambda s: bool(s["title"]),
+                "company": lambda s: bool(s["company"]),
+                "niche": lambda s: bool(s["niche"]),
+                "sub_niche": lambda s: bool(s["sub_niche"]),
+                "website": lambda s: bool(s["website"]),
+                "headcount": lambda s: bool(s["headcount"]),
+                "city": lambda s: bool(s["city"]),
+                "state": lambda s: bool(s["state"]),
+                "location": lambda s: bool(s["location"]),
+                "owner": lambda s: bool(s["owner"]),
+                "business": lambda s: True,
+            }
+            for token, pred in checks.items():
+                coverage[token] = round(100 * sum(1 for s in samples if pred(s)) / n_samp)
+        priority = ["first_name", "company", "city", "state", "niche", "title", "website", "sub_niche", "headcount"]
+        suggested_fields = [t for t in priority if coverage.get(t, 0) >= 40][:5] or ["first_name", "company", "city", "business"]
         return {
             "total": total,
             "eligible": eligible,
             "excluded": total - eligible,
             "label": scope.get("label") or scope.get("list_name") or scope.get("segment_name") or "Selected audience",
             "samples": samples,
+            "field_coverage": coverage,
+            "suggested_fields": suggested_fields,
         }
 
     @staticmethod
@@ -413,12 +465,12 @@ class BulkCampaigns:
         subject, body, sequence, variant_b = self.desk.campaign_content(payload)
         messages = [{"subject": subject, "body": body, "hours": 0}, *sequence]
         for message in messages:
-            if placeholders(message["body"]) - PERSONALIZATION:
-                raise Invalid("Bulk email supports {first_name}, {company}, and {business} personalization.")
+            if placeholders(message["body"]) - PERSONALIZATION or placeholders(message.get("subject", "")) - PERSONALIZATION:
+                raise Invalid("Unsupported personalization variable in message.")
             message.setdefault("subject", subject)
         if variant_b:
             if placeholders(variant_b["body"]) - PERSONALIZATION or placeholders(variant_b["subject"]) - PERSONALIZATION:
-                raise Invalid("Variant B supports {first_name}, {company}, and {business} personalization.")
+                raise Invalid("Unsupported personalization variable in Variant B.")
         return name, messages, variant_b or {}
 
     def start_time(self, data):
@@ -577,6 +629,7 @@ class BulkCampaigns:
             "facets": {**facets, "region": regions},
             "stages": [{"value": stage, "label": stage.title()} for stage in prospects.STAGES],
             "domains": domains,
+            "personalization_fields": PERSONALIZATION_META,
             "claude": bool(self.s.anthropic_key),
             "demo": not self.s.live,
             "ses_ready": self.status()["ready"],
@@ -829,6 +882,86 @@ class BulkCampaigns:
             except (ProviderError, ValueError, KeyError, TypeError, AttributeError, StopIteration) as exc:
                 raise Invalid("Claude could not generate Variant B. Try again or write it manually.") from exc
 
+        if mode == "suggest_fields":
+            subject = field(data, "subject", 130, False)
+            body = field(data, "body", 12000, False)
+            audience_label = field(data, "audience_label", 240, False)
+            raw_cov = data.get("field_coverage") if isinstance(data.get("field_coverage"), dict) else {}
+            coverage = {k: int(v) for k, v in raw_cov.items() if k in PERSONALIZATION and isinstance(v, (int, float))}
+            populated = [m for m in PERSONALIZATION_META if coverage.get(m["token"], 100 if m["token"] in ("first_name", "company", "business") else 0) >= 30]
+            if not self.s.live:
+                picks = [
+                    {"token": "first_name", "label": "First name", "reason": "Opens with a direct personal greeting."},
+                    {"token": "company", "label": "Company", "reason": "Shows the email is tailored to their organization."},
+                    {"token": "city", "label": "City", "reason": "Localizes outreach to the prospect's market."},
+                    {"token": "niche", "label": "Niche / Industry", "reason": "Signals domain expertise for their sector."},
+                ]
+                sug_sub = subject or "Quick idea for {company} in {city}"
+                if "{company}" not in sug_sub and len(sug_sub) < 110:
+                    sug_sub = f"{sug_sub} — {{company}}"
+                sug_body = body or (
+                    "Hi {first_name},\n\n"
+                    "We work closely with {niche} teams in {city} and noticed {company} right in our target market.\n\n"
+                    "Would you be open to a quick 10-minute chat this week?\n\nBest,\n{business}"
+                )
+                if "{first_name}" not in sug_body:
+                    sug_body = "Hi {first_name},\n\n" + sug_body
+                return {
+                    "recommended_fields": picks,
+                    "suggested_subject": sug_sub[:130],
+                    "suggested_body": sug_body[:12000],
+                    "tips": [
+                        "Use {city} or {state} in the subject line to lift open rates on regional pulls.",
+                        "Enable A/B testing to compare a {company} subject against a {city} localized hook.",
+                    ],
+                }
+            try:
+                out = self.claude_draft(
+                    {
+                        "recommended_fields": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {"token": TEXT_SCHEMA, "label": TEXT_SCHEMA, "reason": TEXT_SCHEMA},
+                                "required": ["token", "label", "reason"],
+                                "additionalProperties": False,
+                            },
+                        },
+                        "suggested_subject": TEXT_SCHEMA,
+                        "suggested_body": TEXT_SCHEMA,
+                        "tips": STRING_LIST_SCHEMA,
+                    },
+                    "You are an expert B2B email personalization strategist. Recommend 3 to 5 high-impact personalization "
+                    "fields from the available CRM fields that have strong data coverage for this audience, and rewrite "
+                    "the operator's subject and body to weave those {token} variables in naturally (without inventing any "
+                    "claims or facts). Only use tokens from the supplied allowed list. Give 2 concise, high-signal tips. "
+                    + DRAFT_RULES,
+                    {
+                        "audience_label": audience_label or "CRM prospects",
+                        "current_subject": subject,
+                        "current_body": body,
+                        "allowed_fields": [{"token": m["token"], "label": m["label"], "coverage_pct": coverage.get(m["token"], 0)} for m in populated],
+                        "business": self.s.business,
+                    },
+                )
+                recs = [
+                    {"token": r["token"].strip("{} "), "label": r["label"][:40], "reason": r["reason"][:160]}
+                    for r in (out.get("recommended_fields") or [])
+                    if r.get("token", "").strip("{} ") in PERSONALIZATION
+                ][:5]
+                sug_sub = field(out, "suggested_subject", 130)
+                sug_body = field(out, "suggested_body", 12000)
+                if placeholders(sug_sub) - PERSONALIZATION or placeholders(sug_body) - PERSONALIZATION:
+                    raise ValueError("Unsupported placeholder returned")
+                return {
+                    "recommended_fields": recs,
+                    "suggested_subject": sug_sub,
+                    "suggested_body": sug_body,
+                    "tips": [str(t)[:180] for t in (out.get("tips") or [])][:3],
+                }
+            except (ProviderError, ValueError, KeyError, TypeError, AttributeError, StopIteration) as exc:
+                raise Invalid("Claude could not suggest fields right now. Try again in a moment.") from exc
+
         if mode == "followup":
             subject = field(data, "subject", 130)
             body = field(data, "body", 12000)
@@ -1071,10 +1204,16 @@ class BulkCampaigns:
         return db.execute(
             """SELECT r.id AS run_id,r.messages,r.variant_b,r.from_email,r.from_name,r.reply_to,
                       m.contact_id,m.step,m.tries,m.variant,
-                      c.name,c.address,p.name AS prospect_name,p.company,({permission}) AS eligible
+                      c.name,c.address,p.name AS prospect_name,p.company,
+                      COALESCE(pp.title,'') AS title,COALESCE(pp.city,'') AS city,
+                      COALESCE(pp.region,'') AS region,COALESCE(pp.location,'') AS location,
+                      COALESCE(pp.niche,'') AS niche,COALESCE(pp.sub_niche,'') AS sub_niche,
+                      COALESCE(pp.website,'') AS website,COALESCE(pp.headcount,'') AS headcount,
+                      COALESCE(pp.owner,'') AS owner,({permission}) AS eligible
                FROM bulk_runs r JOIN bulk_members m ON m.run_id=r.id
                JOIN contacts c ON c.id=m.contact_id
                LEFT JOIN prospect_channels pc ON pc.contact_id=c.id LEFT JOIN prospects p ON p.id=pc.prospect_id
+               LEFT JOIN prospect_profiles pp ON pp.prospect_id=p.id
                WHERE r.status='scheduled' AND m.state='queued' AND m.due<=?
                ORDER BY r.id,m.due,m.batch,m.contact_id LIMIT 1""".format(permission=PERMISSION), (stamp,),
         ).fetchone()
