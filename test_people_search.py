@@ -89,3 +89,19 @@ class PreviewTests(unittest.TestCase):
             self.assertEqual(error.exception.status, 429)
             self.assertGreater(error.exception.retry_after, 0)
         transport.assert_called_once()
+
+
+class EstimateTests(unittest.TestCase):
+    def test_every_count_and_core_option(self):
+        from itertools import product
+        from people_search.service import PeopleSearch
+        from people_search.providers import MockProvider
+
+        service = PeopleSearch(None, MockProvider())
+        for count, email, profile in product((1, 25, 50, 100, 250, 500, 1_000_000), (False, True), (False, True)):
+            quote = service.route("POST", "/api/leadfinder/estimate", {},
+                                  {"count": count, "email": email, "profile": profile})
+            self.assertEqual(quote["estimate"], count * (email * 1.5 + profile * .5))
+            self.assertEqual(quote["maximum"], count * (email * 2 + profile * .5))
+        with self.assertRaises(ValueError):
+            service.route("POST", "/api/leadfinder/estimate", {}, {"count": 0})

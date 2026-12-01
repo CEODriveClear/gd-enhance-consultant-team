@@ -581,11 +581,37 @@
               <div class="people-result-bar" id="people-result-bar" hidden>
                 <strong id="people-result-count"></strong>
                 <button type="button" class="secondary" id="people-clear-selection" hidden>Clear selection</button>
-                <button type="button" class="primary" id="people-convert" disabled>Add to lists</button>
+                <button type="button" class="primary" id="people-convert">Add to lists</button>
               </div>
             </section>
           </div>
         </div>
+        <dialog id="people-convert-dialog" class="people-convert-dialog" aria-labelledby="people-convert-title">
+          <form id="people-convert-form" class="stack">
+            <div class="section-head">
+              <h2 id="people-convert-title">Add profiles to the CRM</h2>
+              <button type="button" class="secondary" id="people-convert-close">Close</button>
+            </div>
+            <p class="hint" id="people-convert-search"></p>
+            <label>Number of profiles
+              <select id="people-convert-count"><option value="25">25</option><option value="50">50</option><option value="100">100</option><option value="250">250</option><option value="500">500</option><option value="all">All results</option><option value="custom">Custom</option></select>
+            </label>
+            <label id="people-convert-custom-wrap" hidden>Custom count<input type="number" id="people-convert-custom" min="1"></label>
+            <details id="people-customize">
+              <summary>Customize import</summary>
+              <div class="stack compact people-customization">
+                <p class="hint">Preview fields come with each profile.</p>
+                <label class="check"><input type="checkbox" id="people-convert-email" checked> Find work email</label>
+                <label class="check"><input type="checkbox" id="people-convert-profile" checked> Add company and role details</label>
+                <label>Destination<select id="people-convert-destination"><option value="list">Customer list</option><option value="campaign">Campaign draft</option></select></label>
+                <label>Customer list<select id="people-convert-list"><option value="0">New customer list</option></select></label>
+                <label id="people-convert-name-wrap">Name<input id="people-convert-name" maxlength="100"></label>
+              </div>
+            </details>
+            <p id="people-convert-estimate" role="status"></p>
+            <button type="submit" class="primary" id="people-convert-submit" disabled>Prepare import</button>
+          </form>
+        </dialog>
       </section>
       <div id="lead-business-workspace" hidden>
       <p class="hint">Find businesses by niche and location, then review and save them to a list.</p>

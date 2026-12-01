@@ -419,5 +419,64 @@
     paintCount();
     find("select-all").focus();
   };
+  let quoteSequence = 0;
+  const form = find("convert-form");
+  const convertField = key => find("convert-" + key);
+  function conversion() {
+    const limit = selected.size || result?.total || 1;
+    const countMode = convertField("count").value;
+    return {count: selected.size || (countMode === "all" ? limit :
+      countMode === "custom" ? Number(convertField("custom").value) : Number(countMode)),
+      email: convertField("email").checked, profile: convertField("profile").checked};
+  }
+  async function estimate() {
+    const sequence = ++quoteSequence;
+    const quote = convertField("estimate");
+    const submit = convertField("submit");
+    submit.disabled = true;
+    convertField("custom-wrap").hidden = convertField("count").value !== "custom" || !!selected.size;
+    convertField("name-wrap").hidden = convertField("list").value !== "0" && convertField("destination").value === "list";
+    const options = conversion();
+    if (!Number.isInteger(options.count) || options.count < 1 || options.count > (selected.size || result?.total || 0)) {
+      quote.textContent = "Choose a count within the available results.";
+      return;
+    }
+    try {
+      const price = await api(base + "/estimate", options);
+      if (sequence !== quoteSequence) return;
+      quote.textContent = "~" + price.estimate.toLocaleString() + " credits for " + price.count.toLocaleString() +
+        " profiles · up to " + price.maximum.toLocaleString() + " credits";
+      submit.disabled = false;
+    } catch (error) {
+      if (sequence === quoteSequence) quote.textContent = error.message;
+    }
+  }
+  find("convert").onclick = () => void run(null, async () => {
+    if (!result?.total) return;
+    const {lists} = await api(base + "/destinations");
+    if (!result?.total || !active) return;
+    const limit = selected.size || result.total;
+    convertField("list").replaceChildren(new Option("New customer list", "0"),
+      ...lists.map(list => new Option(list.name, list.id)));
+    convertField("search").textContent = selected.size ? limit + " selected profiles" : result.label + " matching profiles";
+    convertField("name").value = [...keys(searchState.keywords?.include), ...keys(searchState.title?.include)]
+      .join(" · ").slice(0, 100) || "People search";
+    const countSelect = convertField("count");
+    countSelect.disabled = !!selected.size;
+    for (const option of countSelect.options) option.disabled = Number(option.value) > limit;
+    countSelect.value = pickedCount(limit, selected.size);
+    convertField("custom").max = limit;
+    convertField("custom").value = Math.min(25, limit);
+    convertField("dialog").showModal();
+    await estimate();
+  });
+  function pickedCount(limit, picked) { return picked || limit < 25 ? "all" : "25"; }
+  convertField("close").onclick = () => convertField("dialog").close();
+  form.addEventListener("change", () => void estimate());
+  convertField("custom").addEventListener("input", () => void estimate());
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    convertField("estimate").textContent = "Estimate ready. Conversion will be available when import jobs are connected.";
+  });
   document.addEventListener("gd:navigate", event => void enter(event.detail));
 })();

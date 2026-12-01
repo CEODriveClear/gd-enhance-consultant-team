@@ -7,6 +7,7 @@ from collections import OrderedDict
 
 from .assist import PlacesResolver
 from .filters import FIELDS, OPTIONS, TAXONOMY, normalize_state, to_search_filters
+from .imports import pricing
 from .providers import InstantlyProvider, MockProvider, ProviderError, QUALITY
 
 
@@ -47,9 +48,14 @@ class PeopleSearch:
             if path == "/api/leadfinder/taxonomy":
                 return {"taxonomy": TAXONOMY, "fields": FIELDS, "options": OPTIONS,
                         "capabilities": self.provider.capabilities()}
+            if path == "/api/leadfinder/destinations":
+                with self.desk.db() as db:
+                    return {"lists": [dict(row) for row in db.execute("SELECT id, name FROM lists ORDER BY name")]}
             if path == "/api/leadfinder/places":
                 return {"places": self.places.suggest(query.get("q", [""])[0])}
         if method == "POST":
+            if path == "/api/leadfinder/estimate":
+                return pricing(data.get("count"), data.get("email", True), data.get("profile", True))
             if path == "/api/leadfinder/preview":
                 return self.preview(data)
             if path == "/api/leadfinder/quality-counts":

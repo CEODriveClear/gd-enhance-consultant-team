@@ -29,3 +29,7 @@
 .people-chip { max-width: 100%; overflow-wrap: anywhere; font-size: .8rem; }
 @media (max-width: 1050px) { .people-layout { grid-template-columns: minmax(13rem, 15rem) minmax(0, 1fr); } }
 @media (max-width: 820px) { .people-layout { grid-template-columns: minmax(0, 1fr); } }
+.people-convert-dialog { width: min(36rem, calc(100% - 1.5rem)); max-height: calc(100dvh - 2rem); overflow: auto; }
+.people-convert-dialog h2 { margin: 0; }
+.people-customization { padding-top: .8rem; }
+.people-convert-dialog summary { cursor: pointer; }
