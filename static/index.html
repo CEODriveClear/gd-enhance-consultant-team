@@ -374,6 +374,7 @@
           </div>
           <div class="assistant-top-actions">
             <span id="assistant-connection" class="studio-pill" role="status">Connecting Claude…</span>
+            <button type="button" id="assistant-signature-open" class="studio-ghost-btn">Signature &amp; banner</button>
             <button type="button" id="assistant-domains-open" class="studio-ghost-btn">Sending domains</button>
             <a class="button studio-ghost-btn" href="#campaigns/setup">Sender setup</a>
           </div>
@@ -633,8 +634,11 @@
                       <div><span>To</span><strong id="preview-to">Sample prospect</strong></div>
                       <div><span>Subject</span><strong id="preview-subject">—</strong></div>
                     </div>
-                    <div id="preview-body" class="studio-preview-body"></div>
-                    <div class="studio-preview-footer">Unsubscribe: https://your-crm/bulk-unsubscribe/…</div>
+                    <div class="studio-preview-paper">
+                      <div id="preview-body" class="studio-preview-body"></div>
+                      <div id="preview-signature" class="studio-preview-signature"></div>
+                      <div id="preview-footer" class="studio-preview-promo-footer"></div>
+                    </div>
                   </aside>
                 </div>
 
@@ -1228,6 +1232,7 @@
         <div class="actions inbox-head-actions">
           <button type="button" id="inbox-compose-toggle" class="primary">New email</button>
           <button type="button" id="inbox-sync-btn" class="secondary">Sync inbox</button>
+          <button type="button" id="inbox-signature-open" class="secondary">Signature &amp; banner</button>
           <button type="button" id="inbox-settings-toggle" class="secondary">Email settings</button>
         </div>
       </header>
@@ -1279,6 +1284,10 @@
           </div>
           <label>Subject<input name="subject" maxlength="130" placeholder="Quick question" required></label>
           <label>Message<textarea name="body" rows="5" maxlength="12000" placeholder="Write your email here..." required></textarea></label>
+          <div class="signature-attach-bar" id="compose-sig-bar">
+            <span>Signature &amp; GD Enhance banner will be added automatically.</span>
+            <button type="button" class="link-btn" data-open-signature>Edit signature &amp; banner</button>
+          </div>
           <div class="actions">
             <button type="submit" id="compose-send-btn" class="primary">Send email</button>
           </div>
@@ -1293,6 +1302,10 @@
           <form id="reply" class="stack compact" hidden>
             <label id="reply-subject">Subject<input name="subject" maxlength="130"></label>
             <label>Your reply<textarea name="body" rows="3" maxlength="12000" required></textarea></label>
+            <div class="signature-attach-bar" id="reply-sig-bar">
+              <span>Signature &amp; GD Enhance banner will be added automatically.</span>
+              <button type="button" class="link-btn" data-open-signature>Edit signature &amp; banner</button>
+            </div>
             <div class="actions"><button type="submit" class="primary">Send reply</button><button type="button" id="suppress" class="secondary">Record opt-out</button></div>
           </form>
           <form id="simulate" class="stack compact" hidden>
@@ -1316,6 +1329,45 @@
     </section>
   </main>
   </div>
+  <dialog class="campaign-dialog signature-dialog" id="signature-dialog" aria-labelledby="signature-dialog-title">
+    <div class="campaign-dialog-head">
+      <div>
+        <h2 id="signature-dialog-title">Email signature, banner &amp; footer</h2>
+        <p>Automatically added to your outgoing emails and AI campaigns. Edit anytime or upload a new banner image from your computer.</p>
+      </div>
+      <form method="dialog"><button type="submit" class="secondary">Close</button></form>
+    </div>
+    <form id="signature-form" class="campaign-dialog-body stack compact">
+      <div class="mailbox-grid">
+        <label>Name<input name="name" maxlength="120" required placeholder="Mark Saffa"></label>
+        <label>Title &amp; company<input name="title" maxlength="140" placeholder="Co-Founder, GD Enhance"></label>
+        <label>Phone number<input name="phone" maxlength="60" placeholder="918.779.8971"></label>
+        <label>Extra line (optional)<input name="extra_line" maxlength="160" placeholder="gdenhance.group"></label>
+      </div>
+      <label>Mailing address (shown in campaign promotional footer)
+        <input name="mailing_address" maxlength="240" placeholder="[GD Enhance mailing address]">
+      </label>
+      <div class="signature-banner-controls">
+        <label>Banner image (PNG, JPG, WEBP, GIF — max 4 MB)
+          <input type="file" id="signature-banner-file" accept="image/png,image/jpeg,image/webp,image/gif">
+        </label>
+        <label>Banner alt text<input name="banner_alt" maxlength="260"></label>
+      </div>
+      <div class="signature-toggles">
+        <label class="check"><input type="checkbox" name="include_banner" checked> Include banner image</label>
+        <label class="check"><input type="checkbox" name="include_in_inbox" checked> Auto-add signature on Inbox emails &amp; replies</label>
+        <label class="check"><input type="checkbox" name="include_in_campaigns" checked> Auto-add signature on Campaign emails</label>
+      </div>
+      <div class="signature-preview-box">
+        <p class="eyebrow">Live email preview</p>
+        <div class="email-paper-preview" id="signature-live-preview"></div>
+      </div>
+      <div class="actions">
+        <button type="submit" id="signature-save-btn" class="primary">Save signature &amp; banner</button>
+        <button type="button" id="signature-reset-banner-btn" class="secondary">Reset to default GD Enhance banner</button>
+      </div>
+    </form>
+  </dialog>
   <dialog class="prospect-drawer" id="prospect-detail" aria-labelledby="detail-name">
     <header class="drawer-head">
       <div><p class="eyebrow">Prospect record</p><h2 id="detail-name"></h2><p id="detail-company"></p></div>

@@ -314,27 +314,103 @@ function renderConversations() {
 }
 
 function messageText(body) {
-  const paragraph = node("p");
-  const parts = body.split(/(https?:\/\/[^\s]+\/(?:book|pay)\/[A-Za-z0-9_-]{32})/);
-  for (const [index, part] of parts.entries()) {
-    if (index % 2) {
-      try {
-        const link = new URL(part);
-        if (link.origin === location.origin || (state.mode === "demo" && link.hostname === "127.0.0.1" && link.port === location.port)) {
-          const anchor = node("a", part);
-          anchor.href = part;
-          anchor.target = "_blank";
-          anchor.rel = "noopener noreferrer";
-          paragraph.append(anchor);
-          continue;
-        }
-      } catch {
-        // Leave malformed links visible as text.
-      }
+  const wrap = node("div", undefined, "message-plain");
+  const raw = String(body || "").replace(/\r\n/g, "\n");
+  // Separate trailing quoted reply block (On ... wrote: / > lines) so it doesn't clutter the message.
+  const lines = raw.split("\n");
+  let quoteStart = -1;
+  for (let i = 1; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (/^On .+wrote:\s*$/i.test(trimmed) || /^-{3,}\s*Original Message/i.test(trimmed) || (trimmed.startsWith(">") && i > 0 && lines[i - 1].trim() === "")) {
+      quoteStart = i;
+      break;
     }
-    paragraph.append(document.createTextNode(part));
   }
-  return paragraph;
+  const mainText = (quoteStart >= 0 ? lines.slice(0, quoteStart).join("\n") : raw).trim();
+  const quotedText = quoteStart >= 0 ? lines.slice(quoteStart).join("\n").trim() : "";
+
+  const appendLinkified = (target, text) => {
+    const parts = text.split(/(https?:\/\/[^\s<>"']+)/);
+    for (const [index, part] of parts.entries()) {
+      if (index % 2) {
+        try {
+          const link = new URL(part);
+          if (link.protocol === "https:" || link.protocol === "http:") {
+            const anchor = node("a", part);
+            anchor.href = part;
+            anchor.target = "_blank";
+            anchor.rel = "noopener noreferrer";
+            target.append(anchor);
+            continue;
+          }
+        } catch {
+          // Leave malformed links as plain text.
+        }
+      }
+      target.append(document.createTextNode(part));
+    }
+  };
+
+  if (mainText) {
+    const p = node("p", undefined, "message-plain-body");
+    appendLinkified(p, mainText);
+    wrap.append(p);
+  }
+  if (quotedText) {
+    const details = node("details", undefined, "quoted-reply");
+    details.append(node("summary", "Show quoted message"));
+    const q = node("pre", quotedText, "quoted-reply-body");
+    details.append(q);
+    wrap.append(details);
+  }
+  return wrap;
+}
+
+function buildEmailFrame(htmlBody) {
+  const shell = node("div", undefined, "email-html-shell");
+  const frame = document.createElement("iframe");
+  frame.className = "email-html-frame";
+  frame.setAttribute("sandbox", "allow-same-origin allow-popups allow-popups-to-escape-sandbox");
+  frame.setAttribute("referrerpolicy", "no-referrer");
+  frame.setAttribute("title", "Email content");
+  const docHtml = `<!doctype html><html><head><meta charset="utf-8"><base target="_blank"><style>
+    html, body { margin: 0; padding: 0; background: #ffffff; color: #182439; font-family: Arial, Helvetica, sans-serif; font-size: 14.5px; line-height: 1.5; overflow-wrap: anywhere; }
+    body { padding: 18px 20px; }
+    p { margin: 0 0 12px 0; }
+    p:last-child { margin-bottom: 0; }
+    a { color: #1746a2; }
+    img { max-width: 100%; height: auto; }
+    blockquote { border-left: 3px solid #cbd5e1; margin: 12px 0; padding: 2px 0 2px 12px; color: #475569; }
+    pre { white-space: pre-wrap; font-family: inherit; }
+  </style></head><body>${htmlBody}</body></html>`;
+  frame.srcdoc = docHtml;
+  const resize = () => {
+    try {
+      const doc = frame.contentDocument;
+      if (!doc || !doc.body) return;
+      const h = Math.max(doc.documentElement.scrollHeight, doc.body.scrollHeight, 64);
+      frame.style.height = Math.min(h + 8, 2200) + "px";
+    } catch {
+      frame.style.height = "360px";
+    }
+  };
+  frame.addEventListener("load", () => {
+    resize();
+    try {
+      for (const img of frame.contentDocument.images) {
+        if (!img.complete) img.addEventListener("load", resize, {once: true});
+      }
+      for (const a of frame.contentDocument.querySelectorAll("a")) {
+        a.setAttribute("target", "_blank");
+        a.setAttribute("rel", "noopener noreferrer");
+      }
+    } catch {
+      // Ignore cross-origin restrictions.
+    }
+    window.setTimeout(resize, 180);
+  });
+  shell.append(frame);
+  return shell;
 }
 
 async function openThread(id) {
@@ -351,15 +427,19 @@ async function openThread(id) {
   const head = $("#thread-head");
   const group = node("div");
   group.append(node("h2", contact.name || contact.address), node("p", contact.address +
-    (contact.suppressed ? " · Opted out" : contact.opted_in ? " · Opted in" : " · Consent unavailable")));
+    (contact.suppressed ? " · Opted out" : contact.opted_in ? " · Opted in" : " · Direct email")));
   head.replaceChildren(group, control("Refresh", async () => { await refresh(); await openThread(id); }));
-  const kinds = {inbound: "Customer", initial: "Initial outreach", followup: "Follow-up", auto_reply: "Automatic reply", manual: "Team reply"};
+  const kinds = {inbound: "Customer", initial: "Initial outreach", followup: "Follow-up", auto_reply: "Automatic reply", manual: "You"};
   $("#messages").replaceChildren(...messages.map(entry => {
     const box = node("div", undefined, "message " + (entry.kind === "inbound" ? "inbound" : "outbound"));
     const suffix = entry.kind === "inbound" ? "" : " · " + (entry.delivery || entry.status);
     box.append(node("div", kinds[entry.kind] + suffix + " · " + campaignDate(entry.created), "pill"));
-    if (entry.subject) box.append(node("strong", entry.subject));
-    box.append(messageText(entry.body));
+    if (entry.subject) box.append(node("strong", entry.subject, "message-subject"));
+    if (contact.channel === "email" && entry.body_html) {
+      box.append(buildEmailFrame(entry.body_html));
+    } else {
+      box.append(messageText(entry.body));
+    }
     if (entry.detail || entry.delivery_detail) box.append(node("div", entry.delivery_detail || entry.detail, "pill"));
     if (contact.channel === "email" && entry.status === "accepted" && state.mode === "demo" && !entry.opened) {
       box.append(control("Simulate open", async () => {
@@ -530,8 +610,12 @@ $("#inbox-sync-btn")?.addEventListener("click", event => run(event.currentTarget
     if (contactId) await openThread(contactId);
     if (res.error) {
       flash(res.error, true);
+    } else if (res.synced) {
+      flash(`Synced ${res.synced} new email(s) from PrivateEmail.`);
+    } else if (res.updated_html) {
+      flash(`Upgraded ${res.updated_html} email(s) to full HTML formatting.`);
     } else {
-      flash(res.synced ? `Synced ${res.synced} new email(s) from PrivateEmail.` : "Inbox is up to date.");
+      flash("Inbox is up to date.");
     }
   } finally {
     btn.textContent = prev;
@@ -546,6 +630,149 @@ $("#mailbox-disconnect-btn")?.addEventListener("click", event => run(event.curre
   await refresh();
   flash("Mailbox disconnected.");
 }));
+
+// ---- Editable Signature, Banner & Campaign Footer Dialog ----
+let pendingBannerDataUrl = "";
+let pendingResetBanner = false;
+
+function renderSignaturePreview() {
+  const form = $("#signature-form");
+  const box = $("#signature-live-preview");
+  if (!form || !box) return;
+  const f = form.elements;
+  const sig = state?.signature || {};
+  const bannerSrc = pendingResetBanner
+    ? "/gd-enhance-banner.jpg"
+    : (pendingBannerDataUrl || sig.banner_url || "/api/signature/banner");
+
+  box.replaceChildren();
+  const sampleP = node("p", "Hi Alex, looking forward to connecting next week.", "sig-preview-sample");
+  box.append(sampleP);
+
+  const textLines = [f.title.value.trim(), f.phone.value.trim(), f.extra_line.value.trim()].filter(Boolean);
+  if (f.name.value.trim() || textLines.length) {
+    const sigP = node("p", undefined, "sig-preview-lines");
+    if (f.name.value.trim()) {
+      sigP.append(node("strong", f.name.value.trim()));
+      if (textLines.length) sigP.append(document.createElement("br"));
+    }
+    textLines.forEach((line, idx) => {
+      if (idx) sigP.append(document.createElement("br"));
+      sigP.append(document.createTextNode(line));
+    });
+    box.append(sigP);
+  }
+
+  if (f.include_banner.checked) {
+    const imgWrap = node("p", undefined, "sig-preview-banner-wrap");
+    const img = document.createElement("img");
+    img.src = bannerSrc;
+    img.alt = f.banner_alt.value.trim() || "GD Enhance banner";
+    img.className = "sig-preview-banner";
+    imgWrap.append(img);
+    box.append(imgWrap);
+  }
+
+  const footer = node("div", undefined, "sig-preview-footer");
+  const addr = f.mailing_address.value.trim() || "[GD Enhance mailing address]";
+  const p1 = node("p");
+  p1.append(document.createTextNode("Promotional email from GD Enhance"), document.createElement("br"), document.createTextNode(addr));
+  const p2 = node("p");
+  p2.append(
+    node("strong", "Link or reply"),
+    document.createElement("br"),
+    document.createTextNode("To stop receiving marketing emails from GD Enhance, "),
+    node("span", "unsubscribe here", "sig-preview-unsub"),
+    document.createTextNode(" or reply to this email."),
+  );
+  footer.append(p1, p2);
+  box.append(footer);
+}
+
+async function openSignatureDialog() {
+  const dialog = $("#signature-dialog");
+  const form = $("#signature-form");
+  if (!dialog || !form) return;
+  let sig = state?.signature;
+  if (!sig) {
+    sig = await api("/api/signature");
+    if (state) state.signature = sig;
+  }
+  pendingBannerDataUrl = "";
+  pendingResetBanner = false;
+  const f = form.elements;
+  f.name.value = sig.name || "";
+  f.title.value = sig.title || "";
+  f.phone.value = sig.phone || "";
+  f.extra_line.value = sig.extra_line || "";
+  f.mailing_address.value = sig.mailing_address || "";
+  f.banner_alt.value = sig.banner_alt || "";
+  f.include_banner.checked = sig.include_banner !== false;
+  f.include_in_inbox.checked = sig.include_in_inbox !== false;
+  f.include_in_campaigns.checked = sig.include_in_campaigns !== false;
+  const fileInput = $("#signature-banner-file");
+  if (fileInput) fileInput.value = "";
+  renderSignaturePreview();
+  if (!dialog.open) dialog.showModal();
+}
+
+$("#inbox-signature-open")?.addEventListener("click", () => void openSignatureDialog());
+$("#assistant-signature-open")?.addEventListener("click", () => void openSignatureDialog());
+for (const btn of $$("[data-open-signature]")) {
+  btn.addEventListener("click", () => void openSignatureDialog());
+}
+
+$("#signature-form")?.addEventListener("input", () => renderSignaturePreview());
+$("#signature-form")?.addEventListener("change", () => renderSignaturePreview());
+
+$("#signature-banner-file")?.addEventListener("change", event => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  if (file.size > 4 * 1024 * 1024) {
+    flash("Choose a banner image smaller than 4 MB.", true);
+    event.target.value = "";
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    pendingBannerDataUrl = String(reader.result || "");
+    pendingResetBanner = false;
+    renderSignaturePreview();
+  };
+  reader.readAsDataURL(file);
+});
+
+$("#signature-reset-banner-btn")?.addEventListener("click", () => {
+  pendingBannerDataUrl = "";
+  pendingResetBanner = true;
+  const fileInput = $("#signature-banner-file");
+  if (fileInput) fileInput.value = "";
+  renderSignaturePreview();
+});
+
+listen($("#signature-form"), async e => {
+  const payload = {
+    name: e.name.value,
+    title: e.title.value,
+    phone: e.phone.value,
+    extra_line: e.extra_line.value,
+    mailing_address: e.mailing_address.value,
+    banner_alt: e.banner_alt.value,
+    include_banner: e.include_banner.checked,
+    include_in_inbox: e.include_in_inbox.checked,
+    include_in_campaigns: e.include_in_campaigns.checked,
+  };
+  if (pendingResetBanner) payload.reset_banner = true;
+  if (pendingBannerDataUrl) payload.banner_data_url = pendingBannerDataUrl;
+  const res = await api("/api/signature", payload);
+  pendingBannerDataUrl = "";
+  pendingResetBanner = false;
+  if (state && res.signature) state.signature = res.signature;
+  document.dispatchEvent(new CustomEvent("gd:signature-updated", {detail: res.signature}));
+  const dialog = $("#signature-dialog");
+  if (dialog?.open) dialog.close();
+  flash("Email signature & banner saved.");
+});
 
 listen($("#simulate"), async e => {
   await api("/api/demo/reply", {contact_id: contactId, body: e.body.value});

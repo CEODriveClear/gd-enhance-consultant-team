@@ -62,6 +62,7 @@ STATIC = {
     "/prospect-directory.css": ("prospect-directory.css", "text/css; charset=utf-8"),
     "/territory-atlas.json": ("territory-atlas.json", "application/json"),
     "/sample.csv": ("sample.csv", "text/csv; charset=utf-8"),
+    "/gd-enhance-banner.jpg": ("gd-enhance-banner.jpg", "image/jpeg"),
 }
 UPLOAD_LIMIT = 250 * 1024 * 1024
 LINK = re.compile(r"/(book|pay)/([a-zA-Z0-9_-]{32})")
@@ -315,7 +316,7 @@ class Handler(BaseHTTPRequestHandler):
             if post and s.live and path.startswith("/webhooks/"):
                 self.webhook(path)
                 return
-            if bulk_link := re.fullmatch(r"/bulk-unsubscribe/([1-9][0-9]{0,18}-[0-9a-f]{64})", path):
+            if bulk_link := re.fullmatch(r"/(?:bulk-)?unsubscribe/([1-9][0-9]{0,18}-[0-9a-f]{64})", path):
                 self.bulk_unsubscribe(bulk_link[1], post)
                 return
             match = LINK.fullmatch(path)
@@ -405,6 +406,13 @@ class Handler(BaseHTTPRequestHandler):
                         self.output(200, self.server.leads.report(run_id))
                 elif path == "/api/inbox/status":
                     self.output(200, self.desk.mailbox.status())
+                elif path == "/api/signature":
+                    self.output(200, self.desk.mailbox.signature())
+                elif path == "/api/signature/banner":
+                    raw, mime, _ = self.desk.mailbox.banner_asset()
+                    if not raw:
+                        raise Rejected(404, "Banner image not found.")
+                    self.output(200, raw, mime, {"Cache-Control": "private, max-age=300"})
                 elif path == "/api/state":
                     self.output(200, {
                         **self.desk.dashboard(), "demo_offer": DEMO_OFFER if not s.live else None,
@@ -424,6 +432,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.output(200, {"signed_out": True}, extra={"Set-Cookie": secure_cookie(ADMIN_COOKIE, "", 0)})
             elif path == "/api/import-upload":
                 self.output(202, self.upload_contacts())
+            elif path == "/api/signature":
+                self.admin_action(path, self.read_json(6_000_000))
             elif path.startswith("/api/campaigns/bulk/"):
                 self.admin_action(path, self.read_json(400_000))
             else:
@@ -588,7 +598,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/inbox/test":
             result = desk.mailbox.test_connection()
         elif path == "/api/inbox/sync":
-            result = desk.mailbox.sync_inbox(limit=50)
+            result = desk.mailbox.sync_inbox(limit=50, refresh_html=True)
+        elif path == "/api/signature":
+            result = desk.mailbox.save_signature(data, field, Invalid)
         elif path == "/api/suppress":
             desk.suppress_contact(number(data, "contact_id"))
         elif path == "/api/slot":
@@ -646,8 +658,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def bulk_unsubscribe(self, token, post):
         if not post:
-            self.public_page("Unsubscribe from marketing email",
-                             '<form method="post"><button name="List-Unsubscribe" value="One-Click">Unsubscribe</button></form>')
+            self.public_page(
+                "Unsubscribe from GD Enhance marketing emails",
+                '<p>Click below to opt out and stop receiving marketing emails from GD Enhance.</p>'
+                '<form method="post"><button name="List-Unsubscribe" value="One-Click">Confirm unsubscribe</button></form>',
+            )
             return
         mime = self.headers.get_content_type()
         if mime == "application/x-www-form-urlencoded":

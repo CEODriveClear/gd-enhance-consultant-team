@@ -313,7 +313,7 @@
     const dom = selectedDomain();
     const fromText = dom
       ? (dom.from_name ? `${dom.from_name} <${dom.from_email}>` : dom.from_email)
-      : (catalog?.demo ? "demo@example.test" : "Configured SES sender");
+      : (catalog?.demo ? "demo@example.test" : "Connected email");
     const useB = abToggle.checked && previewVariant === "B";
     const rawSub = (useB && message.elements.subject_b.value.trim()) ? message.elements.subject_b.value : message.elements.subject.value;
     const rawBody = (useB && message.elements.body_b.value.trim()) ? message.elements.body_b.value : message.elements.body.value;
@@ -321,10 +321,82 @@
     $("#preview-from").textContent = fromText;
     $("#preview-to").textContent = sample.name ? `${sample.name} <${sample.email}>` : sample.email;
     $("#preview-subject").textContent = personalize(rawSub, sample) || "(No subject yet)";
-    $("#preview-body").textContent = personalize(rawBody, sample) || "Write your email on the left or click “✦ AI suggest fields” to see the live personalized inbox preview.";
+    const renderedText = personalize(rawBody, sample) || "Write your email on the left or click “✦ AI suggest fields” to see the live personalized inbox preview.";
+    const bodyEl = $("#preview-body");
+    bodyEl.replaceChildren();
+    for (const para of renderedText.split(/\n{2,}/)) {
+      const p = node("p");
+      const lines = para.split("\n");
+      lines.forEach((line, idx) => {
+        if (idx) p.append(document.createElement("br"));
+        p.append(document.createTextNode(line));
+      });
+      bodyEl.append(p);
+    }
+
+    const sig = catalog?.signature || state?.signature || {
+      name: "Mark Saffa",
+      title: "Co-Founder, GD Enhance",
+      phone: "918.779.8971",
+      extra_line: "",
+      mailing_address: "[GD Enhance mailing address]",
+      banner_alt: "GD Enhance — 5 billion YouTube views, 20 million Instagram and Facebook views, and 60,000+ leads generated",
+      banner_url: "/api/signature/banner",
+      include_banner: true,
+      include_in_campaigns: true,
+    };
+    const sigEl = $("#preview-signature");
+    if (sigEl) {
+      sigEl.replaceChildren();
+      if (sig.include_in_campaigns !== false) {
+        const subLines = [sig.title, sig.phone, sig.extra_line].filter(Boolean);
+        if (sig.name || subLines.length) {
+          const p = node("p", undefined, "studio-preview-sig-lines");
+          if (sig.name) {
+            p.append(node("strong", sig.name));
+            if (subLines.length) p.append(document.createElement("br"));
+          }
+          subLines.forEach((line, idx) => {
+            if (idx) p.append(document.createElement("br"));
+            p.append(document.createTextNode(line));
+          });
+          sigEl.append(p);
+        }
+        if (sig.include_banner !== false && sig.banner_url) {
+          const img = document.createElement("img");
+          img.src = sig.banner_url;
+          img.alt = sig.banner_alt || "GD Enhance banner";
+          img.className = "studio-preview-banner";
+          sigEl.append(img);
+        }
+      }
+    }
+
+    const footerEl = $("#preview-footer");
+    if (footerEl) {
+      footerEl.replaceChildren();
+      const addr = (sig.mailing_address || "").trim() || "[GD Enhance mailing address]";
+      const p1 = node("p");
+      p1.append(document.createTextNode("Promotional email from GD Enhance"), document.createElement("br"), document.createTextNode(addr));
+      const p2 = node("p");
+      p2.append(
+        node("strong", "Link or reply"),
+        document.createElement("br"),
+        document.createTextNode("To stop receiving marketing emails from GD Enhance, "),
+        node("span", "unsubscribe here", "studio-preview-unsub"),
+        document.createTextNode(" or reply to this email."),
+      );
+      footerEl.append(p1, p2);
+    }
+
     $("#preview-prev").disabled = samples.length <= 1;
     $("#preview-next").disabled = samples.length <= 1;
   }
+
+  document.addEventListener("gd:signature-updated", event => {
+    if (catalog && event.detail) catalog.signature = event.detail;
+    renderInboxPreview();
+  });
 
   function insertTokenAtCursor(tokenStr) {
     const fallback = (abToggle.checked && activeVariantTab === "B") ? message.elements.body_b : message.elements.body;

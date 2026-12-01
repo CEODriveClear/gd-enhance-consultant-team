@@ -147,7 +147,115 @@ class MailboxIntegrationTest(unittest.TestCase):
         self.assertEqual(sent_msg["Subject"], "Re: Interested in consulting")
         self.assertEqual(sent_msg["In-Reply-To"], "<sarah-1@acme.example>")
         self.assertNotIn("pm:unsubscribe", sent_msg.as_string())
-        self.assertNotIn("Promotional message", sent_msg.as_string())
+        self.assertNotIn("Promotional email", sent_msg.as_string())
+        # Signature + inline GD Enhance banner attached automatically.
+        self.assertIn("Mark Saffa", sent_msg.as_string())
+        self.assertIn("Co-Founder, GD Enhance", sent_msg.as_string())
+        self.assertIn("918.779.8971", sent_msg.as_string())
+        self.assertIn("gd-signature-banner", sent_msg.as_string())
+
+    def test_signature_banner_upload_reset_and_campaign_footer_unsubscribe(self):
+        import base64
+        desk = self._make_desk({"SMTP_PASSWORD": "env-password"})
+
+        # Default banner loads from static/gd-enhance-banner.jpg.
+        raw_bytes, mime, _ = desk.mailbox.banner_asset()
+        self.assertGreater(len(raw_bytes), 5000)
+        self.assertEqual(mime, "image/jpeg")
+
+        # Save custom signature + uploaded PNG banner + real mailing address.
+        tiny_png = base64.b64encode(b"\x89PNG\r\n\x1a\nFAKEPNGDATA").decode("ascii")
+        saved = desk.mailbox.save_signature({
+            "name": "Mark Saffa",
+            "title": "Co-Founder, GD Enhance",
+            "phone": "918.779.8971",
+            "mailing_address": "123 Main St, Tulsa, OK 74103",
+            "banner_data_url": f"data:image/png;base64,{tiny_png}",
+        }, field, Invalid)
+        self.assertTrue(saved["signature"]["custom_banner"])
+        self.assertEqual(saved["signature"]["mailing_address"], "123 Main St, Tulsa, OK 74103")
+        custom_bytes, custom_mime, _ = desk.mailbox.banner_asset()
+        self.assertEqual(custom_mime, "image/png")
+        self.assertTrue(custom_bytes.startswith(b"\x89PNG"))
+
+        # Reset banner back to default GD Enhance banner.
+        reset = desk.mailbox.save_signature({"reset_banner": True}, field, Invalid)
+        self.assertFalse(reset["signature"]["custom_banner"])
+        restored_bytes, restored_mime, _ = desk.mailbox.banner_asset()
+        self.assertEqual(restored_mime, "image/jpeg")
+        self.assertEqual(restored_bytes, raw_bytes)
+
+        # Campaign email renders signature + banner + exact smaller-font promotional footer with opt-out URL.
+        desk.import_csv({
+            "list_name": "Test List",
+            "csv": "name,email,email_opt_in,consent_source,consent_at\nAlex,alex@client.example,yes,Website form,2026-12-01T10:00:00Z\n",
+            "confirm_consent": True,
+        })
+        bulk = BulkCampaigns(desk)
+        req = {
+            "list_id": 1,
+            "name": "Promo test",
+            "subject": "Quick video idea",
+            "body": "Hi {first_name},\n\nLet's chat about short videos.",
+            "request_id": "promo-req-1",
+        }
+        preview = bulk.preview(req)
+        bulk.schedule({**req, **preview, "starts": "", "confirmed": True})
+        fake_smtp = MagicMock()
+        fake_smtp.__enter__.return_value = fake_smtp
+        with patch("mailbox.smtplib.SMTP_SSL", return_value=fake_smtp):
+            self.assertTrue(bulk.dispatch())
+        sent_msg = fake_smtp.send_message.call_args.args[0]
+        html_part = sent_msg.get_body(preferencelist=("html",)).get_content()
+        text_part = sent_msg.get_body(preferencelist=("plain",)).get_content()
+        self.assertIn("Mark Saffa", html_part)
+        self.assertIn("cid:gd-signature-banner", html_part)
+        self.assertIn("Promotional email from GD Enhance", html_part)
+        self.assertIn("123 Main St, Tulsa, OK 74103", html_part)
+        self.assertIn("Link or reply", html_part)
+        self.assertIn(">unsubscribe here</a>", html_part)
+        self.assertIn("https://gdenhance.group/unsubscribe/", html_part)
+        self.assertIn("Promotional email from GD Enhance", text_part)
+        self.assertIn("gd-signature-banner", sent_msg.as_string())
+
+        # Extracting the signed token from the HTML link opts the contact out in the CRM.
+        import re
+        token = re.search(r"https://gdenhance\.group/unsubscribe/([0-9]+-[0-9a-f]{64})", html_part).group(1)
+        self.assertTrue(bulk.unsubscribe(token))
+        with desk.db() as db:
+            sup = db.execute("SELECT suppressed FROM contacts WHERE address='alex@client.example'").fetchone()[0]
+        self.assertEqual(sup, 1)
+
+    def test_imap_sync_sanitizes_html_and_inlines_cid_images(self):
+        desk = self._make_desk({"SMTP_PASSWORD": "env-password"})
+        msg = EmailMessage()
+        msg["From"] = "Client <client@brand.example>"
+        msg["To"] = "mark@gdenhance.agency"
+        msg["Subject"] = "Formatted email with image"
+        msg["Date"] = "Tue, 01 Dec 2026 15:00:00 -0600"
+        msg["Message-ID"] = "<rich-1@brand.example>"
+        msg.set_content("Plain fallback")
+        msg.add_alternative(
+            '<div><p>Hello <strong>Mark</strong>!</p><img src="cid:logo123"><script>alert(1)</script></div>',
+            subtype="html",
+        )
+        msg.get_payload()[-1].add_related(b"FAKEJPG", maintype="image", subtype="jpeg", cid="<logo123>")
+        raw = msg.as_bytes()
+
+        fake_imap = MagicMock()
+        fake_imap.select.return_value = ("OK", [b"1"])
+        fake_imap.response.return_value = ("UIDVALIDITY", [b"7"])
+        fake_imap.uid.side_effect = lambda cmd, *a: ("OK", [b"5"]) if cmd == "SEARCH" else ("OK", [(b"5 (BODY[] {10})", raw), b")"])
+
+        with patch("mailbox.imaplib.IMAP4_SSL", return_value=fake_imap):
+            res = desk.mailbox.sync_inbox(limit=10)
+        self.assertEqual(res["synced"], 1)
+        inbox = desk.dashboard()["inbox"]
+        thread = desk.thread(inbox[0]["id"])
+        html_saved = thread["messages"][0]["body_html"]
+        self.assertIn("<strong>Mark</strong>", html_saved)
+        self.assertIn("data:image/jpeg;base64,", html_saved)
+        self.assertNotIn("<script>", html_saved)
 
     def test_compose_email_sends_to_new_recipient_and_bulk_uses_smtp_without_ses(self):
         desk = self._make_desk({"SMTP_PASSWORD": "env-password"})

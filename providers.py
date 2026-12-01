@@ -103,12 +103,18 @@ class Providers:
             if self.mailbox and self.mailbox.ready:
                 from mailbox import MailboxError
                 try:
+                    unsub = row.get("unsubscribe_url") or ""
+                    extra = {
+                        "List-Unsubscribe": f"<{unsub}>",
+                        "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+                    } if unsub else None
                     return self.mailbox.send_email(
                         to_addr=row["address"],
                         subject=row.get("subject") or "Message",
                         text_body=row.get("body") or "",
                         html_body=row.get("html_body") or "",
                         in_reply_to=row.get("in_reply_to") or None,
+                        extra_headers=extra,
                     )
                 except MailboxError as exc:
                     raise ProviderError(str(exc), exc.outcome == "unknown") from exc

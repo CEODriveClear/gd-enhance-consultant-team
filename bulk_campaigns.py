@@ -73,7 +73,8 @@ DRAFT_RULES = ("Draft editable, plain-text marketing email for a documented opt-
                "Use an internal campaign name up to 100 characters, subjects up to 130 characters, and bodies under "
                "140 words. Supported template variables: {first_name}, {full_name}, {title}, {company}, {niche}, "
                "{sub_niche}, {website}, {headcount}, {city}, {state}, {location}, {business}, and {owner}. "
-               "Exclude compliance footers. Give each follow-up a distinct reason to respond.")
+               "Exclude signatures, sign-offs, and compliance footers — the CRM appends the formatted GD Enhance "
+               "signature, banner, and promotional unsubscribe footer automatically. Give each follow-up a distinct reason to respond.")
 AUDIENCE_GENERIC = {"a", "all", "an", "and", "around", "audience", "build", "campaign", "contacts", "customers",
                     "email", "emails", "for", "from", "in", "lead", "leads", "list", "my", "of", "our", "prospect",
                     "prospects", "pull", "segment", "send", "that", "the", "this", "to", "want", "with"}
@@ -732,6 +733,7 @@ class BulkCampaigns:
             "facets": {**facets, "region": regions},
             "stages": [{"value": stage, "label": stage.title()} for stage in prospects.STAGES],
             "domains": domains,
+            "signature": self.desk.mailbox.signature(),
             "personalization_fields": PERSONALIZATION_META,
             "claude": bool(self.s.anthropic_key),
             "demo": not self.s.live,
@@ -1443,10 +1445,17 @@ class BulkCampaigns:
             copy = {**copy, "subject": variant_b.get("subject") or copy["subject"],
                     "body": variant_b.get("body") or copy["body"]}
         rendered = self.desk.render(None, {**row, **copy, "channel": "email", "kind": "initial"})
-        url = f"{self.s.base_url}/bulk-unsubscribe/{self.token(row['contact_id'])}"
-        body = rendered["body"].removesuffix("To unsubscribe, reply UNSUBSCRIBE.") + "Unsubscribe: " + url
+        url = f"{self.s.base_url}/unsubscribe/{self.token(row['contact_id'])}"
+        raw_body = rendered.get("raw_body") or rendered["body"]
+        body, html_body = self.desk.mailbox.render_email(raw_body, is_campaign=True, unsubscribe_url=url)
         try:
-            if row.get("from_email") and isinstance(self.sender, (SesBulk, SmtpBulk)):
+            if isinstance(self.sender, SmtpBulk):
+                provider_id = self.sender.send(
+                    row["address"], rendered["subject"], body, url, attempt,
+                    from_email=row.get("from_email") or None, from_name=row.get("from_name") or None,
+                    reply_to=row.get("reply_to") or None, html_body=html_body,
+                )
+            elif row.get("from_email") and isinstance(self.sender, SesBulk):
                 provider_id = self.sender.send(
                     row["address"], rendered["subject"], body, url, attempt,
                     from_email=row["from_email"], from_name=row.get("from_name") or None,

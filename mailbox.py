@@ -1,5 +1,6 @@
-"""Direct SMTP sending and IMAP inbox sync (PrivateEmail and standard mailboxes)."""
+"""Direct SMTP sending, IMAP inbox sync, rich HTML formatting, and editable email signature/banner."""
 
+import base64
 from email import policy
 from email.header import decode_header
 from email.message import EmailMessage
@@ -8,6 +9,7 @@ from email.utils import formataddr, formatdate, make_msgid, parseaddr, parsedate
 import html
 import imaplib
 import json
+from pathlib import Path
 import re
 import smtplib
 import ssl
@@ -17,10 +19,33 @@ import time
 from ses_bulk import SendError
 
 
+ROOT = Path(__file__).resolve().parent
+DEFAULT_BANNER_PATH = ROOT / "static" / "gd-enhance-banner.jpg"
 DEFAULT_SMTP_HOST = "mail.privateemail.com"
 DEFAULT_SMTP_PORT = 465
 DEFAULT_IMAP_HOST = "mail.privateemail.com"
 DEFAULT_IMAP_PORT = 993
+BANNER_CID = "gd-signature-banner"
+
+DEFAULT_SIGNATURE = {
+    "name": "Mark Saffa",
+    "title": "Co-Founder, GD Enhance",
+    "phone": "918.779.8971",
+    "extra_line": "",
+    "mailing_address": "[GD Enhance mailing address]",
+    "banner_alt": "GD Enhance — 5 billion YouTube views, 20 million Instagram and Facebook views, and 60,000+ leads generated",
+    "include_banner": True,
+    "include_in_inbox": True,
+    "include_in_campaigns": True,
+}
+
+ALLOWED_IMAGE_MIMES = {
+    "image/jpeg": ("image", "jpeg", "gd-enhance-banner.jpg"),
+    "image/jpg": ("image", "jpeg", "gd-enhance-banner.jpg"),
+    "image/png": ("image", "png", "gd-enhance-banner.png"),
+    "image/webp": ("image", "webp", "gd-enhance-banner.webp"),
+    "image/gif": ("image", "gif", "gd-enhance-banner.gif"),
+}
 
 
 class MailboxError(Exception):
@@ -58,17 +83,59 @@ def _html_to_text(raw_html):
     return text.strip()
 
 
-def _extract_body(msg):
+def sanitize_email_html(raw_html, cid_map=None):
+    """Strip unsafe executable HTML while preserving email layout, styles, links, and inline images."""
+    if not raw_html or not isinstance(raw_html, str):
+        return ""
+    cleaned = raw_html
+    # Remove dangerous elements completely.
+    cleaned = re.sub(r"(?is)<(script|iframe|object|embed|applet|form|base|link)[^>]*>.*?</\1>", "", cleaned)
+    cleaned = re.sub(r"(?is)<(script|iframe|object|embed|applet|form|base|link|meta)[^>]*/?>", "", cleaned)
+    # Remove inline event handlers (onclick=, onload=, onerror=, etc.).
+    cleaned = re.sub(r'(?is)\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)', "", cleaned)
+    # Neutralize javascript: / vbscript: URIs in href/src/action.
+    cleaned = re.sub(r'(?is)(href|src)\s*=\s*(["\'])\s*(?:javascript|vbscript):[^"\']*\2', r'\1=\2#\2', cleaned)
+    # Rewrite inline cid: image references to safe embedded data URIs.
+    if cid_map:
+        def replace_cid(match):
+            quote = match.group(1)
+            raw_cid = match.group(2).strip().strip("<>").lower()
+            data_uri = cid_map.get(raw_cid)
+            if data_uri:
+                return f"src={quote}{data_uri}{quote}"
+            return match.group(0)
+        cleaned = re.sub(r'(?i)src\s*=\s*(["\'])cid:([^"\']+)\1', replace_cid, cleaned)
+    return cleaned.strip()[:1_500_000]
+
+
+def _extract_message_parts(msg):
+    """Return (plain_text, sanitized_html) preserving inline CID images."""
     plain_parts = []
     html_parts = []
+    cid_map = {}
+
     if msg.is_multipart():
         for part in msg.walk():
             if part.is_multipart():
                 continue
+            ctype = (part.get_content_type() or "").lower()
+            cid = (part.get("Content-ID") or "").strip().strip("<>").lower()
             disposition = (part.get_content_disposition() or "").lower()
+
+            if ctype.startswith("image/") and (cid or disposition == "inline"):
+                payload = part.get_payload(decode=True)
+                if payload and len(payload) <= 2_000_000 and len(cid_map) < 8:
+                    encoded = base64.b64encode(payload).decode("ascii")
+                    uri = f"data:{ctype};base64,{encoded}"
+                    if cid:
+                        cid_map[cid] = uri
+                    filename = (part.get_filename() or "").strip().lower()
+                    if filename and filename not in cid_map:
+                        cid_map[filename] = uri
+                continue
+
             if disposition == "attachment":
                 continue
-            ctype = (part.get_content_type() or "").lower()
             if ctype not in ("text/plain", "text/html"):
                 continue
             try:
@@ -98,11 +165,18 @@ def _extract_body(msg):
                 html_parts.append(content)
             else:
                 plain_parts.append(content)
+
+    raw_html = "\n".join(p.strip() for p in html_parts if p.strip()).strip()
+    safe_html = sanitize_email_html(raw_html, cid_map) if raw_html else ""
+
     if plain_parts:
-        return "\n".join(p.strip() for p in plain_parts if p.strip()).strip()[:8000]
-    if html_parts:
-        return _html_to_text("\n".join(html_parts))[:8000]
-    return ""
+        plain_text = "\n".join(p.strip() for p in plain_parts if p.strip()).strip()[:8000]
+    elif raw_html:
+        plain_text = _html_to_text(raw_html)[:8000]
+    else:
+        plain_text = ""
+
+    return plain_text, safe_html
 
 
 def _parse_date_ts(raw_date):
@@ -132,8 +206,106 @@ def _provider_label(host):
     return "SMTP / IMAP"
 
 
+def _linkify_escaped(text_html):
+    return re.sub(
+        r"https?://[^\s<>&\"']+",
+        lambda m: f'<a href="{m.group(0)}" style="color:#1746a2;text-decoration:underline;">{m.group(0)}</a>',
+        text_html,
+    )
+
+
+def format_email_document(body_text, signature, *, include_signature=True, promotional=False,
+                          unsubscribe_url="", banner_src=f"cid:{BANNER_CID}"):
+    """Build matched plain-text + crisp HTML email matching the GD Enhance template."""
+    clean_body = (body_text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+
+    # Body paragraphs (Arial 11pt / 14.5px, #182439)
+    raw_paragraphs = re.split(r"\n{2,}", clean_body) if clean_body else []
+    body_html_parts = []
+    for para in raw_paragraphs:
+        escaped = _linkify_escaped(html.escape(para)).replace("\n", "<br>")
+        body_html_parts.append(
+            f'<p style="margin:0 0 12px 0;color:#182439;font-family:Arial,Helvetica,sans-serif;'
+            f'font-size:14.5px;line-height:1.5;">{escaped}</p>'
+        )
+
+    plain_sections = [clean_body] if clean_body else []
+    sig_html = ""
+    if include_signature and signature:
+        sig_name = (signature.get("name") or "").strip()
+        sig_title = (signature.get("title") or "").strip()
+        sig_phone = (signature.get("phone") or "").strip()
+        sig_extra = (signature.get("extra_line") or "").strip()
+        banner_alt = (signature.get("banner_alt") or DEFAULT_SIGNATURE["banner_alt"]).strip()
+        show_banner = bool(signature.get("include_banner", True)) and bool(banner_src)
+
+        sig_text_lines = [line for line in (sig_name, sig_title, sig_phone, sig_extra) if line]
+        if sig_text_lines:
+            plain_sections.append("\n".join(sig_text_lines))
+        if show_banner and banner_alt:
+            plain_sections.append(f"[{banner_alt}]")
+
+        html_lines = []
+        if sig_name:
+            html_lines.append(f'<strong style="font-weight:700;color:#182439;">{html.escape(sig_name)}</strong>')
+        for line in (sig_title, sig_phone, sig_extra):
+            if line:
+                html_lines.append(html.escape(line))
+        if html_lines:
+            sig_html += (
+                '<p style="margin:18px 0 10px 0;color:#182439;font-family:Arial,Helvetica,sans-serif;'
+                f'font-size:14.5px;line-height:1.45;">{"<br>".join(html_lines)}</p>'
+            )
+        if show_banner:
+            sig_html += (
+                '<p style="margin:0 0 14px 0;">'
+                f'<img src="{html.escape(banner_src, quote=True)}" '
+                f'alt="{html.escape(banner_alt, quote=True)}" '
+                'style="display:block;width:100%;max-width:600px;height:auto;border:0;border-radius:6px;">'
+                "</p>"
+            )
+
+    footer_html = ""
+    if promotional:
+        mailing_addr = (signature.get("mailing_address") or "").strip() or "[GD Enhance mailing address]"
+        unsub_href = (unsubscribe_url or "").strip() or "#unsubscribe"
+        plain_footer = (
+            f"Promotional email from GD Enhance\n"
+            f"{mailing_addr}\n"
+            f"Link or reply\n"
+            f"To stop receiving marketing emails from GD Enhance, unsubscribe here"
+            + (f" ({unsubscribe_url})" if unsubscribe_url else "")
+            + " or reply to this email."
+        )
+        plain_sections.append(plain_footer)
+        footer_html = (
+            '<div style="margin-top:18px;padding-top:12px;border-top:1px solid #e5e7eb;'
+            'font-family:Arial,Helvetica,sans-serif;font-size:11.5px;line-height:1.45;color:#526071;">'
+            '<p style="margin:0 0 6px 0;font-size:11.5px;color:#526071;">'
+            f'Promotional email from GD Enhance<br>{html.escape(mailing_addr)}'
+            "</p>"
+            '<p style="margin:0;font-size:11.5px;color:#526071;">'
+            '<strong style="font-weight:700;color:#182439;">Link or reply</strong><br>'
+            'To stop receiving marketing emails from GD Enhance, '
+            f'<a href="{html.escape(unsub_href, quote=True)}" style="color:#1746a2;text-decoration:underline;">unsubscribe here</a> '
+            "or reply to this email."
+            "</p>"
+            "</div>"
+        )
+
+    full_plain = "\n\n".join(s for s in plain_sections if s)
+    full_html = (
+        '<div style="font-family:Arial,Helvetica,sans-serif;color:#182439;font-size:14.5px;line-height:1.5;max-width:640px;">'
+        + "".join(body_html_parts)
+        + sig_html
+        + footer_html
+        + "</div>"
+    )
+    return full_plain, full_html
+
+
 class MailboxManager:
-    """Manages direct SMTP/IMAP credentials (DB + env fallback), sending, and IMAP sync."""
+    """Manages direct SMTP/IMAP credentials (DB + env fallback), signature/banner, sending, and IMAP sync."""
 
     def __init__(self, desk):
         self.desk = desk
@@ -141,10 +313,146 @@ class MailboxManager:
         self._sync_lock = threading.Lock()
         self._state_lock = threading.Lock()
         self._cache = None
+        self._sig_cache = None
 
     def invalidate(self):
         with self._state_lock:
             self._cache = None
+
+    def invalidate_signature(self):
+        with self._state_lock:
+            self._sig_cache = None
+
+    # ---- Signature & Banner ----
+
+    def signature(self):
+        """Return safe JSON-serializable signature settings (without raw binary blob)."""
+        with self._state_lock:
+            if self._sig_cache is not None:
+                return dict(self._sig_cache)
+        row = None
+        try:
+            with self.desk.db() as db:
+                row = db.execute(
+                    """SELECT name, title, phone, extra_line, mailing_address, banner_alt,
+                              banner_mime, (banner_data IS NOT NULL AND length(banner_data) > 0) AS custom_banner,
+                              include_banner, include_in_inbox, include_in_campaigns, updated
+                       FROM signature_config WHERE id=1"""
+                ).fetchone()
+        except Exception:
+            row = None
+        env_address = (self.s.address or "").strip()
+        if row:
+            sig = {
+                "name": row["name"],
+                "title": row["title"],
+                "phone": row["phone"],
+                "extra_line": row["extra_line"],
+                "mailing_address": row["mailing_address"] or env_address or DEFAULT_SIGNATURE["mailing_address"],
+                "banner_alt": row["banner_alt"] or DEFAULT_SIGNATURE["banner_alt"],
+                "custom_banner": bool(row["custom_banner"]),
+                "include_banner": bool(row["include_banner"]),
+                "include_in_inbox": bool(row["include_in_inbox"]),
+                "include_in_campaigns": bool(row["include_in_campaigns"]),
+                "updated": int(row["updated"] or 0),
+                "banner_url": f"/api/signature/banner?v={int(row['updated'] or 1)}",
+            }
+        else:
+            sig = {
+                **DEFAULT_SIGNATURE,
+                "mailing_address": env_address or DEFAULT_SIGNATURE["mailing_address"],
+                "custom_banner": False,
+                "updated": 1,
+                "banner_url": "/api/signature/banner?v=1",
+            }
+        with self._state_lock:
+            self._sig_cache = dict(sig)
+        return sig
+
+    def banner_asset(self):
+        """Return (bytes, mime_type, filename) for the active banner image."""
+        try:
+            with self.desk.db() as db:
+                row = db.execute("SELECT banner_mime, banner_data FROM signature_config WHERE id=1").fetchone()
+            if row and row["banner_data"] and row["banner_mime"]:
+                mime = row["banner_mime"].lower()
+                _, _, fname = ALLOWED_IMAGE_MIMES.get(mime, ("image", "jpeg", "gd-enhance-banner.jpg"))
+                return bytes(row["banner_data"]), mime, fname
+        except Exception:
+            pass
+        if DEFAULT_BANNER_PATH.exists():
+            return DEFAULT_BANNER_PATH.read_bytes(), "image/jpeg", "gd-enhance-banner.jpg"
+        return b"", "image/jpeg", "gd-enhance-banner.jpg"
+
+    def save_signature(self, data, field_validator, invalid_cls):
+        if not isinstance(data, dict):
+            raise invalid_cls("Enter valid signature details.")
+        current = self.signature()
+        name = field_validator({"name": current["name"], **data}, "name", 120, False)
+        title = field_validator({"title": current["title"], **data}, "title", 140, False)
+        phone = field_validator({"phone": current["phone"], **data}, "phone", 60, False)
+        extra_line = field_validator({"extra_line": current["extra_line"], **data}, "extra_line", 160, False)
+        mailing_address = field_validator({"mailing_address": current["mailing_address"], **data}, "mailing_address", 240, False)
+        banner_alt = field_validator({"banner_alt": current["banner_alt"], **data}, "banner_alt", 260, False)
+        include_banner = bool(data.get("include_banner", current["include_banner"]))
+        include_in_inbox = bool(data.get("include_in_inbox", current["include_in_inbox"]))
+        include_in_campaigns = bool(data.get("include_in_campaigns", current["include_in_campaigns"]))
+
+        reset_banner = data.get("reset_banner") is True
+        banner_data_url = data.get("banner_data_url")
+        new_mime, new_bytes = None, None
+        if isinstance(banner_data_url, str) and banner_data_url.strip():
+            match = re.match(r"^data:(image/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$", banner_data_url.strip())
+            if not match:
+                raise invalid_cls("Upload a valid PNG, JPG, WEBP, or GIF banner image.")
+            mime = match.group(1).lower()
+            if mime not in ALLOWED_IMAGE_MIMES:
+                raise invalid_cls("Banner image must be PNG, JPG, WEBP, or GIF.")
+            try:
+                raw = base64.b64decode(match.group(2), validate=True)
+            except Exception as exc:
+                raise invalid_cls("Could not decode the uploaded banner image.") from exc
+            if not raw or len(raw) > 4_000_000:
+                raise invalid_cls("Banner image must be smaller than 4 MB.")
+            new_mime, new_bytes = mime, raw
+
+        stamp = int(time.time())
+        with self.desk.db(True) as db:
+            existing = db.execute("SELECT banner_mime, banner_data FROM signature_config WHERE id=1").fetchone()
+            keep_mime = "" if reset_banner else (new_mime if new_mime is not None else (existing["banner_mime"] if existing else ""))
+            keep_bytes = None if reset_banner else (new_bytes if new_bytes is not None else (existing["banner_data"] if existing else None))
+            db.execute(
+                """INSERT INTO signature_config(
+                       id, name, title, phone, extra_line, mailing_address, banner_alt,
+                       banner_mime, banner_data, include_banner, include_in_inbox, include_in_campaigns, updated
+                   ) VALUES (1,?,?,?,?,?,?,?,?,?,?,?,?)
+                   ON CONFLICT(id) DO UPDATE SET
+                     name=excluded.name, title=excluded.title, phone=excluded.phone,
+                     extra_line=excluded.extra_line, mailing_address=excluded.mailing_address,
+                     banner_alt=excluded.banner_alt, banner_mime=excluded.banner_mime,
+                     banner_data=excluded.banner_data, include_banner=excluded.include_banner,
+                     include_in_inbox=excluded.include_in_inbox, include_in_campaigns=excluded.include_in_campaigns,
+                     updated=excluded.updated""",
+                (name, title, phone, extra_line, mailing_address, banner_alt,
+                 keep_mime, keep_bytes, int(include_banner), int(include_in_inbox), int(include_in_campaigns), stamp),
+            )
+        self.invalidate_signature()
+        return {"signature": self.signature()}
+
+    def render_email(self, body_text, *, is_campaign=False, unsubscribe_url="", for_browser=False):
+        sig = self.signature()
+        include_sig = sig["include_in_campaigns"] if is_campaign else sig["include_in_inbox"]
+        banner_src = sig["banner_url"] if for_browser else f"cid:{BANNER_CID}"
+        return format_email_document(
+            body_text,
+            sig,
+            include_signature=include_sig,
+            promotional=is_campaign,
+            unsubscribe_url=unsubscribe_url,
+            banner_src=banner_src,
+        )
+
+    # ---- SMTP / IMAP Credentials ----
 
     def _load_creds(self):
         with self._state_lock:
@@ -352,7 +660,7 @@ class MailboxManager:
         self.invalidate()
         sync_result = {"synced": 0, "error": ""}
         if self.s.live:
-            sync_result = self.sync_inbox(limit=40)
+            sync_result = self.sync_inbox(limit=40, refresh_html=True)
         return {
             "status": self.status(),
             "test": check,
@@ -397,7 +705,6 @@ class MailboxManager:
         if not creds["enabled"]:
             raise MailboxError("Email mailbox is not connected. Enter your PrivateEmail password in Inbox.", "pause")
         sender_email = (from_email or creds["email"]).strip()
-        # PrivateEmail requires envelope/From address to match the authenticated mailbox.
         if "privateemail" in creds["smtp_host"].lower() and sender_email.lower() != creds["email"].lower():
             sender_email = creds["email"]
         display = _clean_line(from_name if from_name is not None else creds["from_name"], 80)
@@ -424,6 +731,19 @@ class MailboxManager:
         msg.set_content(text_body or "", charset="utf-8")
         if html_body:
             msg.add_alternative(html_body, subtype="html", charset="utf-8")
+            if f"cid:{BANNER_CID}" in html_body:
+                banner_bytes, banner_mime, banner_fname = self.banner_asset()
+                if banner_bytes:
+                    maintype, subtype, _ = ALLOWED_IMAGE_MIMES.get(banner_mime, ("image", "jpeg", banner_fname))
+                    html_part = msg.get_payload()[-1]
+                    html_part.add_related(
+                        banner_bytes,
+                        maintype=maintype,
+                        subtype=subtype,
+                        cid=f"<{BANNER_CID}>",
+                        filename=banner_fname,
+                        disposition="inline",
+                    )
 
         try:
             with self._open_smtp(creds, timeout=20) as conn:
@@ -441,7 +761,7 @@ class MailboxManager:
         except (OSError, smtplib.SMTPException) as exc:
             raise MailboxError("Could not reach the mail server. Will retry.", "retry") from exc
 
-    def sync_inbox(self, limit=50):
+    def sync_inbox(self, limit=50, refresh_html=False):
         creds = self._load_creds()
         if not self.s.live:
             return {"synced": 0, "error": "", "demo": True}
@@ -451,15 +771,22 @@ class MailboxManager:
             return {"synced": 0, "error": "", "busy": True}
         account = creds["email"]
         synced = 0
+        updated_html = 0
         try:
             with self.desk.db() as db:
                 row = db.execute(
                     "SELECT uidvalidity, last_uid, synced_count FROM mailbox_sync WHERE account=?",
                     (account,),
                 ).fetchone()
+                missing_html = bool(
+                    db.execute(
+                        "SELECT 1 FROM messages WHERE source_id LIKE 'imap:%' AND body_html='' LIMIT 1"
+                    ).fetchone()
+                )
             prev_validity = int(row["uidvalidity"]) if row else 0
             last_uid = int(row["last_uid"]) if row else 0
             total_synced = int(row["synced_count"]) if row else 0
+            do_backfill = refresh_html or missing_html
 
             conn = self._open_imap(creds, timeout=20)
             try:
@@ -473,7 +800,7 @@ class MailboxManager:
                     if raw_val.isdigit():
                         uidvalidity = int(raw_val)
 
-                if prev_validity and uidvalidity == prev_validity and last_uid > 0:
+                if prev_validity and uidvalidity == prev_validity and last_uid > 0 and not do_backfill:
                     typ, data = conn.uid("SEARCH", None, f"UID {last_uid + 1}:*")
                     raw_ids = data[0].split() if typ == "OK" and data and data[0] else []
                     uids = [int(x) for x in raw_ids if x.isdigit() and int(x) > last_uid]
@@ -482,7 +809,8 @@ class MailboxManager:
                     raw_ids = data[0].split() if typ == "OK" and data and data[0] else []
                     all_uids = [int(x) for x in raw_ids if x.isdigit()]
                     uids = all_uids[-limit:] if len(all_uids) > limit else all_uids
-                    last_uid = all_uids[-limit - 1] if len(all_uids) > limit else 0
+                    if not (prev_validity and uidvalidity == prev_validity and last_uid > 0):
+                        last_uid = all_uids[-limit - 1] if len(all_uids) > limit else 0
 
                 highest_uid = last_uid
                 for uid in uids:
@@ -511,7 +839,7 @@ class MailboxManager:
                     subject = _decode_header_value(parsed.get("Subject", ""))[:180]
                     msg_id_header = _clean_line(parsed.get("Message-ID", ""), 180)
                     source_id = f"imap:{uidvalidity}:{uid}" if not msg_id_header else "imap:" + msg_id_header[:160]
-                    body = _extract_body(parsed)
+                    body, body_html = _extract_message_parts(parsed)
                     if not body:
                         body = f"(No text content — Subject: {subject})" if subject else "(Empty email)"
                     received_ts = _parse_date_ts(parsed.get("Date"))
@@ -528,10 +856,19 @@ class MailboxManager:
                         "email", sender_email, body, source_id,
                         automated=automated, subject=subject,
                         sender_name=sender_name, received_at=received_ts,
-                        message_id_header=msg_id_header,
+                        message_id_header=msg_id_header, body_html=body_html,
                     )
                     if inserted:
                         synced += 1
+                    elif body_html:
+                        # Upgrade an earlier plain-text-only synced message to rich HTML.
+                        with self.desk.db(True) as db:
+                            cur = db.execute(
+                                "UPDATE messages SET body_html=?, subject=CASE WHEN subject='' THEN ? ELSE subject END WHERE source_id=? AND body_html=''",
+                                (body_html, subject, source_id),
+                            )
+                            if cur.rowcount:
+                                updated_html += 1
             finally:
                 try:
                     conn.logout()
@@ -552,7 +889,7 @@ class MailboxManager:
                          synced_count=excluded.synced_count""",
                     (account, uidvalidity, highest_uid, stamp, "", total_synced),
                 )
-            return {"synced": synced, "error": "", "last_sync": stamp}
+            return {"synced": synced, "updated_html": updated_html, "error": "", "last_sync": stamp}
         except Exception as exc:
             err = str(exc) if isinstance(exc, MailboxError) else f"Inbox sync failed ({type(exc).__name__})."
             stamp = int(time.time())
@@ -627,7 +964,7 @@ class SmtpBulk:
         return self.provision_domain(domain, mail_from)
 
     def send(self, address, subject, body, unsubscribe_url, attempt_id,
-             from_email=None, from_name=None, reply_to=None):
+             from_email=None, from_name=None, reply_to=None, html_body=""):
         if not self.s.live:
             return f"demo-smtp-bulk-{attempt_id}"
         headers = {
@@ -639,6 +976,7 @@ class SmtpBulk:
                 to_addr=address,
                 subject=subject,
                 text_body=body,
+                html_body=html_body,
                 from_email=from_email,
                 from_name=from_name,
                 reply_to=reply_to,

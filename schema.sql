@@ -46,7 +46,8 @@ CREATE TABLE IF NOT EXISTS messages (
     step INTEGER NOT NULL DEFAULT 0,
     niche_slug TEXT NOT NULL DEFAULT '',
     detail TEXT NOT NULL DEFAULT '',
-    email_message_id TEXT NOT NULL DEFAULT ''
+    email_message_id TEXT NOT NULL DEFAULT '',
+    body_html TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS message_queue ON messages(status, due, id);
 CREATE INDEX IF NOT EXISTS message_thread ON messages(contact_id, id DESC);
@@ -464,4 +465,19 @@ CREATE TABLE IF NOT EXISTS mailbox_sync (
     last_sync INTEGER NOT NULL DEFAULT 0,
     last_error TEXT NOT NULL DEFAULT '',
     synced_count INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS signature_config (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    name TEXT NOT NULL DEFAULT 'Mark Saffa',
+    title TEXT NOT NULL DEFAULT 'Co-Founder, GD Enhance',
+    phone TEXT NOT NULL DEFAULT '918.779.8971',
+    extra_line TEXT NOT NULL DEFAULT '',
+    mailing_address TEXT NOT NULL DEFAULT '',
+    banner_alt TEXT NOT NULL DEFAULT 'GD Enhance — 5 billion YouTube views, 20 million Instagram and Facebook views, and 60,000+ leads generated',
+    banner_mime TEXT NOT NULL DEFAULT '',
+    banner_data BLOB,
+    include_banner INTEGER NOT NULL DEFAULT 1,
+    include_in_inbox INTEGER NOT NULL DEFAULT 1,
+    include_in_campaigns INTEGER NOT NULL DEFAULT 1,
+    updated INTEGER NOT NULL DEFAULT 0
 );

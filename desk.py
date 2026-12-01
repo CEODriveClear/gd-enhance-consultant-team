@@ -256,6 +256,16 @@ class Desk:
     def email_is_ready(self):
         return bool(self.s.postmark_ready or self.s.smtp_ready or self.mailbox.ready)
 
+    def unsubscribe_url(self, contact_id):
+        if not contact_id:
+            return ""
+        import hmac as _hmac
+        with self.db(True) as db:
+            db.execute("INSERT OR IGNORE INTO bulk_state(id,unsubscribe_key) VALUES (1,?)", (secrets.token_hex(32),))
+            key_hex = db.execute("SELECT unsubscribe_key FROM bulk_state WHERE id=1").fetchone()[0]
+        sig = _hmac.digest(bytes.fromhex(key_hex), f"unsubscribe:{int(contact_id)}".encode(), "sha256").hex()
+        return f"{self.s.base_url}/unsubscribe/{int(contact_id)}-{sig}"
+
     def migrate(self):
         with self.db(True) as db:
             for table, columns in {
@@ -270,7 +280,8 @@ class Desk:
                              "delivery": "TEXT NOT NULL DEFAULT ''", "delivery_detail": "TEXT NOT NULL DEFAULT ''",
                              "send_attempted": "INTEGER", "clicked": "INTEGER",
                              "unsubscribe": "INTEGER NOT NULL DEFAULT 0", "niche_slug": "TEXT NOT NULL DEFAULT ''",
-                             "email_message_id": "TEXT NOT NULL DEFAULT ''"},
+                             "email_message_id": "TEXT NOT NULL DEFAULT ''",
+                             "body_html": "TEXT NOT NULL DEFAULT ''"},
                 "bulk_runs": {"variant_b": "TEXT NOT NULL DEFAULT '{}'",
                               "sender_domain": "TEXT NOT NULL DEFAULT ''",
                               "from_email": "TEXT NOT NULL DEFAULT ''",
@@ -749,11 +760,12 @@ class Desk:
         )
 
     def receive(self, channel, address, body, source, provider_flag="", automated=False,
-                subject="", sender_name="", received_at=None, message_id_header=""):
+                subject="", sender_name="", received_at=None, message_id_header="", body_html=""):
         stamp = int(received_at) if received_at else now()
         clean_subject = re.sub(r"[\r\n]+", " ", str(subject or "")).strip()[:180]
         clean_name = re.sub(r"[\r\n]+", " ", str(sender_name or "")).strip()[:120]
         clean_msg_id = re.sub(r"[\r\n]+", " ", str(message_id_header or "")).strip()[:180]
+        clean_html = str(body_html or "")[:1_500_000]
         with self.db(True) as db:
             if db.execute("SELECT id FROM messages WHERE source_id=?", (source,)).fetchone():
                 return False
@@ -793,10 +805,10 @@ class Desk:
                        WHERE contact_id=? AND status IN ('pending_ai','classifying')""", (stamp, contact["id"]),
                 )
             db.execute(
-                """INSERT INTO messages(contact_id,campaign_id,kind,subject,body,status,due,created,updated,source_id,detail,variant,unsubscribe,email_message_id)
-                   VALUES (?,?,'inbound',?,?,?,?,?,?,?,?,?,?,?)""",
+                """INSERT INTO messages(contact_id,campaign_id,kind,subject,body,status,due,created,updated,source_id,detail,variant,unsubscribe,email_message_id,body_html)
+                   VALUES (?,?,'inbound',?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (contact["id"], campaign, clean_subject, body, status, stamp, stamp, stamp, source, detail,
-                 last["variant"] if last else "A", stop, clean_msg_id),
+                 last["variant"] if last else "A", stop, clean_msg_id, clean_html),
             )
             return True
 
@@ -955,11 +967,19 @@ class Desk:
                 raise Invalid("Rendered SMS is too long. Shorten the template.")
             return dict(row, body=message, subject="", html_body="")
         use_smtp = bool(getattr(self, "mailbox", None) and self.mailbox.ready)
-        if row["kind"] == "manual" and use_smtp:
-            paragraphs = html.escape(message).replace("\n", "<br>")
-            paragraphs = re.sub(r"https://[^\s<]+|http://127\.0\.0\.1:\d+/[^\s<]+",
-                                lambda m: '<a href="' + m[0] + '">' + m[0] + "</a>", paragraphs)
-            return dict(row, body=message, subject=subject or "Your message", html_body=f"<p>{paragraphs}</p>")
+        if use_smtp or (row["kind"] == "manual" and not self.s.postmark_ready):
+            is_campaign = row["kind"] in ("initial", "followup")
+            unsub_url = ""
+            if is_campaign:
+                if preview:
+                    unsub_url = f"{self.s.base_url}/unsubscribe/preview"
+                elif row.get("contact_id"):
+                    unsub_url = self.unsubscribe_url(row["contact_id"])
+            plain, markup = self.mailbox.render_email(
+                message, is_campaign=is_campaign, unsubscribe_url=unsub_url, for_browser=preview,
+            )
+            return dict(row, raw_body=message, body=plain, subject=subject or "Your message",
+                        html_body=markup, unsubscribe_url=unsub_url)
         disclosure = "Promotional message · " if row["kind"] in ("initial", "followup") else ""
         addr_line = f"\n{self.s.address}" if self.s.address else ""
         plain = f"{message}\n\n{disclosure}{self.s.business}{addr_line}\nTo unsubscribe, reply UNSUBSCRIBE."
@@ -968,9 +988,9 @@ class Desk:
         paragraphs = re.sub(r"https://[^\s<]+|http://127\.0\.0\.1:\d+/[^\s<]+",
                             lambda m: '<a href="' + m[0] + '">' + m[0] + "</a>", paragraphs)
         addr_html = f"<br>{html.escape(self.s.address)}" if self.s.address else ""
-        unsub_html = "<br>To unsubscribe, reply UNSUBSCRIBE." if use_smtp else '<br><a href="{{{ pm:unsubscribe }}}">Unsubscribe</a>'
+        unsub_html = '<br><a href="{{{ pm:unsubscribe }}}">Unsubscribe</a>'
         markup = f"<p>{paragraphs}</p><p>{html.escape(disclosure + self.s.business)}{addr_html}{unsub_html}</p>"
-        return dict(row, body=plain, subject=subject or "Your message", html_body=markup)
+        return dict(row, raw_body=message, body=plain, subject=subject or "Your message", html_body=markup)
 
     def delay_outreach(self, db, row, window, stamp):
         due = self.outreach_time(stamp, window)
@@ -1044,8 +1064,11 @@ class Desk:
                     ).fetchone()
                     if prior_msg and prior_msg["email_message_id"]:
                         outgoing["in_reply_to"] = prior_msg["email_message_id"]
-                db.execute("UPDATE messages SET rendered=?,send_attempted=? WHERE id=?",
-                           (outgoing["body"], now(), row["id"]))
+                stored_html = outgoing.get("html_body") or ""
+                if stored_html and "cid:gd-signature-banner" in stored_html:
+                    stored_html = stored_html.replace("cid:gd-signature-banner", self.mailbox.signature()["banner_url"])
+                db.execute("UPDATE messages SET rendered=?,body_html=?,send_attempted=? WHERE id=?",
+                           (outgoing["body"], stored_html, now(), row["id"]))
             provider_id = self.providers.send(outgoing)
         except (ProviderError, Invalid) as exc:
             status = "unknown" if isinstance(exc, ProviderError) and exc.uncertain else "failed"
@@ -1460,6 +1483,7 @@ class Desk:
             "mode": "live" if self.s.live else "demo", "business": self.s.business,
             "channels": {"sms": not self.s.live or self.s.sms_ready, "email": not self.s.live or self.email_is_ready()},
             "mailbox": self.mailbox.status(),
+            "signature": self.mailbox.signature(),
             "open_tracking": not self.s.live or self.s.track_opens, "click_tracking": self.s.track_clicks,
             "timezone": self.s.timezone.key, "ai_ready": not self.s.live or bool(self.s.openai_key),
             "claude_ready": not self.s.live or bool(self.s.anthropic_key), "payments_ready": self.s.payments_ready,
@@ -1474,7 +1498,7 @@ class Desk:
             if c is None:
                 raise Invalid("Contact was not found.")
             values = db.execute(
-                """SELECT id,kind,COALESCE(rendered,body) AS body,subject,status,detail,delivery,delivery_detail,created,opened
+                """SELECT id,kind,COALESCE(rendered,body) AS body,body_html,subject,status,detail,delivery,delivery_detail,created,opened
                    FROM messages WHERE contact_id=? ORDER BY id DESC LIMIT 100""", (contact_id,),
             ).fetchall()
         return {"contact": dict(c), "messages": [dict(row) for row in reversed(values)]}
