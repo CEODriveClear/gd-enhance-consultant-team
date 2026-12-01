@@ -21,6 +21,8 @@ from discovery import DiscoveryError, discover, target
 from desk import Desk, Invalid, ROOT, address_for, field, load_settings, number, now, read_date
 from lead_finder import LeadFinder
 from offers import DEMO_OFFER
+from people_search.service import PeopleSearch
+from people_search.providers import ProviderError
 from providers import Providers, basic, twilio_signature
 
 STATIC = {
@@ -272,6 +274,14 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/login" and not post:
                 self.output(303, b"", "text/plain", {"Location": "/"})
                 return
+            if path.startswith("/api/leadfinder/"):
+                if post and (self.headers.get("X-GD-Request") != "1" or
+                             self.headers.get("Sec-Fetch-Site") == "cross-site"):
+                    raise Rejected(403, "Open the dashboard to perform this action.")
+                data = self.read_json(64_000) if post else None
+                query = parse_qs(urlsplit(self.path).query, max_num_fields=10)
+                self.output(200, self.server.people_search.route(self.command, path, query, data))
+                return
             if not post:
                 if path in STATIC:
                     self.asset(path)
@@ -322,6 +332,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.admin_action(path, self.read_json())
         except Rejected as exc:
             self.output(exc.status, {"error": str(exc)})
+        except ProviderError as exc:
+            headers = {"Retry-After": str(exc.retry_after)} if exc.retry_after is not None else None
+            self.output(exc.status, {"error": str(exc), **(exc.detail or {})}, extra=headers)
         except (ValueError, UnicodeError) as exc:
             message = str(exc) if isinstance(exc, (DiscoveryError, Invalid)) else "Request data is invalid."
             self.output(400, {"error": message})
@@ -702,6 +715,7 @@ def main():
         server.desk = desk
         server.campaigns = Campaigns(desk)
         server.leads = LeadFinder(desk)
+        server.people_search = PeopleSearch(desk)
         server.leads.recover()
         server.admin_sessions = AdminSessions()
         server.discovery_limit = threading.BoundedSemaphore(1)

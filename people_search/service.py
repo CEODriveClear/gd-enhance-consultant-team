@@ -1,0 +1,67 @@
+"""Service entry points shared by the HTTP handler and worker."""
+import json
+import os
+import threading
+import time
+from collections import OrderedDict
+
+from .assist import PlacesResolver
+from .filters import FIELDS, OPTIONS, TAXONOMY, normalize_state, to_search_filters
+from .providers import InstantlyProvider, MockProvider, ProviderError, QUALITY
+
+
+class PeopleSearch:
+    def __init__(self, desk, provider=None, places=None):
+        self.desk = desk
+        self.provider = provider if provider is not None else (
+            InstantlyProvider(os.environ.get("INSTANTLY_API_KEY", ""))
+            if os.environ.get("LEADFINDER_PROVIDER") == "instantly" else MockProvider()
+        )
+        self.places = places or PlacesResolver(os.environ.get("GOOGLE_PLACES_API_KEY", ""))
+        self.cache = OrderedDict()
+        self.lock = threading.Lock()
+
+    def options(self, state):
+        return {api: True for key, api in OPTIONS.items() if state.get(key)}
+
+    def preview(self, data):
+        state = normalize_state(data.get("state", {}))
+        filters, options = to_search_filters(state), self.options(state)
+        key = json.dumps([filters, options], sort_keys=True)
+        with self.lock:
+            cached = self.cache.get(key)
+            if cached and cached[0] > time.monotonic():
+                self.cache.move_to_end(key)
+                return cached[1]
+        result = {"state": state, **self.provider.preview(filters, options)}
+        result["label"] = "Over 1,000,000" if result["capped"] else f"{result['total']:,}"
+        with self.lock:
+            self.cache[key] = (time.monotonic() + 60, result)
+            self.cache.move_to_end(key)
+            if len(self.cache) > 64:
+                self.cache.popitem(last=False)
+        return result
+
+    def route(self, method, path, query, data=None):
+        if method == "GET":
+            if path == "/api/leadfinder/taxonomy":
+                return {"taxonomy": TAXONOMY, "fields": FIELDS, "options": OPTIONS,
+                        "capabilities": self.provider.capabilities()}
+            if path == "/api/leadfinder/places":
+                return {"places": self.places.suggest(query.get("q", [""])[0])}
+        if method == "POST":
+            if path == "/api/leadfinder/preview":
+                return self.preview(data)
+            if path == "/api/leadfinder/quality-counts":
+                if not self.provider.capabilities()["quality"]:
+                    raise ProviderError(400, "Lead quality counts are unavailable for this provider.")
+                state = normalize_state(data.get("state", {}))
+                options = self.options(state)
+                filters = to_search_filters(state)
+                options = {key: value for key, value in options.items() if key not in QUALITY}
+                total = self.provider.count(filters, options)
+                counts = {key: {"matching": self.provider.count(filters, {**options, key: True})}
+                          for key in QUALITY}
+                counts["skip_overcontacted"]["removed"] = total - counts["skip_overcontacted"]["matching"]
+                return {"total": total, **counts}
+        raise ProviderError(404, "People Search action not found.")

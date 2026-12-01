@@ -38,3 +38,54 @@ class FilterTests(unittest.TestCase):
                       {"businessType": {"exclude": ["unknown"]}}):
             with self.subTest(state=state), self.assertRaises(ValueError):
                 to_search_filters(state)
+
+
+class PreviewTests(unittest.TestCase):
+    def test_preview_route_redacts_contacts_caches_and_caps(self):
+        from unittest.mock import Mock
+        from people_search.service import PeopleSearch
+        from people_search.providers import InstantlyProvider
+
+        transport = Mock(return_value={"number_of_leads": 1_000_000, "number_of_redacted_results": 1,
+            "leads": [{"fullName": "Hidden name", "email": "private@example.com",
+                       "phone": "555", "identityHidden": True}] +
+                     [{"fullName": f"Person {i}"} for i in range(55)]})
+        app = PeopleSearch(None, InstantlyProvider("stub-key", transport))
+        result = app.route("POST", "/api/leadfinder/preview", {}, {"state": {"title": {"include": {"VP": True}}}})
+        self.assertEqual(result["label"], "Over 1,000,000")
+        self.assertEqual(len(result["leads"]), 50)
+        self.assertEqual(result["leads"][0]["fullName"], "")
+        self.assertNotIn("private@", str(result))
+        self.assertNotIn("phone", result["leads"][0])
+        app.preview(result)
+        transport.assert_called_once_with(
+            "https://api.instantly.ai/api/v2/supersearch-enrichment/preview-leads-from-supersearch",
+            {"Authorization": "Bearer stub-key"}, {"search_filters": {"title": {"include": ["VP"]}},
+                                                  "skip_owned_leads": False, "show_one_lead_per_company": False})
+
+    def test_mock_and_places(self):
+        from people_search.providers import MockProvider
+        from people_search.assist import PlacesResolver
+        from people_search.service import PeopleSearch
+
+        app = PeopleSearch(None, MockProvider(), PlacesResolver())
+        places = app.route("GET", "/api/leadfinder/places", {"q": ["texas"]})
+        self.assertIn("Texas", places["places"][0]["state"])
+        state = {"industry": {"include": {"Software & Internet": True}},
+                 "location": {"include": {"Texas": places["places"][0]}}}
+        result = app.preview({"state": state})
+        self.assertEqual(result["total"], 50)
+        self.assertTrue(all(row["jobTitle"] == "Marketing Director" for row in result["leads"]))
+
+    def test_provider_respects_retry_after(self):
+        from unittest.mock import Mock
+        from people_search.providers import InstantlyProvider, ProviderError
+
+        transport = Mock(side_effect=ProviderError(429, "Wait.", 20))
+        provider = InstantlyProvider("stub", transport)
+        for _ in range(2):
+            with self.assertRaises(ProviderError) as error:
+                provider.count({}, {})
+            self.assertEqual(error.exception.status, 429)
+            self.assertGreater(error.exception.retry_after, 0)
+        transport.assert_called_once()
