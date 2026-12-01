@@ -271,3 +271,15 @@ CREATE TABLE IF NOT EXISTS credit_ledger (
     balance_after INTEGER NOT NULL CHECK (balance_after >= 0),
     created INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS leadfinder_owned (
+    mode TEXT NOT NULL,
+    provider_id TEXT NOT NULL,
+    prospect_id INTEGER NOT NULL REFERENCES prospects(id),
+    provider_results TEXT NOT NULL DEFAULT '[]',
+    PRIMARY KEY(mode, provider_id)
+);
+CREATE INDEX IF NOT EXISTS leadfinder_owned_prospect ON leadfinder_owned(prospect_id);
+CREATE INDEX IF NOT EXISTS leadfinder_linkedin ON prospect_profiles(
+    lower(rtrim(replace(replace(replace(linkedin,'https://',''),'http://',''),'www.',''),'/'))
+) WHERE linkedin != '';

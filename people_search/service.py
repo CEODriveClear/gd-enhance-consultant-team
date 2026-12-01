@@ -23,6 +23,9 @@ class PeopleSearch:
         self.cache = OrderedDict()
         self.lock = threading.Lock()
 
+    def owned(self, db):
+        return {row[0] for row in db.execute("SELECT provider_id FROM leadfinder_owned WHERE mode='mock'")}
+
     def options(self, state):
         return {api: True for key, api in OPTIONS.items() if state.get(key)}
 
@@ -30,6 +33,11 @@ class PeopleSearch:
         state = normalize_state(data.get("state", {}))
         filters, options = to_search_filters(state), self.options(state)
         key = json.dumps([filters, options], sort_keys=True)
+        if self.desk and self.provider.capabilities()["mode"] == "mock":
+            with self.desk.db() as db:
+                owned = self.owned(db)
+            options["owned"] = owned
+            key += "|" + ",".join(sorted(owned))
         with self.lock:
             cached = self.cache.get(key)
             if cached and cached[0] > time.monotonic():
@@ -48,6 +56,10 @@ class PeopleSearch:
         if method == "GET":
             if path == "/api/credits":
                 return self.jobs.balance()
+            if path == "/api/leadfinder/jobs":
+                return self.jobs.recent()
+            if path.startswith("/api/leadfinder/jobs/"):
+                return self.jobs.report(path.rsplit("/", 1)[-1])
             if path == "/api/leadfinder/taxonomy":
                 return {"taxonomy": TAXONOMY, "fields": FIELDS, "options": OPTIONS,
                         "capabilities": self.provider.capabilities()}
@@ -57,6 +69,8 @@ class PeopleSearch:
             if path == "/api/leadfinder/places":
                 return {"places": self.places.suggest(query.get("q", [""])[0])}
         if method == "POST":
+            if path == "/api/leadfinder/convert":
+                return self.jobs.enqueue(data)
             if path == "/api/leadfinder/credits/top-up":
                 return self.jobs.top_up(data)
             if path == "/api/leadfinder/estimate":

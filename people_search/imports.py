@@ -4,11 +4,15 @@ Credit amounts are represented in quarter-credit units in SQLite.
 """
 import json
 import re
+from urllib.parse import urlsplit
 import time
 import uuid
 
 from .filters import integer, normalize_state, search_title, to_search_filters
-from .providers import ProviderError
+from geography import locate_record
+from lead_finder import valid_address
+
+from .providers import DEFAULT_FLOW, ProviderError
 
 
 EMAIL_ESTIMATE = 6
@@ -93,6 +97,7 @@ class ImportJobs:
         request = {"filters": to_search_filters(state), "options": self.service.options(state),
                    "selected": selected, "count": quote["count"], "email": email, "profile": profile,
                    "list_id": list_id, "name": name.strip(), "destination": destination}
+        request["flow"] = list(DEFAULT_FLOW)
         return request, quote
 
     def enqueue(self, data):
@@ -104,17 +109,199 @@ class ImportJobs:
             existing = db.execute("SELECT * FROM lead_import_jobs WHERE request_key=?", (key,)).fetchone()
             if existing:
                 return self.serialize(existing)
+            if request["selected"]:
+                options = {**request["options"], "owned": self.service.owned(db)}
+                preview = self.service.provider.preview(request["filters"], options)
+                if not set(request["selected"]).issubset(row["id"] for row in preview["leads"]):
+                    raise ValueError("Select profiles from the current preview.")
             if request["list_id"] and not db.execute("SELECT 1 FROM lists WHERE id=?",
                                                       (request["list_id"],)).fetchone():
                 raise ValueError("Choose an existing customer list.")
             reserve = quote["reserve_units"] if self.mode == "mock" else 0
             job_id, timestamp = uuid.uuid4().hex, int(time.time())
+            if self.mode == "mock" and request["options"].get("skip_owned_leads"):
+                request["owned_at_start"] = sorted(self.service.owned(db))
+            request["remote_name"] = f"{request['name'][:75]} ({job_id[:8]})"
+            request["job_id"] = job_id
             db.execute("""INSERT INTO lead_import_jobs(id,request_key,mode,request_json,status,reserved_units,created,updated)
                           VALUES(?,?,?,?,'queued',?,?,?)""",
                        (job_id, key, self.mode, json.dumps(request), reserve, timestamp, timestamp))
             if reserve:
                 add_entry(db, "reserve", reserve, -reserve, job_id)
             return self.serialize(db.execute("SELECT * FROM lead_import_jobs WHERE id=?", (job_id,)).fetchone())
+
+    def report(self, job_id):
+        with self.desk.db() as db:
+            row = db.execute("SELECT * FROM lead_import_jobs WHERE id=?", (job_id,)).fetchone()
+            if not row:
+                raise ProviderError(404, "Import not found.")
+            return self.serialize(row)
+
+    def recent(self):
+        with self.desk.db() as db:
+            return {"jobs": [self.serialize(row) for row in db.execute(
+                "SELECT * FROM lead_import_jobs WHERE mode=? ORDER BY created DESC, rowid DESC LIMIT 12",
+                (self.mode,))]}
+
+    def recover(self):
+        with self.desk.db(True) as db:
+            db.execute("UPDATE lead_import_jobs SET status='queued',next_check=0 WHERE status='starting' AND mode='mock'")
+            db.execute("""UPDATE lead_import_jobs SET status='review',error=?
+                          WHERE status='starting' AND mode='instantly'""",
+                       ("Check the provider before retrying. Its import may have been accepted.",))
+
+    def step(self):
+        timestamp = int(time.time())
+        with self.desk.db(True) as db:
+            job = db.execute("""SELECT * FROM lead_import_jobs WHERE mode=? AND status IN ('queued','running')
+                                AND next_check<=? ORDER BY next_check,created LIMIT 1""",
+                             (self.mode, timestamp)).fetchone()
+            if not job:
+                return False
+            starting = job["status"] == "queued"
+            db.execute("UPDATE lead_import_jobs SET status=?,next_check=? WHERE id=?",
+                       ("starting" if starting else "running", timestamp + 60, job["id"]))
+
+        request = json.loads(job["request_json"])
+        try:
+            if starting:
+                provider_job = self.service.provider.start_import(request)
+                with self.desk.db(True) as db:
+                    db.execute("""UPDATE lead_import_jobs SET provider_json=?,status='running',next_check=?,updated=?
+                                  WHERE id=?""", (json.dumps(provider_job), timestamp, timestamp, job["id"]))
+            else:
+                provider_job = json.loads(job["provider_json"])
+                if self.mode == "mock":
+                    with self.desk.db() as db:
+                        owned = self.service.owned(db)
+                    request["options"] = {**request["options"], "owned": owned}
+                    # Keep pagination stable as this job adds its own discoveries.
+                    if request["options"].get("skip_owned_leads"):
+                        request["options"]["owned"] = request.get("owned_at_start", [])
+                status = self.service.provider.get_import_status({**provider_job, "checked": job["checked"]}, request)
+                self.advance(job, request, provider_job, status)
+        except ProviderError as error:
+            with self.desk.db(True) as db:
+                if error.retry_after is not None:
+                    db.execute("UPDATE lead_import_jobs SET status=?,next_check=? WHERE id=?",
+                               (job["status"], int(time.time()) + max(1, error.retry_after), job["id"]))
+                else:
+                    ambiguous = self.mode == "instantly" and starting and error.status >= 500 and error.status != 503
+                    self.finish(db, job, job["charged_units"], "review" if ambiguous else "failed",
+                                "Check the provider before retrying this import." if ambiguous else str(error))
+        except Exception:
+            if starting and self.mode == "instantly":
+                with self.desk.db(True) as db:
+                    self.finish(db, job, 0, "review", "Check the provider before retrying this import.")
+            elif self.mode == "mock":
+                with self.desk.db(True) as db:
+                    self.finish(db, job, job["charged_units"], "failed", "The import could not be completed.")
+                raise
+            else:
+                # Poll and CRM writes are repeatable after a transient failure.
+                raise
+        return True
+
+    def advance(self, job, request, provider_job, status):
+        timestamp = int(time.time())
+        with self.desk.db(True) as db:
+            if status["status"] == "failed":
+                self.finish(db, job, job["charged_units"], "failed", status["error"])
+                return
+            if status["status"] == "running":
+                progress = max(0, min(99, int(status.get("progress") or 0)))
+                db.execute("UPDATE lead_import_jobs SET progress=?,next_check=?,updated=? WHERE id=?",
+                           (progress, timestamp + 5, timestamp, job["id"]))
+                return
+            list_id, draft_id = self.destination(db, job, request)
+            saved, checked, charged = job["saved"], job["checked"], job["charged_units"]
+            for row in status["rows"][:request["count"] - checked]:
+                checked += 1
+                prospect, units = self.save_row(db, list_id, request, row)
+                if prospect:
+                    saved += 1
+                if units:
+                    charged += units
+                    add_entry(db, "charge", units, 0, job["id"])
+            cursor = status.get("cursor")
+            if cursor and cursor == provider_job.get("cursor"):
+                raise ProviderError(502, "The provider returned the same page twice.")
+            progress = min(99, int(100 * checked / request["count"]))
+            db.execute("""UPDATE lead_import_jobs SET list_id=?,draft_id=?,saved=?,checked=?,charged_units=?,
+                          provider_json=?,progress=?,next_check=?,updated=? WHERE id=?""",
+                       (list_id, draft_id, saved, checked, charged, json.dumps({**provider_job, "cursor": cursor}),
+                        progress, timestamp, timestamp, job["id"]))
+            if not cursor or checked >= request["count"]:
+                self.finish(db, job, charged, "complete")
+
+    def destination(self, db, job, request):
+        if job["list_id"]:
+            return job["list_id"], job["draft_id"]
+        list_id = request["list_id"]
+        if not list_id:
+            list_name = request["name"]
+            db.execute("INSERT OR IGNORE INTO lists(name) VALUES (?)", (list_name,))
+            list_id = db.execute("SELECT id FROM lists WHERE name=?", (list_name,)).fetchone()[0]
+        draft_id = None
+        if request["destination"] == "campaign":
+            payload = {"name": request["name"], "channel": "email", "list_id": list_id}
+            draft_id = db.execute("INSERT INTO campaign_drafts(request_id,payload,updated) VALUES (?,?,?)",
+                                  ("leadfinder-" + job["id"], json.dumps(payload), int(time.time()))).lastrowid
+        return list_id, draft_id
+
+    def save_row(self, db, list_id, request, row):
+        provider_id = str(row.get("id") or "")[:150]
+        email = valid_address("email", row.get("email"))
+        if not provider_id or (request["email"] and not email):
+            return None, 0
+        linkedin = linkedin_key(row.get("linkedIn"))
+        channels = db.execute("""SELECT c.id, c.suppressed, pc.prospect_id FROM contacts c
+                        LEFT JOIN prospect_channels pc ON c.id=pc.contact_id
+                        WHERE c.channel='email' AND c.address=?""", (email,)).fetchone() if email else None
+        if channels and channels["suppressed"]:
+            return None, 0
+        match = db.execute("SELECT prospect_id FROM leadfinder_owned WHERE mode=? AND provider_id=?",
+                           (self.mode, provider_id)).fetchone()
+        known = match
+        if not match and linkedin:
+            match = db.execute("""SELECT prospect_id FROM prospect_profiles WHERE linkedin != ''
+                AND lower(rtrim(replace(replace(replace(linkedin,'https://',''),'http://',''),'www.',''),'/'))=?
+                LIMIT 1""", (linkedin,)).fetchone()
+        prospect = match["prospect_id"] if match else channels["prospect_id"] if channels else None
+        if channels and channels["prospect_id"] and prospect != channels["prospect_id"]:
+            return None, 0
+        contact_name = clean_text(row.get("fullName"), 200)
+        company = clean_text(row.get("companyName"), 200)
+        if not prospect:
+            prospect = db.execute("INSERT INTO prospects(name,company,created) VALUES (?,?,?)",
+                                  (contact_name, company, int(time.time()))).lastrowid
+        location = clean_text(row.get("location"), 200)
+        place = locate_record(location=location)
+        profile = row.get("profile") or {}
+        db.execute("""INSERT OR IGNORE INTO prospect_profiles
+            (prospect_id,location,city,region,country,title,linkedin,headcount,niche,source,email_verification)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+            (prospect, location, place["city"], place["region"], place["country"],
+             clean_text(row.get("jobTitle"), 150), "https://" + linkedin if linkedin else "",
+             clean_text(profile.get("headcount"), 100), clean_text(profile.get("industry"), 100),
+             "People Search demo" if self.mode == "mock" else "People Search",
+             "verified" if email and row.get("verified") else ""))
+        db.execute("INSERT OR IGNORE INTO prospect_lists VALUES (?,?)", (prospect, list_id))
+        if email:
+            db.execute("""INSERT OR IGNORE INTO contacts(channel,address,name,opted_in,consent_source,consent_at)
+                          VALUES ('email',?,?,0,'','')""", (email, contact_name))
+            contact = db.execute("SELECT id FROM contacts WHERE channel='email' AND address=?", (email,)).fetchone()[0]
+            db.execute("INSERT OR IGNORE INTO prospect_channels VALUES (?,?)", (contact, prospect))
+            db.execute("INSERT OR IGNORE INTO list_members VALUES (?,?)", (list_id, contact))
+        db.execute("INSERT OR IGNORE INTO leadfinder_owned(mode,provider_id,prospect_id,provider_results) VALUES (?,?,?,?)",
+                   (self.mode, provider_id, prospect, json.dumps(row.get("trail", []))))
+        cost = 0 if known or self.mode != "mock" else row.get("email_cost", 0) + (PROFILE_PRICE if profile else 0)
+        return prospect, cost
+
+    def finish(self, db, job, charged, status, error=""):
+        settle(db, job, charged, record_charge=False)
+        db.execute("UPDATE lead_import_jobs SET status=?, progress=?, error=?, updated=? WHERE id=?",
+                   (status, 100 if status == "complete" else job["progress"], error, int(time.time()), job["id"]))
 
     @staticmethod
     def serialize(row):
@@ -125,12 +312,28 @@ class ImportJobs:
         }
 
 
-def settle(db, job, charged_units):
+def settle(db, job, charged_units, record_charge=True):
     reserved = job["reserved_units"]
     if not 0 <= charged_units <= reserved:
         raise ValueError("Import costs exceeded the reserved credit amount.")
-    if charged_units:
+    if charged_units and record_charge:
         add_entry(db, "charge", charged_units, 0, job["id"])
     if charged_units < reserved:
         unused = reserved - charged_units
         add_entry(db, "release", unused, unused, job["id"])
+
+
+
+def clean_text(value, limit):
+    return " ".join(str(value or "").split())[:limit]
+
+
+def linkedin_key(value):
+    value = clean_text(value, 400).lower()
+    try:
+        url = urlsplit(value if "://" in value else "https://" + value)
+    except ValueError:
+        return ""
+    if url.hostname not in {"www.linkedin.com", "linkedin.com"} or not re.fullmatch(r"/in/[a-z0-9_.%-]+/?", url.path):
+        return ""
+    return "linkedin.com" + url.path.rstrip("/")

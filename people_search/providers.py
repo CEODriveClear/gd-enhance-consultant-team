@@ -6,6 +6,7 @@ import time
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import Protocol
+from itertools import islice
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -130,6 +131,11 @@ class InstantlyProvider:
         if "keyword_filter" in filters:
             filters["keyword_filter"] = {key: ", ".join(value) if isinstance(value, list) else value
                                          for key, value in filters["keyword_filter"].items()}
+        if "locations" in filters:
+            filters["locations"] = {key: [
+                {k: v for k, v in place.items() if k in (("place_id", "label") if "place_id" in place
+                                                       else ("city", "state", "country"))}
+                for place in places] for key, places in filters["locations"].items()}
         if "jobListing" in filters:
             jobs = filters.pop("jobListing")
             if jobs.get("exclude"):
@@ -165,14 +171,14 @@ class InstantlyProvider:
         return {"providerJobId": response.get("background_job_id"), "listRef": response["resource_id"]}
 
     def get_import_status(self, job, request):
-        if job["providerJobId"]:
+        if job["providerJobId"] and not job.get("cursor"):
             result = self.call("/background-jobs/" + quote(job["providerJobId"], safe=""))
             status = result["status"]
             if status in {"failed", "paused", "cancelled"}:
                 return {"status": "failed", "error": "Check the provider's background job for details."}
             if status != "success":
                 return {"status": "running", "progress": result.get("progress", 0)}
-        remaining = request["count"]
+        remaining = request["count"] - job.get("checked", 0)
         cursor = job.get("cursor")
         payload = {"list_id": job["listRef"], "limit": min(100, remaining)}
         if cursor:
@@ -189,7 +195,9 @@ class InstantlyProvider:
                 "companyName": item.get("company_name"), "jobTitle": payload.get("jobTitle") or payload.get("title"),
                 "linkedIn": payload.get("linkedIn") or payload.get("linkedin"),
                 "location": payload.get("location"), "domain": item.get("website"),
-                "email": item.get("email"), "profile": payload}
+                "email": item.get("email"), "profile": payload,
+                "verified": item.get("verification_status") == "verified" or
+                            payload.get("email_verification") == "verified"}
 
     def capabilities(self):
         return {"mode": "instantly", "selection": False, "quality": False,
@@ -236,6 +244,22 @@ def mock_rows():
                "signal_age": i % 32 + 1, "website_visitors": i % 3 == 1,
                "identityHidden": i % 29 == 28, "skip_overcontacted": i % 5 != 1,
                "never_been_emailed": i % 4 != 0, "has_replied_to_cold_email": i % 4 == 0}
+
+
+DEFAULT_FLOW = ("instantly", "findymail", "leadmagic", "icypeas", "prospeo", "wiza", "contactout")
+
+
+def mock_waterfall(row, flow):
+    number = int(row["id"])
+    trail = []
+    for provider in flow:
+        index = TAXONOMY["waterfall_provider_ids"].index(provider)
+        hit = number % 7 != 0 and index in {number % 3, (number + 1) % 4}
+        trail.append({"provider": provider, "status": "verified" if hit else "not found"})
+        if hit:
+            local = f"{row['firstName']}.{row['lastName']}.{number}".lower()
+            return f"{local}@{row['domain']}", trail, 4 if provider == "instantly" else 8
+    return "", trail, 0
 
 
 MOCK_FIELDS = {"title": "jobTitle", "name": "fullName", "company_name": "companyName", "domains": "domain"}
@@ -325,3 +349,24 @@ class MockProvider:
 
     def capabilities(self):
         return {"mode": "mock", "selection": True, "quality": True, "listing_exclusions": True}
+
+    def start_import(self, request):
+        return {"providerJobId": request["job_id"], "listRef": None}
+
+    def get_import_status(self, job, request):
+        rows = self.rows(request["filters"], request["options"])
+        if request["selected"]:
+            rows = (row for row in rows if row["id"] in request["selected"])
+        rows = list(islice(rows, request["count"]))
+        if request["selected"] and len(rows) != len(request["selected"]):
+            raise ProviderError(400, "Some selected profiles are no longer available. Refresh the search.")
+        offset = job.get("checked", 0)
+        page = rows[offset:offset + 25]
+        for row in page:
+            row["email"], row["trail"], row["email_cost"] = (
+                mock_waterfall(row, request["flow"]) if request["email"] else ("", [], 0))
+            row["verified"] = bool(row["email"])
+            row["profile"] = {"headcount": row["size"], "industry": row["industry"],
+                              "department": row["department"], "description": row["keyword_filter"]} if request["profile"] else {}
+        return {"status": "complete", "rows": page,
+                "cursor": str(offset + len(page)) if offset + len(page) < len(rows) else None}

@@ -145,3 +145,53 @@ class CreditTests(WorkspaceTest):
                              ["reserve", "charge", "release"])
         self.assertEqual(self.service.jobs.balance()["balance"], 975)
         self.assertEqual(self.service.jobs.top_up({"amount": 30})["balance"], 1005)
+
+
+class ImportTests(WorkspaceTest):
+    def test_25_preview_rows_import_dedupe_and_charge(self):
+        data = {"key": "import-idempotency-key", "count": 25, "name": "Fixture contacts", "destination": "campaign"}
+        job = self.service.route("POST", "/api/leadfinder/convert", {}, data)
+        self.assertEqual(job["reserved"], 62.5)
+        while self.service.jobs.step():
+            pass
+        report = self.service.jobs.report(job["id"])
+        self.assertEqual((report["status"], report["checked"], report["saved"]), ("complete", 25, 22))
+        with self.desk.db() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM prospect_lists").fetchone()[0], 22)
+            self.assertEqual(db.execute("SELECT sum(opted_in) FROM contacts").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT count(*) FROM messages").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT count(*) FROM campaign_drafts").fetchone()[0], 1)
+            outcomes = [__import__("json").loads(row[0]) for row in db.execute(
+                "SELECT provider_results FROM leadfinder_owned")]
+        self.assertEqual(report["charged"], sum(1.5 if outcome[-1]["provider"] == "instantly" else 2.5
+                                                for outcome in outcomes))
+        self.assertEqual(self.service.jobs.balance()["balance"], 1000 - report["charged"])
+        self.assertEqual(self.service.jobs.enqueue(data)["id"], job["id"])
+        self.assertFalse(self.service.jobs.step())
+        self.assertEqual(sum(row["isOwned"] for row in self.service.preview({})["leads"]), 22)
+        skipped = self.service.preview({"state": {"skipOwnedLeads": True}})
+        self.assertEqual(skipped["total"], 228)
+        self.assertTrue(all(not row["isOwned"] for row in skipped["leads"]))
+
+    def test_live_adapter_uses_stubbed_background_and_list_endpoints(self):
+        from unittest.mock import Mock
+        from people_search.providers import InstantlyProvider
+
+        transport = Mock(side_effect=[
+            {"resource_id": "list-ref", "background_job_id": "job-ref"},
+            {"status": "in-progress", "progress": 75},
+            {"status": "success", "progress": 100},
+            {"items": [{"id": "lead", "first_name": "Avery", "email": "avery@fixture.example",
+                        "payload": {"title": "Director"}}], "next_starting_after": "next-page"},
+        ])
+        provider = InstantlyProvider("stub", transport)
+        request = {"count": 2, "selected": [], "filters": {}, "options": {}, "name": "Search",
+                   "remote_name": "Search (job)", "email": True, "profile": False, "flow": ["instantly"]}
+        job = provider.start_import(request)
+        self.assertEqual(provider.get_import_status(job, request)["progress"], 75)
+        status = provider.get_import_status(job, request)
+        self.assertEqual(status["rows"][0]["email"], "avery@fixture.example")
+        self.assertEqual(status["cursor"], "next-page")
+        self.assertTrue(transport.call_args_list[0].args[0].endswith("/enrich-leads-from-supersearch"))
+        self.assertEqual(transport.call_args_list[0].args[2]["custom_flow"], ["instantly"])
+        self.assertEqual(transport.call_args_list[3].args[2], {"list_id": "list-ref", "limit": 2})

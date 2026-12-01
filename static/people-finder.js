@@ -361,6 +361,7 @@
   async function enter(page) {
     const people = page === "leads" && !location.hash.startsWith("#leads/businesses");
     active = people;
+    scheduleJobUpdates(people || page === "lists");
     find("credit-button").hidden = !people;
     if (page === "leads") {
       find("workspace").hidden = !people;
@@ -444,7 +445,62 @@
       await refreshCredits();
     });
   };
-  let quoteSequence = 0;
+  let quoteSequence = 0, conversionKey;
+  let jobTimer, jobController;
+  async function readJobs() {
+    const request = new AbortController();
+    jobController = request;
+    try {
+      const {jobs} = await api(base + "/jobs", undefined, {signal: request.signal});
+      if (jobController !== request) return;
+      for (const panel of [find("jobs"), find("list-progress")]) {
+        panel.hidden = jobs.length === 0;
+        panel.replaceChildren(...(jobs.length ? [node("h3", "Profile imports")] : []),
+          ...jobs.map(importProgress));
+      }
+      if (jobs.some(job => ["queued", "starting", "running"].includes(job.status))) {
+        jobTimer = setTimeout(() => void readJobs(), 1000);
+      } else if (active) void refreshCredits();
+    } catch (error) {
+      if (error.name !== "AbortError" && jobController === request && (active || location.hash === "#lists")) {
+        jobTimer = setTimeout(() => void readJobs(), 5000);
+      }
+    }
+  }
+  function scheduleJobUpdates(open) {
+    clearTimeout(jobTimer);
+    jobController?.abort();
+    if (open && !document.hidden) jobTimer = setTimeout(() => void readJobs(), 120);
+  }
+  document.addEventListener("visibilitychange", () => scheduleJobUpdates(active || location.hash === "#lists"));
+  function importProgress(job) {
+    const card = node("div"), label = node("strong",
+      job.status === "complete" ? job.saved + " profiles saved" :
+        job.status === "failed" || job.status === "review" ? "Import needs attention" :
+          "Importing profiles · " + job.progress + "%");
+    card.className = "people-import-card";
+    card.append(label);
+    if (job.mode === "mock" && job.status === "complete") card.append(node("p", job.charged + " demo credits used"));
+    if (job.error) card.append(node("p", job.error));
+    if (["queued", "starting", "running"].includes(job.status)) {
+      const progress = node("progress");
+      progress.value = job.progress;
+      progress.max = 100;
+      progress.setAttribute("aria-label", "Import progress");
+      card.append(progress);
+    }
+    if (job.list_id) {
+      const list = node("a", "View customer lists");
+      list.href = "#lists";
+      card.append(list);
+    }
+    if (job.draft_id) {
+      const draft = node("a", "Open campaign drafts");
+      draft.href = "#campaigns";
+      card.append(draft);
+    }
+    return card;
+  }
   const form = find("convert-form");
   const convertField = key => find("convert-" + key);
   function conversion() {
@@ -494,6 +550,7 @@
     countSelect.value = pickedCount(limit, selected.size);
     convertField("custom").max = limit;
     convertField("custom").value = Math.min(25, limit);
+    conversionKey = crypto.randomUUID();
     convertField("dialog").showModal();
     await estimate();
   });
@@ -503,7 +560,15 @@
   convertField("custom").addEventListener("input", () => void estimate());
   form.addEventListener("submit", event => {
     event.preventDefault();
-    convertField("estimate").textContent = "Estimate ready. Conversion will be available when import jobs are connected.";
+    void run(event.submitter, async () => {
+      const job = await api(base + "/convert", {...conversion(), key: conversionKey, state: searchState,
+        name: convertField("name").value, destination: convertField("destination").value,
+        list_id: Number(convertField("list").value), selected: [...selected]});
+      convertField("dialog").close();
+      flash(job.status === "complete" ? "Profiles already imported." : "Profile import queued.");
+      scheduleJobUpdates(true);
+      await refreshCredits();
+    });
   });
   document.addEventListener("gd:navigate", event => void enter(event.detail));
 })();

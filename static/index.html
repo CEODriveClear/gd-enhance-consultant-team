@@ -535,6 +535,7 @@
       </form>
       <section class="panel spaced">
         <h2>Import activity</h2>
+        <div id="people-list-progress" class="stack compact" hidden></div>
         <div class="table-wrap"><table><thead><tr><th>List</th><th>Status</th><th>Records checked</th><th>Contact channels processed</th><th>Row issues</th></tr></thead><tbody id="imports"></tbody></table></div>
       </section>
       <section class="panel spaced">
@@ -587,6 +588,7 @@
             </section>
           </div>
         </div>
+        <section id="people-jobs" class="panel spaced stack compact" aria-label="Profile imports" hidden></section>
         <dialog id="people-credit-dialog" class="people-convert-dialog" aria-labelledby="people-credit-title">
           <form id="people-credit-form" class="stack compact">
             <h2 id="people-credit-title">Demo credits</h2>
@@ -618,7 +620,7 @@
               </div>
             </details>
             <p id="people-convert-estimate" role="status"></p>
-            <button type="submit" class="primary" id="people-convert-submit" disabled>Prepare import</button>
+            <button type="submit" class="primary" id="people-convert-submit" disabled>Start import</button>
           </form>
         </dialog>
       </section>

@@ -718,6 +718,7 @@ def main():
         server.campaigns = Campaigns(desk)
         server.leads = LeadFinder(desk)
         server.people_search = PeopleSearch(desk)
+        server.people_search.jobs.recover()
         server.leads.recover()
         server.admin_sessions = AdminSessions()
         server.discovery_limit = threading.BoundedSemaphore(1)
@@ -725,7 +726,8 @@ def main():
         server.upload_limit = threading.BoundedSemaphore(1)
         threads = [threading.Thread(target=target, args=(desk, stop), daemon=True)
                    for target in (worker, import_worker)]
-        threads.append(threading.Thread(target=lead_worker, args=(server.leads, stop), daemon=True))
+        threads.extend(threading.Thread(target=lead_worker, args=(jobs, stop), daemon=True)
+                       for jobs in (server.leads, server.people_search.jobs))
         for thread in threads:
             thread.start()
         print(f"GD Enhance Consultant Team · {'live' if settings.live else 'demo'} · {settings.base_url}", flush=True)

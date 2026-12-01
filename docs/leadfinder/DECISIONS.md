@@ -7,3 +7,4 @@
 - Search links — keep state after the CRM hash route at #leads/people?q=… because the existing app uses a hash router and this keeps history navigation intact.
 - Destinations — reuse customer lists, and make the campaign option create an unsent CRM draft pointing at that list. Campaign agents belong to skipped Phase 10.
 - Demo billing — store quarter-credit units and reserve the maximum possible charge up front because a partner hit can cost more than the indicative 1.5-credit email quote. Production billing stays with the provider.
+- Import records — leave new email addresses unconsented, preserve existing permission, and create no sends. Resume read operations after a restart. Require review if a live creation request may have been accepted before the response was saved.
