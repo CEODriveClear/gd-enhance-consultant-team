@@ -154,6 +154,29 @@ class Settings:
         self.track_clicks = get("TRACK_EMAIL_CLICKS", "false").lower() in YES
         self.openai_key = get("OPENAI_API_KEY", "")
         self.openai_model = get("OPENAI_MODEL", "gpt-4.1-mini")
+        self.anthropic_key = get("ANTHROPIC_API_KEY", "").strip()
+        self.anthropic_model = get("ANTHROPIC_MODEL", "claude-haiku-4-5").strip()
+        self.ses_region = get("AWS_REGION", get("AWS_DEFAULT_REGION", "")).strip()
+        self.ses_from = get("SES_FROM_EMAIL", "").strip()
+        self.ses_reply_to = get("SES_REPLY_TO", "").strip()
+        self.ses_domain = get("SES_DOMAIN", "").strip().lower()
+        self.ses_config_set = get("SES_CONFIGURATION_SET", "").strip()
+        self.ses_event_queue = get("SES_EVENT_QUEUE_URL", "").strip()
+        self.ses_topic = get("SES_EVENT_TOPIC_ARN", "").strip()
+        try:
+            self.ses_daily_cap = int(get("SES_DAILY_CAP", "100"))
+            self.ses_max_rate = int(get("SES_MAX_PER_SECOND", "1"))
+        except ValueError as exc:
+            raise Invalid("SES daily and per-second caps must be positive whole numbers.") from exc
+        if self.ses_daily_cap < 1 or self.ses_max_rate < 1:
+            raise Invalid("SES daily and per-second caps must be positive whole numbers.")
+        for address in (self.ses_from, self.ses_reply_to):
+            if address:
+                address_for("email", address)
+        if self.ses_event_queue:
+            from ses_bulk import valid_feedback_queue
+            if not valid_feedback_queue(self.ses_event_queue):
+                raise Invalid("SES_EVENT_QUEUE_URL must be an Amazon SQS standard queue URL.")
         self.stripe_link = get("STRIPE_PAYMENT_LINK", "")
         self.stripe_secret = get("STRIPE_WEBHOOK_SECRET", "")
         self.sms_ready = bool(re.fullmatch(r"AC[0-9a-fA-F]{32}", self.twilio_sid)

@@ -13,11 +13,14 @@ import threading
 import time
 import tempfile
 from datetime import datetime
+from email import policy
+from email.parser import BytesParser
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 import uuid
 
 import prospect_scale
 
+from bulk_campaigns import BulkCampaigns
 from campaigns import Campaigns
 from discovery import DiscoveryError, discover, target
 from desk import Desk, Invalid, ROOT, address_for, field, load_settings, number, now, read_date
@@ -35,6 +38,7 @@ STATIC = {
     "/orbit.js": ("orbit.js", "text/javascript; charset=utf-8"),
     "/desk.js": ("desk.js", "text/javascript; charset=utf-8"),
     "/campaigns.js": ("campaigns.js", "text/javascript; charset=utf-8"),
+    "/bulk-campaigns.js": ("bulk-campaigns.js", "text/javascript; charset=utf-8"),
     "/campaigns.css": ("campaigns.css", "text/css; charset=utf-8"),
     "/segments.js": ("segments.js", "text/javascript; charset=utf-8"),
     "/login.js": ("login.js", "text/javascript; charset=utf-8"),
@@ -254,6 +258,9 @@ class Handler(BaseHTTPRequestHandler):
             if post and s.live and path.startswith("/webhooks/"):
                 self.webhook(path)
                 return
+            if bulk_link := re.fullmatch(r"/bulk-unsubscribe/([1-9][0-9]{0,18}-[0-9a-f]{64})", path):
+                self.bulk_unsubscribe(bulk_link[1], post)
+                return
             match = LINK.fullmatch(path)
             if match:
                 self.public_link(match[1], match[2], post)
@@ -308,6 +315,13 @@ class Handler(BaseHTTPRequestHandler):
                     self.output(200, {"jobs": self.desk.import_jobs()})
                 elif path == "/api/campaigns/drafts":
                     self.output(200, self.server.campaigns.drafts())
+                elif path == "/api/campaigns/bulk":
+                    self.output(200, self.server.bulk_campaigns.runs())
+                elif (bulk_path := re.fullmatch(r"/api/campaigns/bulk/([0-9]{1,16})", path)):
+                    batch = parse_qs(urlsplit(self.path).query, max_num_fields=5).get("batch", ["1"])[0]
+                    if not re.fullmatch(r"[1-9][0-9]{0,8}", batch):
+                        raise Invalid("Choose a valid batch page.")
+                    self.output(200, self.server.bulk_campaigns.report(int(bulk_path[1]), int(batch)))
                 elif path == "/api/segments":
                     self.output(200, self.desk.segments())
                 elif path == "/api/prospects/views":
@@ -347,6 +361,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.output(200, {"signed_out": True}, extra={"Set-Cookie": secure_cookie(ADMIN_COOKIE, "", 0)})
             elif path == "/api/import-upload":
                 self.output(202, self.upload_contacts())
+            elif path.startswith("/api/campaigns/bulk/"):
+                self.admin_action(path, self.read_json(400_000))
             else:
                 self.admin_action(path, self.read_json())
         except Rejected as exc:
@@ -427,6 +443,20 @@ class Handler(BaseHTTPRequestHandler):
                 result = self.server.campaigns.suggest(data)
             finally:
                 self.server.campaign_ai_limit.release()
+        elif path.startswith("/api/campaigns/bulk/"):
+            bulk = self.server.bulk_campaigns
+            action = path.removeprefix("/api/campaigns/bulk/")
+            if action == "suggest":
+                if not self.server.campaign_ai_limit.acquire(blocking=False):
+                    raise Rejected(429, "Another AI draft is in progress. Try again shortly.")
+                try:
+                    result = bulk.suggest(data)
+                finally:
+                    self.server.campaign_ai_limit.release()
+            elif action in {"preview", "schedule", "control"}:
+                result = {"preview": bulk.preview, "schedule": bulk.schedule, "control": bulk.control}[action](data)
+            else:
+                raise Rejected(404, "Bulk campaign action not found.")
         elif path.startswith("/api/campaigns/"):
             campaigns = self.server.campaigns
             action = {"draft": campaigns.save_draft, "delete-draft": campaigns.delete_draft,
@@ -508,6 +538,30 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             self.server.upload_limit.release()
         return {"job_id": job_id}
+
+    def bulk_unsubscribe(self, token, post):
+        if not post:
+            self.public_page("Unsubscribe from marketing email",
+                             '<form method="post"><button name="List-Unsubscribe" value="One-Click">Unsubscribe</button></form>')
+            return
+        mime = self.headers.get_content_type()
+        if mime == "application/x-www-form-urlencoded":
+            values = parse_qs(self.read_body(mime, 3000).decode("ascii"), max_num_fields=3)
+            confirmed = values.get("List-Unsubscribe") == ["One-Click"]
+        elif mime == "multipart/form-data":
+            content_type = str(self.headers["Content-Type"])
+            if "\r" in content_type or "\n" in content_type:
+                raise Invalid("The unsubscribe request is invalid.")
+            message = BytesParser(policy=policy.default).parsebytes(
+                b"Content-Type: " + content_type.encode("ascii") + b"\r\n\r\n" + self.read_body(mime, 3000),
+            )
+            confirmed = any(part.get_param("name", header="content-disposition") == "List-Unsubscribe"
+                            and part.get_payload(decode=True) == b"One-Click" for part in message.iter_parts())
+        else:
+            raise Rejected(415, "Unexpected unsubscribe request content type.")
+        if not confirmed or not self.server.bulk_campaigns.unsubscribe(token):
+            raise Rejected(404, "This unsubscribe link is unavailable.")
+        self.public_page("You’re unsubscribed", "<p>You will no longer receive marketing emails.</p>")
 
     def public_link(self, kind, token, post):
         s = self.settings
@@ -739,6 +793,29 @@ def lead_worker(leads, stop):
             stop.wait(1)
 
 
+def bulk_worker(bulk, stop):
+    recovered = 0
+    while not stop.is_set():
+        try:
+            if time.monotonic() >= recovered:
+                bulk.recover(now())
+                recovered = time.monotonic() + 20
+            stop.wait(0.01 if bulk.dispatch() else 0.1)
+        except Exception as exc:
+            print(f"Bulk email worker failed ({type(exc).__name__}); will check again.", flush=True)
+            stop.wait(2)
+
+
+def bulk_feedback_worker(bulk, stop):
+    while not stop.is_set():
+        try:
+            bulk.receive_feedback()
+        except Exception as exc:
+            bulk.last_feedback = 0
+            print(f"SES feedback is unavailable ({type(exc).__name__}); will check again.", flush=True)
+            stop.wait(5)
+
+
 def main():
     settings = load_settings()
     desk = Desk(settings, Providers(settings))
@@ -751,6 +828,7 @@ def main():
     with ThreadingHTTPServer((settings.host, settings.port), Handler) as server:
         server.desk = desk
         server.campaigns = Campaigns(desk)
+        server.bulk_campaigns = BulkCampaigns(desk)
         server.leads = LeadFinder(desk)
         server.people_search = PeopleSearch(desk)
         server.people_search.jobs.recover()
@@ -763,6 +841,10 @@ def main():
                    for target in (worker, import_worker, prospect_index_worker)]
         threads.extend(threading.Thread(target=lead_worker, args=(jobs, stop), daemon=True)
                        for jobs in (server.leads, server.people_search.jobs, server.people_search.enrichment))
+        if not settings.live or settings.ses_region:
+            threads.append(threading.Thread(target=bulk_worker, args=(server.bulk_campaigns, stop), daemon=True))
+        if settings.live and settings.ses_region and settings.ses_event_queue and settings.ses_topic:
+            threads.append(threading.Thread(target=bulk_feedback_worker, args=(server.bulk_campaigns, stop), daemon=True))
         for thread in threads:
             thread.start()
         print(f"GD Enhance Consultant Team · {'live' if settings.live else 'demo'} · {settings.base_url}", flush=True)

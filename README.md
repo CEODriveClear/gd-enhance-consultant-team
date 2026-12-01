@@ -103,6 +103,25 @@ Use **Campaigns → Sender setup** to check which services are configured. Use *
 
 Customer lists, conversations, and campaign facts are stored in SQLite on the host. Back up the live database using SQLite’s backup function or while the app is stopped. A single team-admin workspace is included. Keep the database and `.env` private.
 
+## Bulk email with Amazon SES
+
+In **Campaigns → Bulk email**, select a customer list or saved segment, add your message and any follow-ups, then choose **Review bulk campaign**. The review shows the eligible audience, exclusions, expected sends, base SES cost, and effective rolling 24-hour cap. Confirm and choose **Schedule** once. The queue processes the reviewed audience in groups of up to 1,000 and shows progress on the campaign report. Follow-up delays are measured from each recipient’s sends. New audience members require a new campaign. Permission and suppression are checked again just before dispatch.
+
+Pause holds pending messages. An in-flight request may still complete. The CRM resumes pending work after a restart and backs off on SES throttling. If SES acceptance is uncertain, the affected attempt stays out of automatic retries. A later verified SES event can update the outcome. The CRM records delivery, permanent bounces, spam complaints, and rejections. A signed unsubscribe link works without CRM sign-in, and confirmed unsubscribes, hard bounces, and complaints suppress the address in the CRM. Replies go to the sender’s mailbox or the optional `SES_REPLY_TO` address.
+
+### Connect SES on Railway
+
+1. In the AWS Region that will send the campaign, create a domain identity in SES and publish its DKIM records. Configure a custom MAIL FROM subdomain with the SES-provided MX and SPF records. Set MX failure behavior to **Reject message**. Publish DMARC on the From domain. Request production access in that same region. [Production access](https://docs.aws.amazon.com/ses/latest/dg/request-production-access.html) · [Custom MAIL FROM](https://docs.aws.amazon.com/ses/latest/dg/mail-from.html)
+2. Create an SES configuration set with an enabled SNS event destination for **Send**, **Delivery**, **Bounce**, **Complaint**, and **Reject**. Subscribe a dedicated standard SQS queue to the topic with raw delivery and filtering disabled. Grant the SNS topic permission to send to the queue with an exact `aws:SourceArn` condition. Set a dead-letter queue and monitor it. Consider enabling the SES account-level suppression list for bounces and complaints. [SES event publishing](https://docs.aws.amazon.com/ses/latest/dg/monitor-using-event-publishing.html)
+3. Add the variables from `.env.example` in Railway **Variables**. Keep `APP_DB` on the persistent volume, and set `PUBLIC_URL` and `BUSINESS_MAILING_ADDRESS`. Supply an AWS role or scoped AWS credentials through the AWS SDK credential chain and mark secret values as secrets. Scope `ses:SendEmail` and `ses:GetEmailIdentity` to the sending identity as applicable. The readiness checks also use `ses:GetAccount`, `ses:GetConfigurationSetEventDestinations`, `sns:ListSubscriptionsByTopic`, `sns:GetSubscriptionAttributes`, and `sqs:GetQueueAttributes`. The worker uses `sqs:ReceiveMessage` and `sqs:DeleteMessage` on the feedback queue.
+4. Check the connection in **Campaigns → Bulk email**. The worker uses the lower of the configured app caps and the current approved SES rate and quota. Start with a small, documented opt-in list and verify delivery and unsubscribe from the received message before scheduling a larger audience. [SES sending limits](https://docs.aws.amazon.com/ses/latest/dg/manage-sending-quotas.html)
+
+The estimate uses $0.10 per 1,000 outbound emails before add-ons. Each follow-up counts toward the estimated cost and sending budget. [SES pricing](https://aws.amazon.com/ses/pricing/)
+
+### Draft with Claude
+
+Add `ANTHROPIC_API_KEY` as a Railway secret to enable **Draft with Claude**. `ANTHROPIC_MODEL` defaults to `claude-haiku-4-5`. Provide the offer, call to action, audience description, tone, and optional follow-up count. Choose which suggested fields to apply and edit them before review. Claude receives the brief and audience description you enter. The CRM keeps recipient records, scheduling, and permission checks out of the Claude request. [Claude API keys](https://platform.claude.com/settings/keys)
+
 ## Source and usage
 
 This package contains the editable app, templates, data schema, and setup instructions. It uses an original interface and original campaign copy. The messaging approach is informed by [Alex Hormozi’s Value Equation](https://www.acquisition.com/training/offers4). The campaign workflow was informed by [LukeProof’s video](https://www.youtube.com/watch?v=aZOxxhUlnYY).

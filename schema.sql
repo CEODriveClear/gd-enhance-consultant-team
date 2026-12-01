@@ -367,3 +367,55 @@ CREATE TABLE IF NOT EXISTS leadfinder_profile_details (
     PRIMARY KEY(mode,provider_id),
     FOREIGN KEY(mode,provider_id) REFERENCES leadfinder_owned(mode,provider_id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS bulk_runs (
+    id INTEGER PRIMARY KEY,
+    request_id TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    audience TEXT NOT NULL,
+    messages TEXT NOT NULL,
+    starts INTEGER NOT NULL,
+    created INTEGER NOT NULL,
+    eligible INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'scheduled',
+    finished INTEGER NOT NULL DEFAULT 0,
+    accepted INTEGER NOT NULL DEFAULT 0,
+    delivered INTEGER NOT NULL DEFAULT 0,
+    issues INTEGER NOT NULL DEFAULT 0,
+    skipped INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS bulk_members (
+    run_id INTEGER NOT NULL REFERENCES bulk_runs(id),
+    contact_id INTEGER NOT NULL REFERENCES contacts(id),
+    batch INTEGER NOT NULL,
+    due INTEGER NOT NULL,
+    step INTEGER NOT NULL DEFAULT 0,
+    state TEXT NOT NULL DEFAULT 'queued',
+    tries INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(run_id,contact_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS bulk_member_queue ON bulk_members(run_id,due,batch,contact_id) WHERE state='queued';
+CREATE INDEX IF NOT EXISTS bulk_member_batch ON bulk_members(run_id,batch);
+CREATE TABLE IF NOT EXISTS bulk_attempts (
+    id INTEGER PRIMARY KEY,
+    run_id INTEGER NOT NULL REFERENCES bulk_runs(id),
+    contact_id INTEGER NOT NULL REFERENCES contacts(id),
+    step INTEGER NOT NULL,
+    tried INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    provider_id TEXT,
+    delivery TEXT NOT NULL DEFAULT '',
+    detail TEXT NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS bulk_provider_id ON bulk_attempts(provider_id) WHERE provider_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS bulk_attempt_leases ON bulk_attempts(tried) WHERE status='sending';
+CREATE INDEX IF NOT EXISTS bulk_attempt_activity ON bulk_attempts(run_id,id DESC);
+CREATE TABLE IF NOT EXISTS bulk_send_budget (
+    minute INTEGER PRIMARY KEY,
+    used INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bulk_state (
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    next_send_ms INTEGER NOT NULL DEFAULT 0,
+    unsubscribe_key TEXT NOT NULL
+);
