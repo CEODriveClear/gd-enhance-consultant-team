@@ -317,7 +317,7 @@ async function refresh() {
     state = await api("/api/state");
     render();
     if (first || state.mode === "locked") navigate();
-    document.dispatchEvent(new CustomEvent("gd:refresh"));
+    document.dispatchEvent(new CustomEvent("gd:refresh", {detail: {initial: first}}));
   } finally {
     document.documentElement.classList.remove("booting");
   }

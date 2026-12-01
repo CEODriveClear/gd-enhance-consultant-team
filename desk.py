@@ -275,8 +275,9 @@ class Desk:
                        ) WHERE linkedin != ''""")
             db.execute("CREATE INDEX IF NOT EXISTS prospect_profiles_region ON prospect_profiles(region, prospect_id)")
             db.execute("CREATE INDEX IF NOT EXISTS prospect_profiles_niche_region ON prospect_profiles(niche_slug,region,prospect_id)")
-            for column in ("sub_niche", "headcount", "owner", "outreach_status", "email_verification"):
+            for column in ("country", "sub_niche", "headcount", "owner", "outreach_status", "email_verification"):
                 db.execute(f"CREATE INDEX IF NOT EXISTS prospect_profiles_{column} ON prospect_profiles({column},prospect_id)")
+            db.execute("CREATE INDEX IF NOT EXISTS message_review_contact ON messages(contact_id) WHERE status='review'")
             if set(segments.DERIVED_FIELDS) - profiles:
                 segments.backfill(db, True)
             db.execute("""CREATE TABLE IF NOT EXISTS mission_goal (
@@ -349,12 +350,13 @@ class Desk:
 
     @contextmanager
     def db(self, write=False):
-        db = sqlite3.connect(self.s.db, timeout=10)
+        db = sqlite3.connect(self.s.db, timeout=15)
         db.row_factory = sqlite3.Row
+        db.execute("PRAGMA busy_timeout=15000")
         db.execute("PRAGMA foreign_keys = ON")
         db.execute("PRAGMA synchronous=NORMAL")
-        db.execute("PRAGMA cache_size=-8192")
-        db.execute("PRAGMA mmap_size=134217728")
+        db.execute("PRAGMA cache_size=-16384")
+        db.execute("PRAGMA mmap_size=268435456")
         if write:
             db.execute("PRAGMA temp_store=MEMORY")
         try:
@@ -427,6 +429,9 @@ class Desk:
             )
 
     def process_import(self, stop):
+        with self.db() as db:
+            if not db.execute("SELECT 1 FROM imports WHERE status IN ('queued','processing') LIMIT 1").fetchone():
+                return False
         with self.db(True) as db:
             job = db.execute(
                 """SELECT * FROM imports WHERE status IN ('queued','processing')
@@ -768,6 +773,15 @@ class Desk:
 
     def claim(self, queued, working):
         stamp = now()
+        with self.db() as db:
+            if not db.execute(
+                """SELECT 1 FROM messages m LEFT JOIN campaigns cp ON cp.id=m.campaign_id
+                   WHERE m.status=? AND m.due<=?
+                     AND ((COALESCE(cp.paused,0)=0 AND COALESCE(cp.cancelled,0)=0) OR m.kind='manual')
+                   LIMIT 1""",
+                (queued, stamp),
+            ).fetchone():
+                return None
         with self.db(True) as db:
             row = db.execute(
                 """SELECT m.*,ct.address,ct.name,ct.channel,ct.opted_in,ct.suppressed,
@@ -1039,13 +1053,21 @@ class Desk:
                               step.get("subject") or first_subject, due, anchor, index, row["variant"], row["niche_slug"])
 
     def recover_stale(self):
+        cutoff = now() - 120
+        with self.db() as db:
+            stale = (
+                db.execute("SELECT 1 FROM messages WHERE status IN ('sending','classifying') AND updated<? LIMIT 1", (cutoff,)).fetchone()
+                or db.execute("SELECT 1 FROM campaign_tests WHERE status='sending' AND created<? LIMIT 1", (cutoff,)).fetchone()
+            )
+            if not stale:
+                return
         with self.db(True) as db:
             db.execute("""UPDATE messages SET status='unknown',detail='Interrupted send. Check provider before resending.'
-                          WHERE status='sending' AND updated<?""", (now() - 120,))
+                          WHERE status='sending' AND updated<?""", (cutoff,))
             db.execute("""UPDATE messages SET status='review',detail='Interrupted AI classification'
-                          WHERE status='classifying' AND updated<?""", (now() - 120,))
+                          WHERE status='classifying' AND updated<?""", (cutoff,))
             db.execute("""UPDATE campaign_tests SET status='unknown',detail='Check the provider before retrying.'
-                          WHERE status='sending' AND created<?""", (now() - 120,))
+                          WHERE status='sending' AND created<?""", (cutoff,))
 
     def prospect_criteria(self, data):
         if not isinstance(data, dict):
@@ -1327,16 +1349,20 @@ class Desk:
         with self.db() as db:
             db.execute("BEGIN")
             if prospect_scale.ready(db):
-                lists = db.execute("""
-                    WITH totals AS (
-                        SELECT list_id,SUM(sms_total) AS sms_total,SUM(email_total) AS email_total,
-                               SUM(sms) AS sms,SUM(email) AS email FROM scale_totals WHERE list_id>0 GROUP BY list_id
-                    )
-                    SELECT l.id,l.name,COALESCE(t.email_total+t.sms_total,0) AS total,
-                           COALESCE(t.sms_total,0) AS sms_total,COALESCE(t.email_total,0) AS email_total,
-                           COALESCE(t.sms,0) AS sms,COALESCE(t.email,0) AS email
-                    FROM lists l LEFT JOIN totals t ON t.list_id=l.id ORDER BY l.name
-                """).fetchall()
+                totals_by_list = prospect_scale.list_totals(db)
+                lists = [
+                    {
+                        "id": row["id"],
+                        "name": row["name"],
+                        "total": totals_by_list.get(row["id"], {}).get("email_total", 0)
+                                 + totals_by_list.get(row["id"], {}).get("sms_total", 0),
+                        "sms_total": totals_by_list.get(row["id"], {}).get("sms_total", 0),
+                        "email_total": totals_by_list.get(row["id"], {}).get("email_total", 0),
+                        "sms": totals_by_list.get(row["id"], {}).get("sms", 0),
+                        "email": totals_by_list.get(row["id"], {}).get("email", 0),
+                    }
+                    for row in db.execute("SELECT id,name FROM lists ORDER BY name").fetchall()
+                ]
             else:
                 lists = db.execute(
                     """SELECT l.id,l.name, COUNT(lm.contact_id) AS total,

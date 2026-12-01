@@ -188,3 +188,59 @@ class ScaleTests(unittest.TestCase):
         self.assertEqual(restarted.import_jobs()[0]["records"], 4200)
         self.assertEqual(restarted.import_jobs()[0]["status"], "done")
         self.assertEqual(restarted.prospect_map({})["total"], 4200)
+
+    def test_revision_cache_invalidates_and_covering_indexes_are_used(self):
+        from bulk_campaigns import BulkCampaigns
+        import app
+
+        desk = make_desk(self.path)
+        bulk = BulkCampaigns(desk)
+        desk.import_csv({"confirm_consent": True, "list_name": "Scale Cache", "csv": rows(60)})
+        # Populate caches
+        dash1 = desk.dashboard()
+        terr1 = desk.territory({"list_id": 0, "options": True})
+        cat1 = bulk.assistant_catalog()
+        self.assertEqual(dash1["mission"]["won"], 0)
+        self.assertEqual(terr1["total"], 60)
+        self.assertEqual(cat1["lists"][0]["emails"], 60)
+        # Mutating stage or importing must immediately invalidate caches
+        desk.prospect_stage({"prospect_id": 1, "stage": "won"})
+        self.assertEqual(desk.dashboard()["mission"]["won"], 1)
+        desk.import_csv({"confirm_consent": True, "list_name": "Scale Cache", "csv": (
+            "full_name,company,niche,email,city,state,country,email_opt_in,consent_source,consent_at\n"
+            "Alex Vance,Sooner Dental,Dental,alex@sooner.test,Tulsa,OK,US,yes,Form,2026-01-10T10:00:00Z\n"
+        )})
+        self.assertEqual(desk.territory({"list_id": 0, "options": True})["total"], 61)
+        self.assertEqual(bulk.assistant_catalog()["lists"][0]["emails"], 61)
+        # Verify bulk audience_preview & preview parity with scale ready=1 vs ready=0
+        for payload in ({"list_id": 1}, {"criteria": {"list_id": 1, "filters": {"region": ["US-OK"]}}}):
+            acc_aud = bulk.audience_preview(payload)
+            acc_prev = bulk.preview({**payload, "name": "Test", "subject": "Hi", "body": "Body"})
+            with desk.db(True) as db:
+                db.execute("UPDATE scale_checkpoint SET ready=0")
+            try:
+                raw_aud = bulk.audience_preview(payload)
+                raw_prev = bulk.preview({**payload, "name": "Test", "subject": "Hi", "body": "Body"})
+            finally:
+                with desk.db(True) as db:
+                    db.execute("UPDATE scale_checkpoint SET ready=1")
+            self.assertEqual((acc_aud["total"], acc_aud["eligible"], acc_aud["excluded"]),
+                             (raw_aud["total"], raw_aud["eligible"], raw_aud["excluded"]))
+            self.assertEqual((acc_prev["eligible"], acc_prev["excluded"], acc_prev["audience_key"]),
+                             (raw_prev["eligible"], raw_prev["excluded"], raw_prev["audience_key"]))
+        # Verify new covering indexes are picked by SQLite planner
+        with desk.db() as db:
+            plan_won = [r[3] for r in db.execute(
+                "EXPLAIN QUERY PLAN SELECT COALESCE(SUM(total),0) FROM scale_totals WHERE list_id=0 AND total>0 AND stage='won'"
+            )]
+            self.assertTrue(any("scale_totals_stage_cov" in line for line in plan_won), plan_won)
+            plan_dim = [r[3] for r in db.execute(
+                "EXPLAIN QUERY PLAN SELECT id FROM scale_dimensions WHERE niche_slug='dental'"
+            )]
+            self.assertTrue(any("scale_dim_niche" in line for line in plan_dim), plan_dim)
+        # Verify static asset cache computes ETag and gzip for large JSON/JS assets
+        entry = app.STATIC_CACHE.get("/territory-atlas.json",
+                                     Path(app.ROOT) / "static" / "territory-atlas.json", "application/json")
+        self.assertTrue(entry["etag"].startswith('"') and entry["etag"].endswith('"'))
+        self.assertIsNotNone(entry["gz"])
+        self.assertLess(len(entry["gz"]), len(entry["raw"]) // 2)

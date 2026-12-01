@@ -163,6 +163,13 @@ class ImportJobs:
 
     def step(self):
         timestamp = int(time.time())
+        with self.desk.db() as db:
+            if not db.execute(
+                """SELECT 1 FROM lead_import_jobs WHERE mode=? AND status IN ('queued','running')
+                   AND next_check<=? LIMIT 1""",
+                (self.mode, timestamp),
+            ).fetchone():
+                return False
         with self.desk.db(True) as db:
             job = db.execute("""SELECT * FROM lead_import_jobs WHERE mode=? AND status IN ('queued','running')
                                 AND next_check<=? ORDER BY next_check,created LIMIT 1""",

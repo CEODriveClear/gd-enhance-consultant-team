@@ -300,7 +300,7 @@ class BulkCampaigns:
             status = {**status, "ready": False, "detail": "Waiting for the authenticated SES feedback queue."}
         return {**status, "anthropic": bool(self.s.anthropic_key)}
 
-    def scope(self, db, data):
+    def _scope_parts(self, db, data):
         if data.get("criteria") is not None:
             criteria = self.desk.prospect_criteria(data["criteria"])
             if not _criteria_active(criteria) and data.get("all_prospects") is not True:
@@ -321,8 +321,16 @@ class BulkCampaigns:
                     "JOIN prospect_channels pc ON pc.prospect_id=p.id "
                     "JOIN contacts c ON c.id=pc.contact_id"
                 )
-                return scope, profile_source + where(clauses), args
-            return scope, AUDIENCE_CONTACTS + where(clauses), args
+                return scope, profile_source + where(clauses), args, clauses, args, False
+            if criteria["list_id"]:
+                list_source = (
+                    "FROM list_members lm JOIN contacts c ON c.id=lm.contact_id "
+                    "LEFT JOIN prospect_channels pc ON pc.contact_id=c.id "
+                    "LEFT JOIN prospects p ON p.id=pc.prospect_id "
+                    "LEFT JOIN prospect_profiles pp ON pp.prospect_id=p.id"
+                )
+                return scope, list_source + where(["lm.list_id=?", *clauses]), [criteria["list_id"], *args], clauses, args, False
+            return scope, AUDIENCE_CONTACTS + where(clauses), args, clauses, args, False
 
         list_id = number({"list_id": 0, **data}, "list_id", 0)
         segment_id = number({"segment_id": 0, **data}, "segment_id", 0)
@@ -334,26 +342,79 @@ class BulkCampaigns:
         if list_id:
             source = "FROM list_members lm JOIN contacts c ON c.id=lm.contact_id"
             scope["label"] = scope.get("list_name", "")
-            return scope, source + where(["lm.list_id=?", "c.channel='email'"]), [list_id]
+            elig_clauses = ["c.channel='email'", "EXISTS(SELECT 1 FROM list_members lm WHERE lm.list_id=? AND lm.contact_id=c.id)"]
+            return scope, source + where(["lm.list_id=?", "c.channel='email'"]), [list_id], elig_clauses, [list_id], True
         scope["label"] = scope.get("segment_name", "")
-        return scope, AUDIENCE_CONTACTS + where(clauses), args
+        if scope.get("criteria", {}).get("filters"):
+            profile_source = (
+                "FROM prospect_profiles pp JOIN prospects p ON p.id=pp.prospect_id "
+                "JOIN prospect_channels pc ON pc.prospect_id=p.id "
+                "JOIN contacts c ON c.id=pc.contact_id"
+            )
+            return scope, profile_source + where(clauses), args, clauses, args, False
+        return scope, AUDIENCE_CONTACTS + where(clauses), args, clauses, args, False
+
+    def scope(self, db, data):
+        scope, source, args, _, _, _ = self._scope_parts(db, data)
+        return scope, source, args
+
+    @staticmethod
+    def _rollup_args(db, scope):
+        if not prospect_scale.ready(db):
+            return None
+        if "criteria" in scope:
+            criteria = scope["criteria"]
+            if criteria.get("q"):
+                return None
+            return (
+                {"list_id": criteria["list_id"], "called": criteria["called"],
+                 "stage": criteria["stage"], "filters": criteria["filters"]},
+                False,
+            )
+        if scope.get("list_id"):
+            return ({"list_id": scope["list_id"]}, True)
+        return None
+
+    @staticmethod
+    def _eligible_source(db, source, args, elig_clauses, elig_args):
+        if prospect_scale.ready(db):
+            base = AUDIENCE_CONTACTS.replace(
+                "FROM contacts c",
+                "FROM scale_eligible qe CROSS JOIN contacts c ON c.id=qe.id",
+            )
+            return base + where(["qe.channel='email'", *elig_clauses]), elig_args
+        return source, args
 
     def selected(self, db, data):
-        scope, source, args = self.scope(db, data)
-        ids = db.execute(f"SELECT c.id {source} AND {PERMISSION} ORDER BY c.id", args)
+        scope, source, args, elig_clauses, elig_args, _ = self._scope_parts(db, data)
+        elig_source, e_args = self._eligible_source(db, source, args, elig_clauses, elig_args)
+        ids = db.execute(f"SELECT c.id {elig_source} AND {PERMISSION} ORDER BY c.id", e_args)
         return scope, source, args, ids
 
     def audience_preview(self, data):
         limit = number({"limit": 15, **data}, "limit", 1, 50)
         with self.desk.db() as db:
             db.execute("BEGIN")
-            scope, source, args = self.scope(db, data)
-            counts = db.execute(
-                f"SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN {PERMISSION} THEN 1 ELSE 0 END), 0) AS eligible {source}",
-                args,
-            ).fetchone()
-            total, eligible = int(counts["total"]), int(counts["eligible"])
-            if source.startswith("FROM list_members lm"):
+            scope, source, args, elig_clauses, elig_args, list_only = self._scope_parts(db, data)
+            elig_source, e_args = self._eligible_source(db, source, args, elig_clauses, elig_args)
+            rollup = self._rollup_args(db, scope)
+            if rollup is not None:
+                rollup_args, include_orphans = rollup
+                aud = prospect_scale.audition(db, "email", rollup_args, include_orphans=include_orphans)
+                total = int(aud["channel_total"])
+                if int(aud["eligible"]) == 0:
+                    eligible = 0
+                else:
+                    eligible = int(db.execute(
+                        f"SELECT COUNT(*) {elig_source} AND {PERMISSION}", e_args,
+                    ).fetchone()[0])
+            else:
+                counts = db.execute(
+                    f"SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN {PERMISSION} THEN 1 ELSE 0 END), 0) AS eligible {source}",
+                    args,
+                ).fetchone()
+                total, eligible = int(counts["total"]), int(counts["eligible"])
+            if list_only:
                 sample_source = (
                     "FROM list_members lm JOIN contacts c ON c.id=lm.contact_id "
                     "LEFT JOIN prospect_channels pc ON pc.contact_id=c.id "
@@ -372,10 +433,14 @@ class BulkCampaigns:
                 f"COALESCE(pp.owner,'') AS owner, COALESCE(pp.email_verification,'') AS email_verification, "
                 f"COALESCE(pp.outreach_status,'') AS outreach_status, ({PERMISSION}) AS is_eligible "
             )
-            rows = list(db.execute(
-                f"{select_cols} {sample_source} AND {PERMISSION} LIMIT ?", (*args, limit),
-            ).fetchall())
-            if len(rows) < limit:
+            rows = []
+            if eligible > 0:
+                sample_elig_source = elig_source if prospect_scale.ready(db) else sample_source
+                sample_elig_args = e_args if prospect_scale.ready(db) else args
+                rows.extend(db.execute(
+                    f"{select_cols} {sample_elig_source} AND {PERMISSION} LIMIT ?", (*sample_elig_args, limit),
+                ).fetchall())
+            if len(rows) < limit and total > eligible:
                 rows.extend(db.execute(
                     f"{select_cols} {sample_source} AND NOT ({PERMISSION}) LIMIT ?",
                     (*args, limit - len(rows)),
@@ -490,7 +555,12 @@ class BulkCampaigns:
             domain = self._resolve_domain(db, data)
             scope, source, args, ids = self.selected(db, data)
             count, fingerprint = self.fingerprint(scope, ids)
-            total = db.execute(f"SELECT COUNT(*) {source}", args).fetchone()[0]
+            rollup = self._rollup_args(db, scope)
+            if rollup is not None:
+                rollup_args, include_orphans = rollup
+                total = int(prospect_scale.audition(db, "email", rollup_args, include_orphans=include_orphans)["channel_total"])
+            else:
+                total = db.execute(f"SELECT COUNT(*) {source}", args).fetchone()[0]
         daily_cap = status["cap"]
         ready = status["ready"]
         detail = status["detail"]
@@ -538,7 +608,8 @@ class BulkCampaigns:
                 raise Invalid(domain["detail"] or f"Verify DNS records for {domain['domain']} before sending.")
             if effective_cap != expected_cap:
                 raise Invalid("The sending cap changed. Review the campaign again.")
-            scope, source, args = self.scope(db, data)
+            scope, source, args, elig_clauses, elig_args, _ = self._scope_parts(db, data)
+            elig_source, e_args = self._eligible_source(db, source, args, elig_clauses, elig_args)
             run_id = db.execute(
                 """INSERT INTO bulk_runs(request_id,name,audience,messages,variant_b,sender_domain,
                                          from_email,from_name,reply_to,starts,created,eligible)
@@ -553,7 +624,7 @@ class BulkCampaigns:
             db.execute(
                 f"""INSERT INTO bulk_members(run_id,contact_id,batch,due,variant)
                     SELECT ?,c.id,(ROW_NUMBER() OVER (ORDER BY c.id)-1)/?+1,?,'A'
-                    {source} AND {PERMISSION}""", (run_id, BATCH_SIZE, starts, *args),
+                    {elig_source} AND {PERMISSION}""", (run_id, BATCH_SIZE, starts, *e_args),
             )
             ids_rows = db.execute("SELECT contact_id FROM bulk_members WHERE run_id=? ORDER BY contact_id", (run_id,)).fetchall()
             if variant_b and len(ids_rows) >= 2:
@@ -591,14 +662,11 @@ class BulkCampaigns:
                                  ORDER BY name COLLATE NOCASE,kind,id""").fetchall()
             audiences = [{"key": f"{row['kind']}:{row['id']}", "kind": row["kind"], "name": row["name"]} for row in rows]
             if prospect_scale.ready(db):
-                list_rows = db.execute(
-                    """WITH totals AS (
-                           SELECT list_id, SUM(email_total) AS emails FROM scale_totals WHERE list_id>0 GROUP BY list_id
-                       )
-                       SELECT l.id, l.name, COALESCE(t.emails, 0) AS emails
-                       FROM lists l LEFT JOIN totals t ON t.list_id=l.id
-                       ORDER BY l.name COLLATE NOCASE"""
-                ).fetchall()
+                totals_by_list = prospect_scale.list_totals(db)
+                list_rows = [
+                    {"id": row["id"], "name": row["name"], "emails": totals_by_list.get(row["id"], {}).get("email_total", 0)}
+                    for row in db.execute("SELECT id, name FROM lists ORDER BY name COLLATE NOCASE").fetchall()
+                ]
                 facets = prospect_scale.facets(
                     db, {"list_id": 0, "called": "", "stage": "", "filters": {}}, segments.FACETS,
                 )
@@ -1303,9 +1371,13 @@ class BulkCampaigns:
         self.advance(db, row, stamp, outcome)
 
     def recover(self, stamp):
+        cutoff = stamp - LEASE_SECONDS
+        with self.desk.db() as db:
+            if not db.execute("SELECT 1 FROM bulk_attempts WHERE status='sending' AND tried<=? LIMIT 1", (cutoff,)).fetchone():
+                return
         with self.desk.db(True) as db:
             for row in db.execute("SELECT id FROM bulk_attempts WHERE status='sending' AND tried<=? LIMIT 100",
-                                  (stamp - LEASE_SECONDS,)).fetchall():
+                                  (cutoff,)).fetchall():
                 self.finish(db, row["id"], "unknown", "Interrupted during submission. This message will not be retried.")
 
     def dispatch(self):

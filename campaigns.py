@@ -310,7 +310,11 @@ class Campaigns:
             excludes = dict.fromkeys(("channel_total", "eligible", "opted_out", "needs_consent"), 0)
             return {"contacts": [], "excludes": excludes, "prospect_total": 0, "niches": [], "next_contact": None}
         if rollup is not None:
-            excludes = dict(scale.audition(db, channel, rollup, include_orphans="criteria" not in scope))
+            aud = dict(scale.audition(db, channel, rollup, include_orphans="criteria" not in scope))
+            prospect_total = aud.pop("prospect_total") if "criteria" in scope else None
+            if "prospect_total" in aud:
+                aud.pop("prospect_total")
+            excludes = aud
             excludes["needs_consent"] = excludes["channel_total"] - excludes["eligible"] - excludes["opted_out"]
             rollup_source, rollup_args = scale.scope(**rollup, contact_totals=True,
                                                    include_orphans="criteria" not in scope)
@@ -319,7 +323,6 @@ class Campaigns:
                        SUM(s.{channel}_total) AS total {rollup_source} AND s.{channel}_total>0
                 GROUP BY slug ORDER BY label COLLATE NOCASE
                 """, rollup_args)
-            prospect_total = scale.total(db, **rollup) if "criteria" in scope else None
         else:
             excludes = dict(db.execute(
                 f"""SELECT COUNT(*) AS channel_total,

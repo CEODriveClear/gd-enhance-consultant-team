@@ -1,5 +1,6 @@
 """Run with Python 3.11 or later. Demo mode sends no external messages."""
 
+import gzip
 import hashlib
 import hmac
 import html
@@ -102,6 +103,42 @@ class AdminSessions:
             self.expiry.pop(token, None)
 
 
+class CRMHTTPServer(ThreadingHTTPServer):
+    request_queue_size = 128
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+class StaticAssetCache:
+    COMPRESSIBLE = ("text/", "application/json", "application/javascript", "image/svg+xml")
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._entries = {}
+
+    def get(self, path, file_path, mime):
+        stat = file_path.stat()
+        stamp = (stat.st_mtime_ns, stat.st_size)
+        with self._lock:
+            cached = self._entries.get(path)
+            if cached and cached["stamp"] == stamp:
+                return cached
+        raw = file_path.read_bytes()
+        etag = '"' + hashlib.sha256(raw).hexdigest()[:16] + '"'
+        gz = None
+        if len(raw) >= 512 and mime.startswith(self.COMPRESSIBLE):
+            compressed = gzip.compress(raw, compresslevel=6)
+            if len(compressed) < len(raw):
+                gz = compressed
+        entry = {"stamp": stamp, "raw": raw, "gz": gz, "etag": etag}
+        with self._lock:
+            self._entries[path] = entry
+        return entry
+
+
+STATIC_CACHE = StaticAssetCache()
+
+
 class Rejected(Exception):
     def __init__(self, status, message):
         super().__init__(message)
@@ -128,26 +165,42 @@ class Handler(BaseHTTPRequestHandler):
     def settings(self):
         return self.desk.s
 
-    def output(self, status, payload, mime="application/json", extra=None):
-        if mime == "application/json" and not isinstance(payload, (bytes, bytearray)):
-            payload = json.dumps(payload, ensure_ascii=False).encode()
-        elif isinstance(payload, str):
-            payload = payload.encode()
-        self.send_response(status)
-        self.send_header("Content-Type", mime)
-        self.send_header("Content-Length", str(len(payload)))
-        self.send_header("Cache-Control", "no-store")
+    def _accepts_gzip(self):
+        return "gzip" in self.headers.get("Accept-Encoding", "").lower()
+
+    def _send_security_headers(self, cache_control="no-store"):
+        self.send_header("Cache-Control", cache_control)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Security-Policy",
                          "default-src 'self'; script-src 'self'; style-src 'self'; form-action 'self'; "
                          "frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
-        if extra:
-            for key, value in extra.items():
-                self.send_header(key, value)
+
+    def output(self, status, payload, mime="application/json", extra=None, *, cache_control="no-store", compress=True):
+        if mime == "application/json" and not isinstance(payload, (bytes, bytearray)):
+            payload = json.dumps(payload, ensure_ascii=False).encode()
+        elif isinstance(payload, str):
+            payload = payload.encode()
+        extra_headers = dict(extra) if extra else {}
+        if (compress and status == 200 and len(payload) >= 1024
+                and "Content-Encoding" not in extra_headers
+                and mime.startswith(StaticAssetCache.COMPRESSIBLE)
+                and self._accepts_gzip()):
+            compressed = gzip.compress(payload, compresslevel=5)
+            if len(compressed) < len(payload):
+                payload = compressed
+                extra_headers["Content-Encoding"] = "gzip"
+                extra_headers.setdefault("Vary", "Accept-Encoding")
+        self.send_response(status)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(payload)))
+        self._send_security_headers(cache_control)
+        for key, value in extra_headers.items():
+            self.send_header(key, value)
         self.end_headers()
-        self.wfile.write(payload)
+        if payload:
+            self.wfile.write(payload)
 
     def authorize(self, expected):
         if not match_secret(self.headers.get("Authorization", ""), expected):
@@ -399,9 +452,33 @@ class Handler(BaseHTTPRequestHandler):
 
     def asset(self, path):
         filename, mime = STATIC[path]
-        file = ROOT / "static" / filename
-        headers = {"Content-Disposition": 'attachment; filename="customer-list-template.csv"'} if path == "/sample.csv" else None
-        self.output(200, file.read_bytes(), mime, headers)
+        file_path = ROOT / "static" / filename
+        entry = STATIC_CACHE.get(path, file_path, mime)
+        if path == "/":
+            cache_control = "no-store"
+        elif path.endswith(".woff2"):
+            cache_control = "public, max-age=86400"
+        else:
+            cache_control = "public, max-age=0, must-revalidate"
+        if path != "/":
+            inm = self.headers.get("If-None-Match", "")
+            if inm:
+                tags = {part.strip().removeprefix("W/") for part in inm.split(",")}
+                if entry["etag"] in tags or "*" in tags:
+                    self.send_response(304)
+                    self.send_header("ETag", entry["etag"])
+                    self.send_header("Vary", "Accept-Encoding")
+                    self._send_security_headers(cache_control)
+                    self.end_headers()
+                    return
+        headers = {"ETag": entry["etag"], "Vary": "Accept-Encoding"}
+        if path == "/sample.csv":
+            headers["Content-Disposition"] = 'attachment; filename="customer-list-template.csv"'
+        use_gzip = entry["gz"] is not None and self._accepts_gzip()
+        payload = entry["gz"] if use_gzip else entry["raw"]
+        if use_gzip:
+            headers["Content-Encoding"] = "gzip"
+        self.output(200, payload, mime, headers, cache_control=cache_control, compress=False)
 
     def admin_action(self, path, data):
         desk = self.desk
@@ -633,7 +710,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             main = f'<main class="public-page panel"><p class="eyebrow">{business}{mode}</p><h1>{title}</h1>{content}</main>'
         self.output(status, f"""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport"
-            content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0a0b15">
+            content="width=device-width,initial-scale=1"><meta name="theme-color" content="#07060d">
             <title>{title}</title><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="icon" href="/favicon.ico" sizes="32x32"><link rel="stylesheet" href="/style.css">
             <link rel="stylesheet" href="/workspace-brand.css">{main}</html>""",
             "text/html; charset=utf-8", extra)
@@ -784,20 +861,26 @@ def import_worker(desk, stop):
 
 def prospect_index_worker(desk, stop):
     with desk.db() as db:
-        if prospect_scale.ready(db):
-            return
-    started = time.monotonic()
-    print("Building the prospect read models in background batches.", flush=True)
-    with desk.bulk_writer() as db:
-        while not stop.is_set():
-            try:
-                if not prospect_scale.backfill_step(desk, connection=db):
-                    print(f"Prospect read models ready in {time.monotonic() - started:.1f} seconds.", flush=True)
-                    return
-                stop.wait(0.02)
-            except Exception as exc:
-                print(f"Prospect backfill will retry ({type(exc).__name__}).", flush=True)
-                stop.wait(3)
+        is_ready = prospect_scale.ready(db)
+    if not is_ready:
+        started = time.monotonic()
+        print("Building the prospect read models in background batches.", flush=True)
+        with desk.bulk_writer() as db:
+            while not stop.is_set():
+                try:
+                    if not prospect_scale.backfill_step(desk, connection=db):
+                        print(f"Prospect read models ready in {time.monotonic() - started:.1f} seconds.", flush=True)
+                        break
+                    stop.wait(0.02)
+                except Exception as exc:
+                    print(f"Prospect backfill will retry ({type(exc).__name__}).", flush=True)
+                    stop.wait(3)
+    if not stop.is_set():
+        try:
+            with desk.db() as db:
+                prospect_scale.warm_caches(db)
+        except Exception as exc:
+            print(f"Prospect cache warmup skipped ({type(exc).__name__}).", flush=True)
 
 
 def lead_worker(leads, stop):
@@ -841,7 +924,7 @@ def main():
         if seeded:
             print(f"Loaded {seeded} sample prospects across the United States and Canada.", flush=True)
     stop = threading.Event()
-    with ThreadingHTTPServer((settings.host, settings.port), Handler) as server:
+    with CRMHTTPServer((settings.host, settings.port), Handler) as server:
         server.desk = desk
         server.campaigns = Campaigns(desk)
         server.bulk_campaigns = BulkCampaigns(desk)

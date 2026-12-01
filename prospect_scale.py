@@ -5,12 +5,19 @@ bounded batches. Until the checkpoint reaches the end, readers use the source
 queries. Reprocessing a batch replaces its contribution rather than counting it
 again.
 """
+from collections import OrderedDict
 from contextlib import nullcontext
+import copy
 import sqlite3
+import threading
 import time
 
 from geography import backfill_places, region_name
 import segments
+
+_CACHE_LOCK = threading.Lock()
+_CACHE = OrderedDict()
+_CACHE_LIMIT = 128
 
 
 DIMENSIONS = ("region", "city", "country", "niche_slug", "niche", "sub_niche",
@@ -58,6 +65,19 @@ CREATE TABLE IF NOT EXISTS scale_eligible (
     id INTEGER PRIMARY KEY, channel TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS scale_eligible_channel ON scale_eligible(channel);
+CREATE TABLE IF NOT EXISTS scale_revision (
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    rev INTEGER NOT NULL DEFAULT 0
+);
+INSERT OR IGNORE INTO scale_revision(id,rev) VALUES (1,0);
+CREATE INDEX IF NOT EXISTS scale_totals_stage_cov ON scale_totals(list_id,stage,called,total);
+CREATE INDEX IF NOT EXISTS scale_dim_niche ON scale_dimensions(niche_slug,id);
+CREATE INDEX IF NOT EXISTS scale_dim_sub_niche ON scale_dimensions(sub_niche,id);
+CREATE INDEX IF NOT EXISTS scale_dim_country ON scale_dimensions(country,id);
+CREATE INDEX IF NOT EXISTS scale_dim_verification ON scale_dimensions(email_verification,id);
+CREATE INDEX IF NOT EXISTS scale_dim_outreach ON scale_dimensions(outreach_status,id);
+CREATE INDEX IF NOT EXISTS scale_dim_owner ON scale_dimensions(owner,id);
+CREATE INDEX IF NOT EXISTS scale_dim_headcount ON scale_dimensions(headcount,id);
 INSERT OR IGNORE INTO scale_checkpoint(id,through_prospect,through_contact,ready)
 SELECT 1,p,c,p=0 AND c=0 FROM (
     SELECT COALESCE((SELECT MAX(id) FROM prospects),0) AS p,
@@ -253,6 +273,46 @@ def flush(db):
     db.execute("DELETE FROM scale_dirty")
     for table in ("scale_new", "scale_channels", "scale_touched"):
         db.execute(f"DROP TABLE {table}")
+    bump_revision(db)
+
+
+def bump_revision(db):
+    db.execute("UPDATE scale_revision SET rev=rev+1 WHERE id=1")
+
+
+def _cache_token(db):
+    try:
+        db_row = db.execute("PRAGMA database_list").fetchone()
+        db_path = db_row[2] if db_row else ""
+        if not db_path:
+            return None
+        row = db.execute(
+            """SELECT r.rev, c.ready, EXISTS(SELECT 1 FROM scale_dirty) AS dirty
+               FROM scale_revision r JOIN scale_checkpoint c ON c.id=1 WHERE r.id=1"""
+        ).fetchone()
+    except sqlite3.OperationalError:
+        return None
+    if not row or not row["ready"] or row["dirty"]:
+        return None
+    return (db_path, row["rev"])
+
+
+def cached(db, namespace, key, loader):
+    token = _cache_token(db)
+    if token is None:
+        return loader()
+    full_key = (token[0], token[1], namespace, key)
+    with _CACHE_LOCK:
+        if full_key in _CACHE:
+            _CACHE.move_to_end(full_key)
+            return copy.deepcopy(_CACHE[full_key])
+    value = loader()
+    with _CACHE_LOCK:
+        _CACHE[full_key] = copy.deepcopy(value)
+        _CACHE.move_to_end(full_key)
+        while len(_CACHE) > _CACHE_LIMIT:
+            _CACHE.popitem(last=False)
+    return value
 
 
 def backfill_step(desk, batch=4000, *, connection=None):
@@ -289,11 +349,18 @@ def backfill_step(desk, batch=4000, *, connection=None):
                 db.execute("UPDATE scale_checkpoint SET last_contact=?", (upper,))
                 return True
             db.execute("UPDATE scale_checkpoint SET ready=1")
+            bump_revision(db)
     return False
 
 
+def _uses_dimensions(filters=None, *, niche="", region="", exclude=None):
+    if niche or region:
+        return True
+    return any(key != exclude for key in (filters or {}))
+
+
 def scope(list_id=0, called="", stage="", filters=None, *, niche="", region="", exclude=None,
-          contact_totals=False, include_orphans=False):
+          contact_totals=False, include_orphans=False, join_dimensions=True):
     clauses, params = ["s.list_id=?"], [list_id]
     if not include_orphans:
         clauses.append("s.total>0")
@@ -303,6 +370,7 @@ def scope(list_id=0, called="", stage="", filters=None, *, niche="", region="", 
     if stage:
         clauses.append("s.stage=?")
         params.append(stage)
+    needs_dim = join_dimensions or _uses_dimensions(filters, niche=niche, region=region, exclude=exclude)
     if niche:
         clauses.append("lower(d.niche)=lower(?)")
         params.append(niche)
@@ -314,24 +382,64 @@ def scope(list_id=0, called="", stage="", filters=None, *, niche="", region="", 
             continue
         clauses.append("d." + segments.FACETS[key] + " IN (" + ",".join("?" for _ in options) + ")")
         params.extend(options)
+    if not needs_dim:
+        return "FROM scale_totals s" + segments.where(clauses), params
     join = "LEFT JOIN" if contact_totals else "JOIN"
     return f"FROM scale_totals s {join} scale_dimensions d ON d.id=s.dimension" + segments.where(clauses), params
 
 
+def list_totals(db):
+    def _load():
+        return {
+            row["list_id"]: {
+                "sms_total": row["sms_total"],
+                "email_total": row["email_total"],
+                "sms": row["sms"],
+                "email": row["email"],
+            }
+            for row in db.execute(
+                """SELECT list_id, SUM(sms_total) AS sms_total, SUM(email_total) AS email_total,
+                          SUM(sms) AS sms, SUM(email) AS email
+                   FROM scale_totals WHERE list_id>0 GROUP BY list_id"""
+            )
+        }
+    return cached(db, "list_totals", (), _load)
+
+
+def top_niches(db, limit=60):
+    def _load():
+        source, args = scope()
+        return [row["niche"] for row in db.execute(
+            f"SELECT d.niche {source} AND d.niche!='' GROUP BY d.niche ORDER BY SUM(s.total) DESC,d.niche LIMIT ?",
+            (*args, limit),
+        )]
+    return cached(db, "top_niches", (limit,), _load)
+
+
 def stage_counts(db, **criteria):
-    sql, params = scope(**criteria)
-    return {row["stage"]: row for row in db.execute(
-        "SELECT s.stage,SUM(s.total) AS total,SUM(s.total*s.called) AS called " + sql + " GROUP BY s.stage", params
-    )}
+    def _load():
+        sql, params = scope(**criteria, join_dimensions=False)
+        return {
+            row["stage"]: {"stage": row["stage"], "total": row["total"], "called": row["called"]}
+            for row in db.execute(
+                "SELECT s.stage,SUM(s.total) AS total,SUM(s.total*s.called) AS called " + sql + " GROUP BY s.stage",
+                params,
+            )
+        }
+    if not criteria.get("filters") and not criteria.get("niche") and not criteria.get("region"):
+        key = (criteria.get("list_id", 0), criteria.get("called", ""), criteria.get("stage", ""))
+        return cached(db, "stage_counts", key, _load)
+    return _load()
 
 
 def audition(db, channel, args, *, include_orphans=False):
-    sql, params = scope(**args, contact_totals=True, include_orphans=include_orphans)
+    sql, params = scope(**args, contact_totals=True, include_orphans=include_orphans, join_dimensions=False)
     if channel not in ("email", "sms"):
         raise ValueError("Unknown channel")
     return db.execute(
         f"""SELECT COALESCE(SUM(s.{channel}_total),0) AS channel_total,
-                   COALESCE(SUM(s.{channel}),0) AS eligible,COALESCE(SUM(s.{channel}_out),0) AS opted_out
+                   COALESCE(SUM(s.{channel}),0) AS eligible,COALESCE(SUM(s.{channel}_out),0) AS opted_out,
+                   COALESCE(SUM(s.total),0) AS prospect_total
             {sql}""", params
     ).fetchone()
 
@@ -343,33 +451,90 @@ def niche_counts(db, **criteria):
                       args)
 
 
+def _all_facet_tallies(db, list_id=0, called="", stage=""):
+    """Single-pass aggregation across all 8 facet dimensions for unscoped/lightly-scoped views."""
+    def _load():
+        source, args = scope(list_id=list_id, called=called, stage=stage)
+        tallies = {key: {} for key in segments.FACETS}
+        niche_labels = {}
+        rows = db.execute(
+            f"""SELECT d.niche_slug, d.niche, d.sub_niche, d.region, d.country,
+                       d.email_verification, d.outreach_status, d.owner, d.headcount,
+                       SUM(s.total) AS total
+                {source} GROUP BY s.dimension""",
+            args,
+        )
+        for row in rows:
+            cnt = row[9]
+            if not cnt:
+                continue
+            slug, niche_label = row[0], row[1]
+            tallies["niche"][slug] = tallies["niche"].get(slug, 0) + cnt
+            if niche_label:
+                prev = niche_labels.get(slug)
+                if prev is None or niche_label < prev:
+                    niche_labels[slug] = niche_label
+            tallies["sub_niche"][row[2]] = tallies["sub_niche"].get(row[2], 0) + cnt
+            tallies["region"][row[3]] = tallies["region"].get(row[3], 0) + cnt
+            tallies["country"][row[4]] = tallies["country"].get(row[4], 0) + cnt
+            tallies["email_verification"][row[5]] = tallies["email_verification"].get(row[5], 0) + cnt
+            tallies["outreach_status"][row[6]] = tallies["outreach_status"].get(row[6], 0) + cnt
+            tallies["owner"][row[7]] = tallies["owner"].get(row[7], 0) + cnt
+            tallies["headcount"][row[8]] = tallies["headcount"].get(row[8], 0) + cnt
+        return {"tallies": tallies, "niche_labels": niche_labels}
+    return cached(db, "all_facet_tallies", (list_id, called, stage), _load)
+
+
 def facet_labels(db, key):
-    field = "d." + segments.FACETS[key]
-    label = ",MIN(NULLIF(d.niche,'')) AS label" if key == "niche" else ""
-    source, args = scope()
-    return {row["value"]: dict(row).get("label") or "" for row in db.execute(
-        f"SELECT {field} AS value{label} {source} GROUP BY 1", args,
-    )}
+    global_data = _all_facet_tallies(db, 0, "", "")
+    if key == "niche":
+        return {value: global_data["niche_labels"].get(value, "") for value in global_data["tallies"]["niche"]}
+    return {value: "" for value in global_data["tallies"][key]}
 
 
 def facets(db, criteria, keys, *, available_only=False):
     options = {}
     filters = criteria.get("filters") or {}
+    list_id = criteria.get("list_id", 0)
+    called = criteria.get("called", "")
+    stage = criteria.get("stage", "")
+    unfiltered_tallies = None
+    if not filters:
+        unfiltered_tallies = _all_facet_tallies(db, list_id, called, stage)
+    global_data = None if available_only else _all_facet_tallies(db, 0, "", "")
     for key in keys:
-        field = "d." + segments.FACETS[key]
-        label = ",MIN(NULLIF(d.niche,'')) AS label" if key == "niche" else ""
-        selected_sql, args = scope(**criteria, exclude=key)
-        selected = {row["value"]: dict(row) for row in db.execute(
-            f"SELECT {field} AS value,SUM(s.total) AS count{label} {selected_sql} GROUP BY 1", args,
-        )}
-        labels = {} if available_only else facet_labels(db, key)
+        other_filters = {k: v for k, v in filters.items() if k != key}
+        if not other_filters:
+            bundle = unfiltered_tallies if unfiltered_tallies is not None else _all_facet_tallies(db, list_id, called, stage)
+            selected = {
+                value: {"value": value, "count": cnt, **({"label": bundle["niche_labels"].get(value, "")} if key == "niche" else {})}
+                for value, cnt in bundle["tallies"][key].items()
+            }
+        else:
+            field = "d." + segments.FACETS[key]
+            label = ",MIN(NULLIF(d.niche,'')) AS label" if key == "niche" else ""
+            selected_sql, args = scope(**criteria, exclude=key)
+            selected = {row["value"]: dict(row) for row in db.execute(
+                f"SELECT {field} AS value,SUM(s.total) AS count{label} {selected_sql} GROUP BY 1", args,
+            )}
+        if available_only:
+            labels = {}
+        elif key == "niche":
+            labels = {value: global_data["niche_labels"].get(value, "") for value in global_data["tallies"]["niche"]}
+        else:
+            labels = {value: "" for value in global_data["tallies"][key]}
         options[key] = segments.format_options(key, filters, selected, labels, available_only=available_only)
     return options
 
 
 def total(db, **criteria):
-    sql, args = scope(**criteria)
-    return db.execute("SELECT COALESCE(SUM(s.total),0) " + sql, args).fetchone()[0]
+    def _load():
+        sql, args = scope(**criteria, join_dimensions=False)
+        return db.execute("SELECT COALESCE(SUM(s.total),0) " + sql, args).fetchone()[0]
+    if not criteria.get("filters") and not criteria.get("niche") and not criteria.get("region"):
+        key = (criteria.get("list_id", 0), criteria.get("called", ""), criteria.get("stage", ""))
+        return cached(db, "total", key, _load)
+    return _load()
 
 
 def facet_keys(data, invalid):
@@ -415,3 +580,17 @@ def append_csv_batch(db, list_id):
         db.execute("""INSERT INTO scale_search(rowid,body,places)
                       SELECT prospect_id,lower(char(1)||company||char(1)||address||char(1)),lower(city||char(1)||location)
                       FROM csv_batch""")
+    bump_revision(db)
+
+
+def warm_caches(db):
+    """Pre-populate the most frequent read-model aggregations after startup."""
+    if not ready(db):
+        return
+    import prospects
+    list_totals(db)
+    total(db, stage="won")
+    _all_facet_tallies(db, 0, "", "")
+    top_niches(db)
+    prospects.territory(db, 0, "", "", "", "", "", include_options=False)
+    prospects.territory(db, 0, "", "", "", "", "", include_options=True)

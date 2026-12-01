@@ -381,7 +381,10 @@ function currentPage() {
 
 bindMap($("#territory-svg"), {
   move(path, event) {
-    const data = territoryCache.get(JSON.stringify(territoryFilters()));
+    const filters = territoryFilters();
+    const data = lastTerritoryPaint?.data
+      || territoryCache.get(JSON.stringify({...filters, options: true}))
+      || territoryCache.get(JSON.stringify(filters));
     const info = data?.regions.find(region => region.id === path.dataset.id);
     const total = info?.total || 0;
     const called = info?.called || 0;
@@ -450,7 +453,8 @@ document.addEventListener("gd:navigate", event => {
   if (region !== selectedRegion) prospectAfter = [0];
   void showTerritory();
 });
-document.addEventListener("gd:refresh", () => {
+document.addEventListener("gd:refresh", event => {
+  if (event.detail?.initial) return;
   invalidateTerritoryData();
   if (currentPage() === "territory") void showTerritory();
 });

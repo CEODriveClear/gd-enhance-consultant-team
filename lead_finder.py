@@ -121,8 +121,40 @@ class LeadFinder:
             db.execute("BEGIN")
             run = self.load_run(db, run_id)
             items = [self.as_item(row) for row in self.rows(db, run_id)]
+            known_identities = set()
+            known_emails = set()
+            known_phones = set()
+            all_keys = list({k for item in items for k in keys(item)})
+            all_emails = list({item["email"] for item in items if item["email"] and item["email_status"] != "invalid"})
+            all_phones = list({phone for item in items if (phone := valid_address("sms", item["phone"]))})
+            for start in range(0, len(all_keys), 500):
+                batch = all_keys[start:start + 500]
+                marks = ",".join("?" for _ in batch)
+                known_identities.update(r[0] for r in db.execute(
+                    f"SELECT identity FROM prospect_business_keys WHERE identity IN ({marks})", batch
+                ))
+            for start in range(0, len(all_emails), 500):
+                batch = all_emails[start:start + 500]
+                marks = ",".join("?" for _ in batch)
+                known_emails.update(r[0] for r in db.execute(
+                    f"""SELECT c.address FROM contacts c JOIN prospect_channels pc ON pc.contact_id=c.id
+                        WHERE c.channel='email' AND c.address IN ({marks})""", batch
+                ))
+            for start in range(0, len(all_phones), 500):
+                batch = all_phones[start:start + 500]
+                marks = ",".join("?" for _ in batch)
+                known_phones.update(r[0] for r in db.execute(
+                    f"""SELECT c.address FROM contacts c JOIN prospect_channels pc ON pc.contact_id=c.id
+                        WHERE c.channel='sms' AND c.address IN ({marks})""", batch
+                ))
             for item in items:
-                item["known"] = bool(self.matches(db, item))
+                phone = valid_address("sms", item["phone"])
+                email = item["email"] if item["email_status"] != "invalid" else ""
+                item["known"] = (
+                    any(k in known_identities for k in keys(item))
+                    or (bool(email) and email in known_emails)
+                    or (bool(phone) and phone in known_phones)
+                )
             return {
                 "id": run_id, "request": json.loads(run["request"]), "status": run["status"], "partial": bool(run["partial"]),
                 "detail": run["detail"], "checked": run["cursor"], "results": items,
@@ -205,6 +237,13 @@ class LeadFinder:
                 """)
 
     def step(self):
+        with self.desk.db() as db:
+            has_work = (
+                db.execute("SELECT 1 FROM lead_runs WHERE status='queued' LIMIT 1").fetchone()
+                or db.execute("SELECT 1 FROM lead_enrichments WHERE status='queued' LIMIT 1").fetchone()
+            )
+            if not has_work:
+                return False
         with self.desk.db(True) as db:
             run = db.execute("SELECT * FROM lead_runs WHERE status='queued' ORDER BY id LIMIT 1").fetchone()
             if run:
