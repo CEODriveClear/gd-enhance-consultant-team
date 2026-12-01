@@ -361,6 +361,7 @@
   async function enter(page) {
     const people = page === "leads" && !location.hash.startsWith("#leads/businesses");
     active = people;
+    find("credit-button").hidden = !people;
     if (page === "leads") {
       find("workspace").hidden = !people;
       document.getElementById("lead-business-workspace").hidden = people;
@@ -375,6 +376,7 @@
       if (!config) {
         config = loaded;
         buildFilters();
+        void refreshCredits();
         find("provider-label").textContent = config.capabilities.mode === "mock" ? "Demo catalog" : "People Search";
       }
       if (mountedHash === location.hash) return;
@@ -419,6 +421,29 @@
     paintCount();
     find("select-all").focus();
   };
+  let creditInfo;
+  async function refreshCredits() {
+    try {
+      creditInfo = await api("/api/credits");
+      find("credit-button").textContent = creditInfo.mode === "mock"
+        ? creditInfo.balance.toLocaleString() + " demo credits" : "Provider billing";
+    } catch (error) {
+      flash(error.message, true);
+    }
+  }
+  find("credit-button").onclick = () => {
+    if (creditInfo?.mode === "mock") find("credit-dialog").showModal();
+    else flash("Live credits are managed by your lead data provider.");
+  };
+  find("credit-close").onclick = () => find("credit-dialog").close();
+  find("credit-form").onsubmit = event => {
+    event.preventDefault();
+    void run(event.submitter, async () => {
+      await api(base + "/credits/top-up", {amount: Number(find("credit-amount").value)});
+      find("credit-dialog").close();
+      await refreshCredits();
+    });
+  };
   let quoteSequence = 0;
   const form = find("convert-form");
   const convertField = key => find("convert-" + key);
@@ -446,7 +471,9 @@
       if (sequence !== quoteSequence) return;
       quote.textContent = "~" + price.estimate.toLocaleString() + " credits for " + price.count.toLocaleString() +
         " profiles · up to " + price.maximum.toLocaleString() + " credits";
-      submit.disabled = false;
+      if (creditInfo?.mode === "mock" && creditInfo.balance < price.maximum) {
+        quote.textContent += " · Add demo credits or lower the count.";
+      } else submit.disabled = false;
     } catch (error) {
       if (sequence === quoteSequence) quote.textContent = error.message;
     }

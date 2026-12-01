@@ -241,3 +241,33 @@ CREATE TABLE IF NOT EXISTS mission_goal (
     revenue_mode TEXT NOT NULL CHECK (revenue_mode IN ('auto','manual')),
     manual_cents INTEGER
 );
+
+CREATE TABLE IF NOT EXISTS lead_import_jobs (
+    id TEXT PRIMARY KEY,
+    request_key TEXT NOT NULL UNIQUE,
+    mode TEXT NOT NULL CHECK (mode IN ('mock','instantly')),
+    request_json TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('queued','starting','running','complete','failed','review')),
+    reserved_units INTEGER NOT NULL DEFAULT 0 CHECK (reserved_units >= 0),
+    charged_units INTEGER NOT NULL DEFAULT 0 CHECK (charged_units >= 0),
+    provider_json TEXT,
+    list_id INTEGER REFERENCES lists(id),
+    draft_id INTEGER REFERENCES campaign_drafts(id),
+    progress INTEGER NOT NULL DEFAULT 0,
+    saved INTEGER NOT NULL DEFAULT 0,
+    checked INTEGER NOT NULL DEFAULT 0,
+    error TEXT NOT NULL DEFAULT '',
+    created INTEGER NOT NULL,
+    next_check INTEGER NOT NULL DEFAULT 0,
+    updated INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS lead_import_jobs_due ON lead_import_jobs(mode, status, next_check, created);
+
+CREATE TABLE IF NOT EXISTS credit_ledger (
+    id INTEGER PRIMARY KEY,
+    job_id TEXT REFERENCES lead_import_jobs(id),
+    kind TEXT NOT NULL CHECK (kind IN ('top_up','reserve','charge','release')),
+    units INTEGER NOT NULL,
+    balance_after INTEGER NOT NULL CHECK (balance_after >= 0),
+    created INTEGER NOT NULL
+);

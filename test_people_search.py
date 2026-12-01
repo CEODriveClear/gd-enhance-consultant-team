@@ -105,3 +105,43 @@ class EstimateTests(unittest.TestCase):
             self.assertEqual(quote["maximum"], count * (email * 2 + profile * .5))
         with self.assertRaises(ValueError):
             service.route("POST", "/api/leadfinder/estimate", {}, {"count": 0})
+
+
+class WorkspaceTest(unittest.TestCase):
+    def setUp(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from desk import Desk, Settings
+        from people_search.providers import MockProvider
+        from people_search.service import PeopleSearch
+
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.desk = Desk(Settings({"APP_DB": str(Path(temp.name) / "workspace.db")}), None)
+        self.service = PeopleSearch(self.desk, MockProvider())
+
+
+class CreditTests(WorkspaceTest):
+    def test_parallel_reservations_cannot_overdraw(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from people_search.providers import ProviderError
+        from people_search.imports import settle
+
+        def convert(index):
+            try:
+                return self.service.jobs.enqueue({"key": f"concurrent-test-{index}", "count": 250})
+            except ProviderError as error:
+                self.assertEqual(error.status, 402)
+                return None
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            jobs = [job for job in pool.map(convert, range(8)) if job]
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(self.service.jobs.balance()["balance"], 375)
+        with self.desk.db(True) as db:
+            job = db.execute("SELECT * FROM lead_import_jobs WHERE id=?", (jobs[0]["id"],)).fetchone()
+            settle(db, job, 100)
+            self.assertEqual([row[0] for row in db.execute("SELECT kind FROM credit_ledger ORDER BY id")],
+                             ["reserve", "charge", "release"])
+        self.assertEqual(self.service.jobs.balance()["balance"], 975)
+        self.assertEqual(self.service.jobs.top_up({"amount": 30})["balance"], 1005)

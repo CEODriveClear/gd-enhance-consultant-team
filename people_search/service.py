@@ -7,7 +7,7 @@ from collections import OrderedDict
 
 from .assist import PlacesResolver
 from .filters import FIELDS, OPTIONS, TAXONOMY, normalize_state, to_search_filters
-from .imports import pricing
+from .imports import ImportJobs, pricing
 from .providers import InstantlyProvider, MockProvider, ProviderError, QUALITY
 
 
@@ -19,6 +19,7 @@ class PeopleSearch:
             if os.environ.get("LEADFINDER_PROVIDER") == "instantly" else MockProvider()
         )
         self.places = places or PlacesResolver(os.environ.get("GOOGLE_PLACES_API_KEY", ""))
+        self.jobs = ImportJobs(self)
         self.cache = OrderedDict()
         self.lock = threading.Lock()
 
@@ -45,6 +46,8 @@ class PeopleSearch:
 
     def route(self, method, path, query, data=None):
         if method == "GET":
+            if path == "/api/credits":
+                return self.jobs.balance()
             if path == "/api/leadfinder/taxonomy":
                 return {"taxonomy": TAXONOMY, "fields": FIELDS, "options": OPTIONS,
                         "capabilities": self.provider.capabilities()}
@@ -54,6 +57,8 @@ class PeopleSearch:
             if path == "/api/leadfinder/places":
                 return {"places": self.places.suggest(query.get("q", [""])[0])}
         if method == "POST":
+            if path == "/api/leadfinder/credits/top-up":
+                return self.jobs.top_up(data)
             if path == "/api/leadfinder/estimate":
                 return pricing(data.get("count"), data.get("email", True), data.get("profile", True))
             if path == "/api/leadfinder/preview":

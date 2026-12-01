@@ -6,3 +6,4 @@
 - Provider contract — use the public v2 documentation at developer.instantly.ai. Job-listing exclusions, lead-quality counts, and exact selected-row conversion are mock-only because those controls lack public SuperSearch parameters.
 - Search links — keep state after the CRM hash route at #leads/people?q=… because the existing app uses a hash router and this keeps history navigation intact.
 - Destinations — reuse customer lists, and make the campaign option create an unsent CRM draft pointing at that list. Campaign agents belong to skipped Phase 10.
+- Demo billing — store quarter-credit units and reserve the maximum possible charge up front because a partner hit can cost more than the indicative 1.5-credit email quote. Production billing stays with the provider.

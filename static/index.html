@@ -547,6 +547,7 @@
       <nav class="people-modes" aria-label="Lead Finder modes">
         <a href="#leads" class="button secondary" id="people-mode">People</a>
         <a href="#leads/businesses" class="button secondary" id="people-business-mode">Businesses</a>
+        <button type="button" id="people-credit-button" class="secondary" hidden>Credits</button>
       </nav>
       <section id="people-workspace" aria-label="People Search">
         <div class="people-layout">
@@ -586,6 +587,14 @@
             </section>
           </div>
         </div>
+        <dialog id="people-credit-dialog" class="people-convert-dialog" aria-labelledby="people-credit-title">
+          <form id="people-credit-form" class="stack compact">
+            <h2 id="people-credit-title">Demo credits</h2>
+            <p class="hint">Demo credits are for testing this workspace.</p>
+            <label>Credits to add<input id="people-credit-amount" type="number" min="1" max="100000" value="500" required></label>
+            <div class="actions"><button type="submit" class="primary">Add demo credits</button><button type="button" class="secondary" id="people-credit-close">Close</button></div>
+          </form>
+        </dialog>
         <dialog id="people-convert-dialog" class="people-convert-dialog" aria-labelledby="people-convert-title">
           <form id="people-convert-form" class="stack">
             <div class="section-head">

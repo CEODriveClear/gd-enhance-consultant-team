@@ -276,7 +276,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/login" and not post:
                 self.output(303, b"", "text/plain", {"Location": "/"})
                 return
-            if path.startswith("/api/leadfinder/"):
+            if path == "/api/credits" or path.startswith("/api/leadfinder/"):
                 if post and (self.headers.get("X-GD-Request") != "1" or
                              self.headers.get("Sec-Fetch-Site") == "cross-site"):
                     raise Rejected(403, "Open the dashboard to perform this action.")
