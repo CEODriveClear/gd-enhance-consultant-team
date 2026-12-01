@@ -260,6 +260,10 @@
     dialog.showModal();
     openHome();
   });
+  document.addEventListener("gd:bulk-report", event => {
+    dialog.showModal();
+    void openReport(event.detail).catch(error => notice(error.message, true));
+  });
   for (const back of $$("[data-bulk-back]", dialog)) back.addEventListener("click", openHome);
   $("#bulk-home-refresh").addEventListener("click", event => void busy(event.currentTarget, refreshHome));
   $("#bulk-new").addEventListener("click", compose);

@@ -212,6 +212,35 @@ class BulkCampaignTest(unittest.TestCase):
         with patch("bulk_campaigns.call", return_value=response), self.assertRaises(Invalid):
             self.bulk.suggest(args)
 
+    def test_assistant_matches_crm_audience_without_sending_recipient_data_or_scheduling(self):
+        self.members(2, excluded=1)
+        other = self.desk.save_segment({"name": "Texas dental", "criteria": {"filters": {"region": ["US-TX"]}}})
+        self.settings.live = True
+        output = {"name": "Summer offer", "subject": "Summer hours", "body": "Reply if you need a time.",
+                  "followups": [], "audience_key": "list:1", "question": ""}
+        response = {"stop_reason": "end_turn", "content": [{"type": "text", "text": json.dumps(output)}]}
+        with patch("bulk_campaigns.call", return_value=response) as request:
+            result = self.bulk.assist({"prompt": "Email Sample audience about summer hours. Ask people to reply."})
+        self.assertEqual(result["audience"], {"key": "list:1", "kind": "list", "name": "Sample audience"})
+        payload = request.call_args.args[1]["messages"][0]["content"]
+        self.assertEqual(json.loads(payload)["candidates"], [result["audience"]])
+        self.assertNotIn("@example.test", payload)
+        output["audience_key"] = f"segment:{other['id']}"
+        response["content"][0]["text"] = json.dumps(output)
+        with patch("bulk_campaigns.call", return_value=response):
+            self.assertIsNone(self.bulk.assist({"prompt": "Email Sample audience about summer hours."})["audience"])
+        with self.desk.db() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM bulk_runs").fetchone()[0], 0)
+
+    def test_assistant_does_not_guess_between_equally_named_audiences(self):
+        self.members()
+        self.desk.save_segment({"name": "Sample audience", "criteria": {"filters": {"region": ["US-TX"]}}})
+        with patch("bulk_campaigns.call") as request:
+            result = self.bulk.assist({"prompt": "Send to Sample audience."})
+        request.assert_not_called()
+        self.assertIsNone(result["audience"])
+        self.assertEqual({item["kind"] for item in result["matches"]}, {"list", "segment"})
+
 
 class SesTransportTest(unittest.TestCase):
     def test_send_passes_one_recipient_configuration_set_and_unsubscribe_headers(self):
