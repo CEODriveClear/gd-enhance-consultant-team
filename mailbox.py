@@ -105,6 +105,13 @@ def sanitize_email_html(raw_html, cid_map=None):
                 return f"src={quote}{data_uri}{quote}"
             return match.group(0)
         cleaned = re.sub(r'(?i)src\s*=\s*(["\'])cid:([^"\']+)\1', replace_cid, cleaned)
+    # Replace unresolved CID or Gmail-private GD Enhance banner image tags with our live banner endpoint.
+    def fix_gd_banner_img(match):
+        tag = match.group(0)
+        if re.search(r'(?i)gd\s+enhance', tag) and re.search(r'(?i)src\s*=\s*["\'](?:cid:|https?://mail\.google\.com/)', tag):
+            return re.sub(r'(?i)src\s*=\s*(["\'])[^"\']+\1', r'src=\1/api/signature/banner\1', tag)
+        return tag
+    cleaned = re.sub(r'(?is)<img\b[^>]*>', fix_gd_banner_img, cleaned)
     return cleaned.strip()[:1_500_000]
 
 

@@ -169,16 +169,25 @@ class Handler(BaseHTTPRequestHandler):
     def _accepts_gzip(self):
         return "gzip" in self.headers.get("Accept-Encoding", "").lower()
 
-    def _send_security_headers(self, cache_control="no-store"):
+    def _send_security_headers(self, cache_control="no-store", email_frame=False):
         self.send_header("Cache-Control", cache_control)
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy",
-                         "default-src 'self'; script-src 'self'; style-src 'self'; form-action 'self'; "
-                         "frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
+        if email_frame:
+            self.send_header("X-Frame-Options", "SAMEORIGIN")
+            self.send_header("Content-Security-Policy",
+                             "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; "
+                             "img-src 'self' data: https:; font-src 'self' data: https:; "
+                             "frame-ancestors 'self'; base-uri 'self'; object-src 'none'")
+        else:
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Security-Policy",
+                             "default-src 'self'; script-src 'self'; style-src 'self'; "
+                             "img-src 'self' data: https:; frame-src 'self'; form-action 'self'; "
+                             "frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
 
-    def output(self, status, payload, mime="application/json", extra=None, *, cache_control="no-store", compress=True):
+    def output(self, status, payload, mime="application/json", extra=None, *,
+               cache_control="no-store", compress=True, email_frame=False):
         if mime == "application/json" and not isinstance(payload, (bytes, bytearray)):
             payload = json.dumps(payload, ensure_ascii=False).encode()
         elif isinstance(payload, str):
@@ -196,7 +205,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(payload)))
-        self._send_security_headers(cache_control)
+        self._send_security_headers(cache_control, email_frame=email_frame)
         for key, value in extra_headers.items():
             self.send_header(key, value)
         self.end_headers()
@@ -422,6 +431,25 @@ class Handler(BaseHTTPRequestHandler):
                     self.output(200, self.desk.prospect(int(path.rsplit("/", 1)[-1])))
                 elif re.fullmatch(r"/api/thread/[0-9]{1,12}", path):
                     self.output(200, self.desk.thread(int(path.rsplit("/", 1)[-1])))
+                elif (msg_html := re.fullmatch(r"/api/message/([0-9]{1,16})/html", path)):
+                    body_html = self.desk.message_html(int(msg_html[1]))
+                    doc = (
+                        '<!doctype html><html><head><meta charset="utf-8"><base target="_blank">'
+                        "<style>"
+                        "html,body{margin:0;padding:0;background:#ffffff;color:#182439;"
+                        "font-family:Arial,Helvetica,sans-serif;font-size:14.5px;line-height:1.52;"
+                        "font-weight:400;-webkit-font-smoothing:antialiased;overflow-wrap:anywhere;}"
+                        "body{padding:20px 24px;}"
+                        "p{margin:0 0 12px 0;}p:last-child{margin-bottom:0;}"
+                        "a{color:#1746a2;text-decoration:underline;}"
+                        "img{max-width:100%;height:auto;border:0;}"
+                        "blockquote,.gmail_quote{border-left:3px solid #cbd5e1;margin:12px 0;padding:2px 0 2px 14px;color:#475569;}"
+                        "pre{white-space:pre-wrap;font-family:inherit;}"
+                        "</style></head><body>"
+                        + body_html
+                        + "</body></html>"
+                    )
+                    self.output(200, doc, "text/html; charset=utf-8", email_frame=True)
                 else:
                     raise Rejected(404, "Page not found.")
                 return

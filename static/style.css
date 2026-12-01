@@ -851,12 +851,27 @@ legend { color: #e4ddfa; font-size: .85rem; font-weight: 640; padding: 0 .35rem;
 }
 
 /* Crisp formatted email viewer inside Inbox */
+[data-view="inbox"] .inbox-layout {
+  grid-template-columns: minmax(220px, 290px) minmax(0, 1fr);
+}
+@media (max-width: 820px) {
+  [data-view="inbox"] .inbox-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.message.has-email-html {
+  width: 100%;
+  max-width: 100%;
+  justify-self: stretch;
+  box-sizing: border-box;
+}
 .message-subject {
   display: block;
   font-size: 1.02rem;
   margin: 6px 0 8px;
 }
 .email-html-shell {
+  width: 100%;
   margin: 8px 0;
   border-radius: 12px;
   overflow: hidden;
@@ -867,7 +882,8 @@ legend { color: #e4ddfa; font-size: .85rem; font-weight: 640; padding: 0 .35rem;
 .email-html-frame {
   display: block;
   width: 100%;
-  min-height: 90px;
+  min-width: 100%;
+  min-height: 100px;
   border: 0;
   background: #ffffff;
 }

@@ -366,48 +366,54 @@ function messageText(body) {
   return wrap;
 }
 
-function buildEmailFrame(htmlBody) {
+function buildEmailFrame(messageId) {
   const shell = node("div", undefined, "email-html-shell");
   const frame = document.createElement("iframe");
   frame.className = "email-html-frame";
   frame.setAttribute("sandbox", "allow-same-origin allow-popups allow-popups-to-escape-sandbox");
   frame.setAttribute("referrerpolicy", "no-referrer");
   frame.setAttribute("title", "Email content");
-  const docHtml = `<!doctype html><html><head><meta charset="utf-8"><base target="_blank"><style>
-    html, body { margin: 0; padding: 0; background: #ffffff; color: #182439; font-family: Arial, Helvetica, sans-serif; font-size: 14.5px; line-height: 1.5; overflow-wrap: anywhere; }
-    body { padding: 18px 20px; }
-    p { margin: 0 0 12px 0; }
-    p:last-child { margin-bottom: 0; }
-    a { color: #1746a2; }
-    img { max-width: 100%; height: auto; }
-    blockquote { border-left: 3px solid #cbd5e1; margin: 12px 0; padding: 2px 0 2px 12px; color: #475569; }
-    pre { white-space: pre-wrap; font-family: inherit; }
-  </style></head><body>${htmlBody}</body></html>`;
-  frame.srcdoc = docHtml;
+  frame.src = "/api/message/" + messageId + "/html";
   const resize = () => {
     try {
       const doc = frame.contentDocument;
       if (!doc || !doc.body) return;
-      const h = Math.max(doc.documentElement.scrollHeight, doc.body.scrollHeight, 64);
-      frame.style.height = Math.min(h + 8, 2200) + "px";
+      frame.style.height = "1px";
+      const h = Math.max(doc.documentElement.scrollHeight, doc.body.scrollHeight, 80);
+      frame.style.height = Math.min(h + 12, 2400) + "px";
     } catch {
-      frame.style.height = "360px";
+      frame.style.height = "420px";
     }
   };
   frame.addEventListener("load", () => {
-    resize();
     try {
-      for (const img of frame.contentDocument.images) {
-        if (!img.complete) img.addEventListener("load", resize, {once: true});
-      }
-      for (const a of frame.contentDocument.querySelectorAll("a")) {
-        a.setAttribute("target", "_blank");
-        a.setAttribute("rel", "noopener noreferrer");
+      const doc = frame.contentDocument;
+      if (doc) {
+        const bannerFallback = state?.signature?.banner_url || "/api/signature/banner";
+        for (const img of doc.images) {
+          const maybeSwapBanner = () => {
+            if (/gd\s+enhance/i.test(img.alt || "") && img.getAttribute("src") !== bannerFallback) {
+              img.src = bannerFallback;
+            }
+          };
+          if (img.complete) {
+            if (img.naturalWidth === 0) maybeSwapBanner();
+          } else {
+            img.addEventListener("load", resize, {once: true});
+            img.addEventListener("error", () => { maybeSwapBanner(); resize(); }, {once: true});
+          }
+        }
+        for (const a of doc.querySelectorAll("a")) {
+          a.setAttribute("target", "_blank");
+          a.setAttribute("rel", "noopener noreferrer");
+        }
       }
     } catch {
       // Ignore cross-origin restrictions.
     }
-    window.setTimeout(resize, 180);
+    resize();
+    window.setTimeout(resize, 200);
+    window.setTimeout(resize, 600);
   });
   shell.append(frame);
   return shell;
@@ -431,12 +437,13 @@ async function openThread(id) {
   head.replaceChildren(group, control("Refresh", async () => { await refresh(); await openThread(id); }));
   const kinds = {inbound: "Customer", initial: "Initial outreach", followup: "Follow-up", auto_reply: "Automatic reply", manual: "You"};
   $("#messages").replaceChildren(...messages.map(entry => {
-    const box = node("div", undefined, "message " + (entry.kind === "inbound" ? "inbound" : "outbound"));
+    const hasHtml = contact.channel === "email" && Boolean(entry.body_html);
+    const box = node("div", undefined, "message " + (entry.kind === "inbound" ? "inbound" : "outbound") + (hasHtml ? " has-email-html" : ""));
     const suffix = entry.kind === "inbound" ? "" : " · " + (entry.delivery || entry.status);
     box.append(node("div", kinds[entry.kind] + suffix + " · " + campaignDate(entry.created), "pill"));
     if (entry.subject) box.append(node("strong", entry.subject, "message-subject"));
-    if (contact.channel === "email" && entry.body_html) {
-      box.append(buildEmailFrame(entry.body_html));
+    if (hasHtml) {
+      box.append(buildEmailFrame(entry.id));
     } else {
       box.append(messageText(entry.body));
     }

@@ -1503,6 +1503,14 @@ class Desk:
             ).fetchall()
         return {"contact": dict(c), "messages": [dict(row) for row in reversed(values)]}
 
+    def message_html(self, message_id):
+        with self.db() as db:
+            row = db.execute("SELECT body_html FROM messages WHERE id=?", (message_id,)).fetchone()
+        if row is None or not row["body_html"]:
+            raise Invalid("Formatted email content was not found.")
+        from mailbox import sanitize_email_html
+        return sanitize_email_html(row["body_html"])
+
     def manual(self, data):
         contact_id = number(data, "contact_id")
         request_id = "manual:" + field(data, "request_id", 80)
