@@ -258,3 +258,11 @@
   .campaign-roster { padding: 9px; }
   .campaign-roster-list .campaign-badge { font-size: .68rem; padding: 3px 6px; }
 }
+
+#campaign-inline-segment { display: grid; gap: 8px; }
+#campaign-inline-segment .facet-popover { position: static; width: 100%; margin-top: 4px; }
+#campaign-niche-copy > :is(label,button) { margin-top: 8px; }
+#segment-builder[open] { grid-template-rows: auto minmax(0, 1fr); }
+#segment-form, #prospect-view-form { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; }
+#segment-form .facet-popover { position: static; width: 100%; margin-top: 4px; }
+#segment-preview-roster .campaign-roster-list { max-height: 185px; }

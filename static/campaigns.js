@@ -25,8 +25,21 @@
   let report;
   let reviewState;
   let testState;
-  const plannerRoster = recipientRoster($("#campaign-planner-roster"));
-  const reviewRoster = recipientRoster($("#campaign-review-roster"));
+  let savedSegments = [];
+  let segmentRequest;
+  let facetRequest;
+  let inlineCriteria = {filters: {}};
+  let availableNiches = [];
+  let audienceCounts;
+  let lastSplit;
+  let nicheCopy = new Map();
+  const plannerRoster = SegmentUI.roster($("#campaign-planner-roster"), {onPage: showAudienceCounts});
+  const reviewRoster = SegmentUI.roster($("#campaign-review-roster"));
+  const primaryFilters = SegmentUI.filterMenus($("#campaign-primary-filters"), changeInlineFilter, SegmentUI.primaryFields);
+  const moreFilters = SegmentUI.filterMenus($("#campaign-more-filters"), changeInlineFilter, SegmentUI.otherFields);
+  const nicheChoice = $("#campaign-niche-choice");
+  const nicheSubject = $("#campaign-niche-subject");
+  const nicheBody = $("#campaign-niche-body");
 
   function routeForPage() {
     return location.hash.slice(1).split("/");
@@ -42,103 +55,127 @@
     return node("span", label, "campaign-badge" + (tone ? " campaign-badge-" + tone : ""));
   }
 
-  function recipientRoster(container) {
-    container.append($("#campaign-roster-template").content.cloneNode(true));
-    const summary = $("[data-roster-summary]", container);
-    const list = $("[data-roster-list]", container);
-    const body = $("tbody", list);
-    const pager = $(".campaign-roster-pager", container);
-    const previous = $("[data-roster-previous]", pager);
-    const next = $("[data-roster-next]", pager);
-    const statuses = {eligible: ["Eligible", "teal"], needs_consent: ["Needs consent", "warn"],
-      suppressed: ["Opted out / suppressed", "muted"]};
-    let selection, request, cursor, position;
-    let pages;
+  function audienceSelection() {
+    const base = {channel: fields.channel.value, stage: fields.stage.value};
+    if (fields.audience_mode.value === "list") return {...base, list_id: Number(fields.list_id.value)};
+    const segment_id = Number(fields.segment_id.value);
+    return segment_id ? {...base, list_id: 0, segment_id} : {...base, list_id: 0, criteria: inlineCriteria};
+  }
 
-    function controls() {
-      pager.hidden = !cursor && position === 0;
-      previous.disabled = Boolean(request) || position === 0;
-      next.disabled = Boolean(request) || !cursor;
-      $("[data-roster-page]", pager).textContent = "Page " + (position + 1);
+  function hasAudience(data) {
+    return Boolean(data.list_id || data.segment_id || SegmentUI.valid(data.criteria?.filters || {}));
+  }
+
+  function showAudienceCounts(data) {
+    audienceCounts = data?.excludes;
+    availableNiches = data?.niches || [];
+    syncAudienceControls();
+    syncNicheChoices();
+  }
+
+  function syncAudienceControls() {
+    const isList = fields.audience_mode.value === "list";
+    const selected = savedSegments.find(item => String(item.id) === fields.segment_id.value);
+    const usesSaved = Boolean(Number(fields.segment_id.value));
+    $("#campaign-list-controls").hidden = !isList;
+    $("#campaign-segment-controls").hidden = isList;
+    $("#campaign-inline-segment").hidden = usesSaved;
+    $("#campaign-edit-segment").hidden = !selected;
+    const hint = $("#campaign-selected-segment");
+    hint.hidden = !usesSaved;
+    hint.textContent = selected ? "Uses the saved segment’s current filters." : "Choose an available segment.";
+    const inherited = $("#campaign-inline-scope");
+    const list = state.lists.find(item => item.id === inlineCriteria.list_id);
+    inherited.textContent = [list?.name, inlineCriteria.q ? "Search “" + inlineCriteria.q + "”" : "",
+      inlineCriteria.stage ? "Pipeline stage: " + inlineCriteria.stage : "",
+      inlineCriteria.called && (inlineCriteria.called === "called" ? "Called prospects" : "Uncalled prospects"),
+    ].filter(Boolean).join(" · ");
+    inherited.hidden = !inherited.textContent;
+    $("#campaign-split-drafts").hidden = fields.channel.value !== "email" || !hasAudience(audienceSelection());
+    $("#campaign-side-audience").textContent = audienceCounts ? formatCount(audienceCounts.eligible) + " eligible of " +
+      formatCount(audienceCounts.channel_total) : (isList ? "Choose a list" : "Choose a segment or filters");
+  }
+
+  function renderNicheCopy() {
+    const copy = nicheCopy.get(nicheChoice.value);
+    nicheSubject.value = copy?.subject || "";
+    nicheBody.value = copy?.body || "";
+  }
+
+  function syncNicheChoices() {
+    const previous = nicheChoice.value;
+    const choices = new Map(availableNiches.map(item => [item.value, item.label]));
+    for (const slug of nicheCopy.keys()) if (!choices.has(slug)) choices.set(slug, slug || "Unassigned");
+    $("#campaign-niche-copy").hidden = fields.channel.value !== "email" || (choices.size < 2 && !nicheCopy.size);
+    nicheChoice.replaceChildren(...[...choices].map(([key, label]) => new Option(label, key)));
+    if (choices.has(previous)) nicheChoice.value = previous;
+    renderNicheCopy();
+  }
+
+  function setSegmentChoices(selection) {
+    const options = savedSegments.map(item => new Option(item.name, item.id));
+    if (Number(selection) && !savedSegments.some(item => String(item.id) === String(selection))) {
+      options.push(new Option("Saved segment " + selection, selection));
     }
+    fields.segment_id.replaceChildren(new Option("Custom filters", "0"), ...options);
+    fields.segment_id.value = String(selection || 0);
+  }
 
-    function renderPage(data, index) {
-      const {excludes: counts} = data;
-      const channel = selection.channel === "sms" ? "phone numbers" : "email addresses";
-      summary.textContent = [formatCount(counts.channel_total) + " " + channel,
-        formatCount(counts.eligible) + " eligible", formatCount(counts.needs_consent) + " without consent",
-        formatCount(counts.opted_out) + " suppressed"].join(" · ");
-      body.replaceChildren(...data.contacts.map(contact => {
-        const row = node("tr");
-        const identity = node("td");
-        const status = node("td");
-        const name = contact.name || contact.company;
-        if (name) identity.append(node("strong", name));
-        if (contact.company && contact.company !== name) identity.append(node("small", contact.company));
-        identity.append(node("span", contact.address, "campaign-roster-address"));
-        status.append(badge(...statuses[contact.status]));
-        row.append(identity, status);
-        return row;
-      }));
-      list.hidden = data.contacts.length === 0;
-      list.scrollTop = 0;
-      cursor = data.next_contact;
-      position = index;
-      controls();
-    }
-
-    async function loadPage(index) {
-      if (!selection || request) return;
-      request = new AbortController();
-      const {signal} = request;
-      if (!body.childElementCount) summary.textContent = "Loading list contacts…";
-      controls();
-      try {
-        const data = await api("/api/campaigns/contacts", {...selection, after: pages[index]}, {signal});
-        if (!signal.aborted) renderPage(data, index);
-      } catch (error) {
-        if (!signal.aborted) summary.textContent = error.message;
-      } finally {
-        if (!signal.aborted) {
-          request = null;
-          controls();
-        }
+  async function loadSavedSegments() {
+    segmentRequest?.abort();
+    segmentRequest = new AbortController();
+    const {signal} = segmentRequest;
+    try {
+      const data = await api("/api/segments", undefined, {signal});
+      if (!signal.aborted) {
+        savedSegments = data.segments;
+        setSegmentChoices(fields.segment_id.value);
+        syncAudienceControls();
       }
+    } catch (error) {
+      if (!signal.aborted) flash(error.message, true);
     }
+  }
 
-    function clear() {
-      request?.abort();
-      request = null;
-      selection = null;
-      position = 0;
-      cursor = null;
-      pages = [0];
-      body.replaceChildren();
-      list.hidden = true;
-      container.hidden = true;
+  async function loadInlineOptions(selection) {
+    facetRequest = new AbortController();
+    const {signal} = facetRequest;
+    try {
+      const data = await api("/api/segments/preview", selection, {signal});
+      if (signal.aborted) return;
+      primaryFilters.render(data.options, inlineCriteria.filters);
+      moreFilters.render(data.options, inlineCriteria.filters);
+      if (selection.channel === "email" && hasAudience(selection)) plannerRoster.show(selection, data);
+    } catch (error) {
+      if (!signal.aborted) flash(error.message, true);
     }
-
-    previous.addEventListener("click", () => void loadPage(position - 1));
-    next.addEventListener("click", () => {
-      pages[position + 1] = cursor;
-      void loadPage(position + 1);
-    });
-    return {
-      clear,
-      show(listId, channel, initial) {
-        clear();
-        if (!listId) return;
-        selection = {list_id: listId, channel};
-        container.hidden = false;
-        if (initial) renderPage(initial, 0);
-        else void loadPage(0);
-      },
-    };
   }
 
   function showPlannerRoster() {
-    if (!route.startsWith("planner") || $("#campaign-audience-pane").hidden) plannerRoster.clear();
-    else plannerRoster.show(Number(fields.list_id.value), fields.channel.value);
+    if (!route.startsWith("planner")) return;
+    facetRequest?.abort();
+    showAudienceCounts(null);
+    const selection = audienceSelection();
+    const inline = Boolean(selection.criteria);
+    if (inline) void loadInlineOptions(selection);
+    plannerRoster.show(hasAudience(selection) && (!inline || selection.channel === "sms") ? selection : null);
+  }
+
+  function changeInlineFilter(key, values) {
+    inlineCriteria = SegmentUI.withFilter(inlineCriteria, key, values);
+    fields.after_contact_id.value = 0;
+    showPlannerRoster();
+    changed();
+  }
+
+  function applyAudience(selection) {
+    if (!selection) return;
+    fields.audience_mode.value = "segment";
+    inlineCriteria = selection.criteria || {filters: {}};
+    setSegmentChoices(selection.segment_id || 0);
+    fields.after_contact_id.value = 0;
+    showPlannerRoster();
+    changed();
   }
 
   function metricCards(container, data) {
@@ -277,7 +314,7 @@
     $("#campaign-report-meta").replaceChildren(badge(channelLabel(payload.channel), "violet"), badge(label, tone));
     $("#campaign-report-audience").textContent = [data.list_name, formatCount(totals("recipients")) + " recipients",
       data.starts ? "First send " + campaignDate(data.starts, payload.window.timezone) : ""].filter(Boolean).join(" · ");
-    $("#campaign-report-next").hidden = !data.next_batch || !payload.list_id || data.cancelled;
+    $("#campaign-report-next").hidden = !data.next_batch || !(payload.list_id || payload.segment_id || payload.criteria) || data.cancelled;
     $("#campaign-report-pause").hidden = !active;
     $("#campaign-report-pause").textContent = data.paused ? "Resume" : "Pause";
     $("#campaign-report-cancel").hidden = !active;
@@ -290,12 +327,13 @@
     ]);
     $("#campaign-report-variants").hidden = !payload.variant_b;
     if (payload.variant_b) rows("campaign-variant-rows", data.stats.map(row => [
-      "Variant " + row.variant, formatCount(row.recipients), formatCount(row.initial_accepted),
+      row.variant === "N" ? "Niche-specific" : "Variant " + row.variant, formatCount(row.recipients), formatCount(row.initial_accepted),
       formatCount(row.initial_delivered), formatCount(row.replied),
       row.initial_accepted ? (row.replied / row.initial_accepted * 100).toFixed(1) + "%" : "—",
       formatCount(row.opted_out),
     ]), 7, "Variant results will appear after launch.");
-    rows("campaign-step-rows", [0, ...payload.steps.map((_, index) => index + 1)].map(index => {
+    const longest = Math.max(payload.steps.length, ...Object.values(payload.niche_sequences || {}).map(copy => copy.steps.length));
+    rows("campaign-step-rows", Array.from({length:longest + 1}, (_, index) => {
       const step = data.steps.find(item => item.step === index) || {};
       return [titleForStep(index), formatCount(step.enrolled), formatCount(step.accepted),
         formatCount(step.delivered), formatCount(step.queued)];
@@ -327,7 +365,6 @@
       $("#" + button.getAttribute("aria-controls")).hidden = !selected;
       if (selected && focus) button.focus();
     }
-    showPlannerRoster();
   }
 
   function steps() {
@@ -358,14 +395,15 @@
   function copyData() {
     const email = fields.channel.value === "email";
     return {channel: fields.channel.value, subject: email ? fields.subject.value : "", body: fields.body.value,
+      niche_sequences: email ? Object.fromEntries(nicheCopy) : {},
       steps: sequenceData(), variant_b: fields.ab.checked ? {
         subject: email ? fields.subject_b.value : "", body: fields.body_b.value,
       } : null};
   }
 
   function payload() {
-    return {...copyData(), ...offerData(),
-      name: fields.name.value.trim(), list_id: Number(fields.list_id.value), stage: fields.stage.value,
+    return {...copyData(), ...offerData(), ...audienceSelection(),
+      name: fields.name.value.trim(),
       recipient_limit: fields.recipient_limit.valueAsNumber, after_contact_id: fields.after_contact_id.valueAsNumber,
       starts: fields.starts.value ? new Date(fields.starts.value).toISOString() : "",
       window: {days: $$("input[name=days]:checked", form).map(input => Number(input.value)),
@@ -423,6 +461,12 @@
     draftRequest = crypto.randomUUID();
     revision = 0;
     copyTarget = null;
+    nicheCopy = new Map(Object.entries(data.niche_sequences || {}));
+    inlineCriteria = data.criteria || {filters: {}};
+    primaryFilters.render({}, inlineCriteria.filters);
+    moreFilters.render({}, inlineCriteria.filters);
+    fields.audience_mode.value = data.list_id && !data.criteria && !data.segment_id ? "list" : "segment";
+    setSegmentChoices(data.segment_id || 0);
     fields.channel.value = data.channel || "email";
     fields.name.value = data.name || "";
     populateLists();
@@ -454,6 +498,10 @@
     $("#campaign-draft-status").textContent = draft ? "Shared draft" : "";
     $("#campaign-discard").hidden = !draft;
     showTab("audience");
+    const handoff = SegmentUI.takeAudience();
+    if (handoff) applyAudience(handoff);
+    else showPlannerRoster();
+    if (route.startsWith("planner")) void loadSavedSegments();
   }
 
   function syncComposer() {
@@ -486,10 +534,7 @@
       "The demo simulates messages and skips weekly send windows." :
       "Messages outside your selected hours move to the next send window.";
     $("#campaign-side-channel").textContent = channelLabel(channel);
-    const list = state.lists.find(entry => entry.id === Number(fields.list_id.value));
-    $("#campaign-side-audience").textContent = list ?
-      (fields.stage.value ? "Stage filter applied" : formatCount(list[channel]) + " eligible of " +
-        formatCount(list[channel + "_total"])) : "Choose a list";
+    syncAudienceControls();
     $("#campaign-side-steps").textContent = (count + 1) + (count ? " messages" : " message") +
       (fields.ab.checked ? " · A/B" : "");
     const sender = $("#campaign-side-sender");
@@ -537,13 +582,29 @@
     const {data, payload: content} = reviewState;
     let issue = "";
     if (!data.count) issue = "This batch has no eligible recipients.";
-    else if (content.variant_b && data.count < 2) issue = "A/B tests need at least two recipients.";
+    else if (content.variant_b && data.ab_eligible < 2) issue = "A/B tests need at least two eligible recipients using the main sequence.";
     else if (!data.sender_ready) issue = "Connect your " + channelLabel(content.channel) + " sender in Sender setup.";
     else if (reviewState.stale) issue = "The audience changed. Close and review the campaign again.";
     $("#campaign-review-status").textContent = issue;
     $("#campaign-confirm").disabled = Boolean(issue);
     $("#campaign-launch").disabled = Boolean(issue) || !$("#campaign-confirm").checked;
     $("#campaign-review-test").disabled = !data.sender_ready;
+  }
+
+  function reviewSteps(preview, content) {
+    const step = $("#campaign-review-step");
+    const position = Number(step.value || 0);
+    step.replaceChildren(...preview.messages.map((message, index) => new Option(
+      titleForStep(message.step) + (preview.messages.some(item => item.step === message.step && item.variant === "B") ?
+        " · " + message.variant : ""), index)));
+    step.value = String(Math.min(position, preview.messages.length - 1));
+    $("#campaign-review-times").replaceChildren(...preview.times.map((time, index) =>
+      node("li", titleForStep(index) + " · " + campaignDate(time, content.window.timezone))));
+    const suffix = $("#campaign-review-niche");
+    suffix.hidden = preview.preview_niche == null;
+    const niche = preview.niches.find(item => item.value === preview.preview_niche);
+    suffix.textContent = niche ? niche.label + " sequence" : "Niche-specific sequence";
+    renderReviewMessage();
   }
 
   function displayReview(preview, content) {
@@ -553,27 +614,25 @@
     $("#campaign-review-time").textContent = campaignDate(preview.times[0], content.window.timezone);
     $("#campaign-review-count").textContent = formatCount(preview.count) + " eligible";
     $("#campaign-review-excludes").textContent = preview.has_more ? "More eligible contacts are available after this batch." : "";
-    reviewRoster.show(content.list_id, content.channel, preview);
+    const {list_id, channel, stage, segment_id, criteria} = content;
+    reviewRoster.show({list_id, channel, stage, segment_id: segment_id || 0, ...(criteria ? {criteria} : {})}, preview);
     const people = $("#campaign-review-person");
     people.replaceChildren(...(preview.samples.length ? preview.samples.map(person => new Option(
-      [person.name || person.prospect_name || person.company, person.address].filter(Boolean).join(" · "), person.id
+      [person.prospect_name || person.name || person.company, person.address,
+        person.status === "eligible" && !person.preview_only ? "" : "Preview only"].filter(Boolean).join(" · "), person.id
     )) : [new Option("Sample recipient", "")]));
     people.value = preview.sample_id || "";
     people.disabled = preview.samples.length < 2;
-    $("#campaign-review-step").replaceChildren(...preview.messages.map((message, index) => new Option(
-      titleForStep(message.step) + (preview.messages.some(item => item.step === message.step && item.variant === "B") ?
-        " · " + message.variant : ""), index)));
-    $("#campaign-review-times").replaceChildren(...preview.times.map((time, step) =>
-      node("li", titleForStep(step) + " · " + campaignDate(time, content.window.timezone))));
+    $("#campaign-review-step").value = "0";
+    reviewSteps(preview, content);
     $("#campaign-confirm").checked = false;
     $("#campaign-launch").textContent = state.mode === "demo" ? "Queue demo campaign" : "Queue campaign";
-    renderReviewMessage();
     syncReview();
     review.showModal();
   }
 
-  function openTest(content, message = {step: 0, variant: "A"}) {
-    testState = {content, message, request_id: crypto.randomUUID()};
+  function openTest(content, message = {step: 0, variant: "A"}, preview_niche = null) {
+    testState = {content, message, preview_niche, request_id: crypto.randomUUID()};
     testForm.reset();
     const sms = content.channel === "sms";
     const locationField = testForm.elements.destination;
@@ -582,7 +641,8 @@
     $("#campaign-test-label").textContent = sms ? "Your phone number" : "Your email address";
     $("#campaign-test-status").textContent = "";
     $("#campaign-test-message").textContent = titleForStep(message.step) +
-      (content.variant_b && (!message.step || message.variant === "B") ? " · Variant " + message.variant : "") +
+      (preview_niche !== null ? " · Niche-specific" : content.variant_b && (!message.step || message.variant === "B") ?
+        " · Variant " + message.variant : "") +
       (state.mode === "demo" ? " · Simulated delivery" : "");
     tester.showModal();
   }
@@ -594,6 +654,8 @@
     const previously = route;
     route = nextRoute;
     plannerRoster.clear();
+    facetRequest?.abort();
+    segmentRequest?.abort();
     loadController?.abort();
     loadController = new AbortController();
     const {signal} = loadController;
@@ -622,7 +684,7 @@
     } else if (page === "planner") {
       if (!id || !/^\d+$/.test(id)) {
         if (previously !== "planner/prepared") initializeEditor();
-        else showPlannerRoster();
+        else { showPlannerRoster(); void loadSavedSegments(); }
         return;
       }
       form.inert = true;
@@ -637,6 +699,8 @@
   }
 
   document.addEventListener("gd:navigate", event => navigateCampaigns(event.detail));
+  document.addEventListener("gd:segments-updated", () => { if (route.startsWith("planner")) void loadSavedSegments(); });
+  document.addEventListener("gd:segment-audience", () => applyAudience(SegmentUI.takeAudience()));
   document.addEventListener("gd:refresh", () => {
     if (route === "campaigns") overview();
     if (route === "planner" || route.startsWith("planner/")) {
@@ -719,10 +783,40 @@
       fields.after_contact_id.value = 0;
       populateLists();
     }
-    if (["list_id", "stage"].includes(event.target.name)) fields.after_contact_id.value = 0;
-    if (["list_id", "channel"].includes(event.target.name)) showPlannerRoster();
+    if (event.target === nicheSubject || event.target === nicheBody) rememberNicheCopy();
+    if (["list_id", "stage", "channel", "audience_mode", "segment_id"].includes(event.target.name)) {
+      fields.after_contact_id.value = 0;
+      showPlannerRoster();
+    }
     changed();
   });
+  function rememberNicheCopy() {
+    const prior = nicheCopy.get(nicheChoice.value);
+    const copy = {...prior, subject: nicheSubject.value, body: nicheBody.value};
+    if (copy.subject.trim() || copy.body.trim() || copy.steps) nicheCopy.set(nicheChoice.value, copy);
+    else nicheCopy.delete(nicheChoice.value);
+  }
+  nicheChoice.addEventListener("change", renderNicheCopy);
+  $("#campaign-clear-niche").addEventListener("click", () => {
+    nicheCopy.delete(nicheChoice.value);
+    syncNicheChoices();
+    changed();
+  });
+  $("#campaign-new-segment").addEventListener("click", () => SegmentUI.open(inlineCriteria, saved => {
+    if (saved) applyAudience({segment_id: saved.id, criteria: saved.criteria});
+  }));
+  $("#campaign-edit-segment").addEventListener("click", () => {
+    const saved = savedSegments.find(item => String(item.id) === fields.segment_id.value);
+    if (saved) SegmentUI.open({}, updated => applyAudience({segment_id: updated?.id, criteria: saved.criteria}), saved);
+  });
+  $("#campaign-split-drafts").addEventListener("click", event => run(event.currentTarget, async () => {
+    const data = payload();
+    const fingerprint = JSON.stringify(data);
+    if (lastSplit?.fingerprint !== fingerprint) lastSplit = {fingerprint, id: crypto.randomUUID()};
+    const result = await api("/api/campaigns/split-drafts", {payload: data, request_id: lastSplit.id});
+    flash(result.matched_pairs ? formatCount(result.created) + (result.created === 1 ? " draft" : " drafts") + " created, 0 launched." :
+      "No email contacts match these filters.");
+  }));
   $("#campaign-add-step").addEventListener("click", () => {
     if (steps().length >= limits[fields.channel.value]) return;
     addStep();
@@ -743,6 +837,7 @@
     const target = canUse ? copyTarget : fields.body;
     target.setRangeText("{" + token + "}", target.selectionStart, target.selectionEnd, "end");
     target.focus();
+    if (target === nicheSubject || target === nicheBody) rememberNicheCopy();
     changed();
   });
   $("#campaign-save").addEventListener("click", event => run(event.currentTarget, () => save(payload(), revision)));
@@ -790,10 +885,10 @@
       fields.name.focus();
       throw Error("Name your campaign.");
     }
-    if (!content.list_id) {
+    if (!hasAudience(content)) {
       showTab("audience");
-      fields.list_id.focus();
-      throw Error("Choose a customer list.");
+      (fields.audience_mode.value === "list" ? fields.list_id : fields.segment_id).focus();
+      throw Error("Choose a customer list or a segment with a niche or state / province.");
     }
     if (!content.body.trim() || (content.channel === "email" && !content.subject.trim())) {
       showTab("sequence");
@@ -813,8 +908,10 @@
       const preview = await api("/api/campaigns/preview", {...current.payload, sample_id: Number(event.target.value)});
       if (!review.open || reviewState !== current) return;
       current.stale = preview.audience_key !== current.data.audience_key;
-      if (!current.stale) current.data = preview;
-      renderReviewMessage();
+      if (!current.stale) {
+        current.data = preview;
+        reviewSteps(preview, current.payload);
+      }
       syncReview();
     });
   });
@@ -837,7 +934,7 @@
     }
   });
   $("#campaign-test-open").addEventListener("click", () => openTest(copyData()));
-  $("#campaign-review-test").addEventListener("click", () => openTest(reviewState.payload, reviewMessage()));
+  $("#campaign-review-test").addEventListener("click", () => openTest(reviewState.payload, reviewMessage(), reviewState.data.preview_niche));
   testForm.addEventListener("input", () => { if (testState) testState.request_id = crypto.randomUUID(); });
   testForm.addEventListener("submit", async event => {
     event.preventDefault();
@@ -848,7 +945,7 @@
     const status = $("#campaign-test-status");
     status.textContent = "Sending test…";
     try {
-      const result = await api("/api/campaigns/test", {...current.content, step: current.message.step,
+      const result = await api("/api/campaigns/test", {...current.content, step: current.message.step, preview_niche: current.preview_niche,
         variant: current.message.variant, request_id: current.request_id, destination: testForm.elements.destination.value,
         confirm_test: testForm.elements.confirm_test.checked});
       if (testState !== current) return;

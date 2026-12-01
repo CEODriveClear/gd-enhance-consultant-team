@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from contacts_csv import contact_rows, mark_import, write_contacts
 import prospects
+import segments
 from providers import ProviderError
 from offers import OFFER_FIELDS, offer_reply, write_sequence
 
@@ -26,6 +27,8 @@ YES = {"yes", "true", "1"}
 TOKEN_FIELDS = {"first_name", "company", "business", "booking_link", "payment_link"}
 SUBJECT_TOKENS = {"first_name", "company", "business"}
 STEP_LIMIT = {"email": 5, "sms": 3}
+AUDIENCE_CONTACTS = """FROM contacts c LEFT JOIN prospect_channels pc ON pc.contact_id=c.id
+    LEFT JOIN prospects p ON p.id=pc.prospect_id LEFT JOIN prospect_profiles pp ON pp.prospect_id=p.id"""
 STOP_WORDS = {"STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT", "REVOKE", "OPTOUT"}
 
 
@@ -209,7 +212,7 @@ class Desk:
                 "messages": {"step": "INTEGER NOT NULL DEFAULT 0", "variant": "TEXT NOT NULL DEFAULT 'A'",
                              "delivery": "TEXT NOT NULL DEFAULT ''", "delivery_detail": "TEXT NOT NULL DEFAULT ''",
                              "send_attempted": "INTEGER", "clicked": "INTEGER",
-                             "unsubscribe": "INTEGER NOT NULL DEFAULT 0"},
+                             "unsubscribe": "INTEGER NOT NULL DEFAULT 0", "niche_slug": "TEXT NOT NULL DEFAULT ''"},
             }.items():
                 existing = {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
                 for column, definition in columns.items():
@@ -225,6 +228,10 @@ class Desk:
                 if column not in profiles:
                     db.execute(f"ALTER TABLE prospect_profiles ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
             db.execute("CREATE INDEX IF NOT EXISTS prospect_profiles_region ON prospect_profiles(region, prospect_id)")
+            db.execute("CREATE INDEX IF NOT EXISTS prospect_profiles_niche_region ON prospect_profiles(niche_slug,region,prospect_id)")
+            for column in ("sub_niche", "headcount", "owner", "outreach_status", "email_verification"):
+                db.execute(f"CREATE INDEX IF NOT EXISTS prospect_profiles_{column} ON prospect_profiles({column},prospect_id)")
+            segments.backfill(db, bool(set(segments.DERIVED_FIELDS) - profiles))
             db.execute("""CREATE TABLE IF NOT EXISTS mission_goal (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
                 target_cents INTEGER NOT NULL,
@@ -324,7 +331,7 @@ class Desk:
                 rows.append(record)
             errors.extend(problems)
         if not rows:
-            raise Invalid("No valid contact addresses were found. " + " ".join(errors[:4]))
+            raise Invalid("No valid prospect records were found. " + " ".join(errors[:4]))
         with self.db(True) as db:
             write_contacts(db, name, rows)
         return {"valid": len({item[:2] for record in rows for item in record.channels}), "errors": errors[:25], "error_count": len(errors)}
@@ -387,20 +394,20 @@ class Desk:
                 mark_import(db, job["id"], "failed", detail)
         else:
             with self.db(True) as db:
-                total = db.execute("SELECT contact_channels FROM imports WHERE id=?", (job["id"],)).fetchone()[0]
-                if total:
+                result = db.execute("SELECT contact_channels,records,error_count FROM imports WHERE id=?", (job["id"],)).fetchone()
+                if result["contact_channels"] or result["records"] > result["error_count"]:
                     mark_import(db, job["id"], "done")
                 else:
-                    mark_import(db, job["id"], "failed", "No valid contact addresses were found.")
+                    mark_import(db, job["id"], "failed", "No valid prospect records were found.")
         path.unlink(missing_ok=True)
         return True
 
-    def make_message(self, db, contact, campaign, kind, body, subject="", due=None, reply=None, step=0, variant="A"):
+    def make_message(self, db, contact, campaign, kind, body, subject="", due=None, reply=None, step=0, variant="A", niche_slug=""):
         stamp = now()
         return db.execute(
-            """INSERT INTO messages(contact_id,campaign_id,kind,body,subject,status,due,created,updated,replied_to,step,variant)
-               VALUES (?,?,?,?,?,'queued',?,?,?,?,?,?)""",
-            (contact, campaign, kind, body, subject, due or stamp, stamp, stamp, reply, step, variant),
+            """INSERT INTO messages(contact_id,campaign_id,kind,body,subject,status,due,created,updated,replied_to,step,variant,niche_slug)
+               VALUES (?,?,?,?,?,'queued',?,?,?,?,?,?,?)""",
+            (contact, campaign, kind, body, subject, due or stamp, stamp, stamp, reply, step, variant, niche_slug),
         ).lastrowid
 
     def subject(self, data, required=False):
@@ -475,6 +482,31 @@ class Desk:
             raise Invalid("Configure a Stripe payment link and webhook to include a payment link.")
         return subject, body, sequence, variant
 
+    def niche_sequences(self, data, *, draft=False):
+        overrides = data.get("niche_sequences", {})
+        if not isinstance(overrides, dict) or len(overrides) > 50:
+            raise Invalid("Use up to 50 niche-specific sequences.")
+        if overrides and channel_of(data) != "email":
+            raise Invalid("Niche-specific sequences are available for email.")
+        result = {}
+        for slug, copy in overrides.items():
+            if not isinstance(slug, str) or len(slug) > 160 or slug != segments.niche_slug(slug) or not isinstance(copy, dict):
+                raise Invalid("Choose valid niche-specific copy.")
+            title = self.subject(copy)
+            body = field(copy, "body", 12000, False)
+            if not title and not body and "steps" not in copy:
+                continue
+            item = {"subject": title, "body": body}
+            if "steps" in copy:
+                item["steps"] = self.sequence_data(copy, "email")
+            if not draft:
+                prepared = {**data, **item, "subject": title or data.get("subject", ""),
+                            "body": body or data.get("body", ""), "variant_b": None}
+                title, body, sequence, _ = self.campaign_content(prepared)
+                item = {"subject": title, "body": body, "steps": sequence}
+            result[slug] = item
+        return result
+
     def launch(self, data):
         with self.db(True) as db:
             return self.queue_campaign(db, data)
@@ -492,18 +524,20 @@ class Desk:
             raise Invalid("Connect OpenAI or turn off automatic replies.")
         name = field(data, "name", 100)
         subject, body, sequence, variant = self.campaign_content(data)
+        overrides = self.niche_sequences(data)
         offer = self.offer_data(data) if data.get("offer") is not None else {}
         window = self.campaign_window(data)
         starts = self.first_send(data, window)
         audience, contacts, has_more, fingerprint = self.audience(db, data)
         if len(contacts) != number(data, "expected_recipients", 0, 1000) or (
-            "audience_key" in data and data["audience_key"] != fingerprint
+            ("criteria" in audience or "audience_key" in data) and data.get("audience_key") != fingerprint
         ):
             raise Invalid("The audience changed. Review the recipient batch again.")
         if not contacts:
             raise Invalid("There are no eligible recipients in this batch.")
-        if variant and len(contacts) < 2:
-            raise Invalid("An A/B test needs at least two eligible recipients.")
+        default_contacts = [contact for contact in contacts if contact["niche_slug"] not in overrides]
+        if variant and len(default_contacts) < 2:
+            raise Invalid("An A/B test needs at least two eligible recipients using the main sequence.")
         next_batch = contacts[-1]["id"] if has_more else None
         campaign = db.execute(
             """INSERT INTO campaigns(request_id,name,channel,subject,body,followup,delay_hours,auto_reply,auto_payment,
@@ -513,47 +547,83 @@ class Desk:
              data.get("auto_payment") is True, now(), json.dumps(offer), json.dumps(sequence), starts,
              next_batch, json.dumps(window), json.dumps(audience), json.dumps(variant or {})),
         ).lastrowid
+        db.executemany("INSERT INTO campaign_niche_sequences VALUES (?,?,?,?,?)", (
+            (campaign, slug, copy["subject"], copy["body"], json.dumps(copy["steps"])) for slug, copy in overrides.items()
+        ))
         variant_b_ids = set()
         if variant:
-            shuffled = sorted(contacts, key=lambda c: hashlib.sha256(f"{request_id}:{c['id']}".encode()).digest())
-            variant_b_ids = {c["id"] for c in shuffled[(len(contacts) + 1) // 2:]}
+            shuffled = sorted(default_contacts, key=lambda c: hashlib.sha256(f"{request_id}:{c['id']}".encode()).digest())
+            variant_b_ids = {c["id"] for c in shuffled[(len(shuffled) + 1) // 2:]}
         for contact in contacts:
-            b = contact["id"] in variant_b_ids
-            self.make_message(db, contact["id"], campaign, "initial", variant["body"] if b else body,
-                              variant["subject"] if b else subject, starts, variant="B" if b else "A")
+            slug = contact["niche_slug"]
+            copy = overrides.get(slug)
+            version = "N" if copy else "B" if contact["id"] in variant_b_ids else "A"
+            content = copy or (variant if version == "B" else {"body": body, "subject": subject})
+            self.make_message(db, contact["id"], campaign, "initial", content["body"], content["subject"], starts,
+                              variant=version, niche_slug=slug)
         return {"campaign_id": campaign, "queued": len(contacts), "starts": starts, "next_batch": next_batch}
 
     def require_sender(self, channel):
         if self.s.live and not (self.s.sms_ready if channel == "sms" else self.s.email_ready):
             raise Invalid(f"Connect a live {channel} sender first.")
 
-    def audience(self, db, data):
-        list_id = number(data, "list_id")
+    def audience_source(self, db, data, *, for_send=False, allow_unfiltered=False):
         channel = channel_of(data)
-        limit = number({"recipient_limit": 1000, **data}, "recipient_limit", 1, 1000)
-        after = number({"after_contact_id": 0, **data}, "after_contact_id", 0)
+        segment_id = number({"segment_id": 0, **data}, "segment_id", 0)
         stage = field(data, "stage", 20, False)
         if stage and stage not in prospects.STAGES:
             raise Invalid("Choose a valid pipeline stage.")
-        customer_list = db.execute("SELECT name FROM lists WHERE id=?", (list_id,)).fetchone()
-        if customer_list is None:
-            raise Invalid("Choose a customer list.")
-        if db.execute("SELECT 1 FROM imports WHERE list_name=? AND status IN ('queued','processing') LIMIT 1",
-                      (customer_list["name"],)).fetchone():
-            raise Invalid("Wait for this list’s import to finish.")
-        stage_filter = f" AND {prospects.STAGE_SQL}=?" if stage else ""
+        scope = {"stage": stage}
+        clauses, params = ["c.channel=?"], [channel]
+        if segment_id or data.get("criteria") is not None or "filters" in data:
+            saved = self.segment_record(db, segment_id) if segment_id else None
+            criteria = saved["criteria"] if saved else self.prospect_criteria(data.get("criteria", data))
+            if not allow_unfiltered:
+                segments.require_segment(criteria["filters"], Invalid)
+            scope.update(segment_id=segment_id, segment_name=saved["name"] if saved else "", criteria=criteria)
+            list_id = criteria["list_id"]
+            selected, values = prospects.criteria_scope(criteria)
+            facets, facet_values = segments.predicates(criteria["filters"])
+            clauses += ["p.id IS NOT NULL", *selected, *facets]
+            params += values + facet_values
+            if stage and stage != criteria["stage"]:
+                clauses.append(f"{prospects.STAGE_SQL}=?")
+                params.append(stage)
+        else:
+            list_id = number({"list_id": 0, **data}, "list_id", 0)
+            if not list_id:
+                raise Invalid("Choose a segment or customer list.")
+            if stage and for_send:
+                clauses.append(f"{prospects.STAGE_SQL}=?")
+                params.append(stage)
+        if list_id:
+            customer_list = db.execute("SELECT name FROM lists WHERE id=?", (list_id,)).fetchone()
+            if customer_list is None:
+                raise Invalid("Choose a customer list.")
+            list_name = customer_list["name"]
+            if for_send and db.execute("SELECT 1 FROM imports WHERE list_name=? AND status IN ('queued','processing') LIMIT 1",
+                                       (list_name,)).fetchone():
+                raise Invalid("Wait for this list’s import to finish.")
+            clauses.append("EXISTS(SELECT 1 FROM list_members lm WHERE lm.list_id=? AND lm.contact_id=c.id)")
+            params.append(list_id)
+            if "criteria" not in scope:
+                scope.update(list_id=list_id, list_name=list_name)
+        return scope, clauses, params
+
+    def audience(self, db, data):
+        limit = number({"recipient_limit": 1000, **data}, "recipient_limit", 1, 1000)
+        after = number({"after_contact_id": 0, **data}, "after_contact_id", 0)
+        scope, clauses, params = self.audience_source(db, data, for_send=True)
+        clauses += ["c.opted_in=1", "c.suppressed=0", "c.id>?"]
         rows = db.execute(
-            """SELECT c.id,c.name,c.address,p.name AS prospect_name,p.company
-               FROM list_members l JOIN contacts c ON c.id=l.contact_id
-               LEFT JOIN prospect_channels pc ON pc.contact_id=c.id LEFT JOIN prospects p ON p.id=pc.prospect_id
-               WHERE l.list_id=? AND c.channel=? AND c.opted_in=1 AND c.suppressed=0 AND c.id>?"""
-            + stage_filter + " ORDER BY c.id LIMIT ?",
-            (list_id, channel, after, *((stage,) if stage else ()), limit + 1),
+            f"""SELECT c.id,c.name,c.address,p.name AS prospect_name,p.company,COALESCE(pp.niche_slug,'') AS niche_slug
+                {AUDIENCE_CONTACTS}{segments.where(clauses)} ORDER BY c.id LIMIT ?""",
+            (*params, after, limit + 1),
         ).fetchall()
-        scope = {"list_id": list_id, "list_name": customer_list["name"], "stage": stage,
-                 "recipient_limit": limit, "after_contact_id": after}
+        scope.update(recipient_limit=limit, after_contact_id=after)
         batch = rows[:limit]
-        ids = json.dumps([scope, channel, [row["id"] for row in batch]], separators=(",", ":"))
+        members = [(row["id"], row["niche_slug"]) for row in batch]
+        ids = json.dumps([scope, data["channel"], members], separators=(",", ":"))
         return scope, batch, len(rows) > limit, hashlib.sha256(ids.encode()).hexdigest()
 
     def recipient_batch(self, data):
@@ -623,10 +693,12 @@ class Desk:
         with self.db(True) as db:
             row = db.execute(
                 """SELECT m.*,ct.address,ct.name,ct.channel,ct.opted_in,ct.suppressed,
-                          cp.paused,cp.auto_reply,cp.followup,cp.delay_hours,cp.sequence_json,cp.window_json,
+                          cp.paused,cp.auto_reply,cp.followup,cp.delay_hours,
+                          COALESCE(ns.sequence_json,cp.sequence_json) AS sequence_json,cp.window_json,
                           p.name AS prospect_name,p.company
                    FROM messages m JOIN contacts ct ON ct.id=m.contact_id
                    LEFT JOIN campaigns cp ON cp.id=m.campaign_id
+                   LEFT JOIN campaign_niche_sequences ns ON ns.campaign_id=m.campaign_id AND ns.niche_slug=m.niche_slug
                    LEFT JOIN prospect_channels pc ON pc.contact_id=ct.id LEFT JOIN prospects p ON p.id=pc.prospect_id
                    WHERE m.status=? AND m.due<=?
                      AND ((COALESCE(cp.paused,0)=0 AND COALESCE(cp.cancelled,0)=0) OR m.kind='manual')
@@ -861,7 +933,7 @@ class Desk:
             plans = enumerate(self.followup_times(stamp, sequence), 1)
         for index, (due, step) in plans:
             self.make_message(db, row["contact_id"], row["campaign_id"], "followup", step["body"],
-                              step.get("subject") or first_subject, due, anchor, index, row["variant"])
+                              step.get("subject") or first_subject, due, anchor, index, row["variant"], row["niche_slug"])
 
     def recover_stale(self):
         with self.db(True) as db:
@@ -872,19 +944,96 @@ class Desk:
             db.execute("""UPDATE campaign_tests SET status='unknown',detail='Check the provider before retrying.'
                           WHERE status='sending' AND created<?""", (now() - 120,))
 
-    def prospect_map(self, data):
-        search = field(data, "q", 120, False)
-        requested = field(data, "stage", 20, False)
-        call_filter = field(data, "called", 10, False)
-        if requested and requested not in prospects.STAGES:
+    def prospect_criteria(self, data):
+        if not isinstance(data, dict):
+            raise Invalid("Choose valid prospect filter settings.")
+        stage = field(data, "stage", 20, False)
+        called = field(data, "called", 10, False)
+        if stage and stage not in prospects.STAGES:
             raise Invalid("Choose a valid prospect stage.")
-        if call_filter not in ("", "called", "uncalled"):
+        if called not in ("", "called", "uncalled"):
             raise Invalid("Choose a valid call filter.")
-        list_id = number(data, "list_id", 0)
-        after = number(data, "after", 0)
+        return {"list_id": number({"list_id": 0, **data}, "list_id", 0), "q": field(data, "q", 120, False),
+                "stage": stage, "called": called, "filters": segments.clean_filters(data.get("filters", {}), Invalid)}
+
+    def directory_settings(self, data):
+        criteria = self.prospect_criteria(data)
+        sort = field(data, "sort", 24, False) or "default"
+        direction = field(data, "direction", 8, False) or "asc"
+        if sort not in (*prospects.DIRECTORY_FIELDS, "default") or direction not in ("asc", "desc"):
+            raise Invalid("Choose a valid sort column and direction.")
+        return {**criteria, "sort": sort, "direction": direction, "grouped": data.get("grouped") is True}
+
+    def prospect_map(self, data):
+        if data.get("directory") is True or "filters" in data or "sort" in data or data.get("grouped") is True:
+            settings = self.directory_settings(data)
+            offset = number({"offset": data.get("after", 0), **data}, "offset", 0)
+            group = field(data, "group", 160, False) if "group" in data else None
+            with self.db() as db:
+                db.execute("BEGIN")
+                return prospects.directory(db, settings, settings["sort"], settings["direction"].upper(), offset,
+                                           grouped=settings["grouped"], group=group)
+        criteria = self.prospect_criteria(data)
+        after = number({"after": 0, **data}, "after", 0)
         with self.db() as db:
             db.execute("BEGIN")
-            return prospects.snapshot(db, list_id, search, call_filter, requested, after)
+            return prospects.snapshot(db, criteria["list_id"], criteria["q"], criteria["called"], criteria["stage"], after)
+
+    def saved_views(self):
+        with self.db() as db:
+            rows = db.execute("SELECT id,name,settings FROM saved_views ORDER BY name COLLATE NOCASE")
+            return {"views": [dict(row, settings=json.loads(row["settings"])) for row in rows]}
+
+    def save_view(self, data):
+        name = field(data, "name", 100)
+        settings = self.directory_settings(data.get("settings"))
+        with self.db(True) as db:
+            row = db.execute("""INSERT INTO saved_views(name,settings,created,updated) VALUES (?,?,?,?)
+                              ON CONFLICT(name) DO UPDATE SET settings=excluded.settings,updated=excluded.updated
+                              RETURNING id,name""", (name, json.dumps(settings), now(), now())).fetchone()
+        return {**dict(row), "settings": settings}
+
+    def segment_record(self, db, segment_id):
+        row = db.execute("SELECT id,name,filters_json,created,updated FROM segments WHERE id=?", (segment_id,)).fetchone()
+        if not row:
+            raise Invalid("This segment is unavailable. Choose another segment.")
+        return self.read_segment(row)
+
+    def read_segment(self, row):
+        entry = dict(row)
+        entry["criteria"] = json.loads(entry.pop("filters_json"))
+        return entry
+
+    def segments(self):
+        with self.db() as db:
+            rows = db.execute("SELECT * FROM segments ORDER BY name COLLATE NOCASE")
+            return {"segments": [self.read_segment(row) for row in rows]}
+
+    def save_segment(self, data):
+        name = field(data, "name", 100)
+        criteria = self.prospect_criteria(data.get("criteria", data))
+        segments.require_segment(criteria["filters"], Invalid)
+        segment_id = number({"id": 0, **data}, "id", 0)
+        encoded = json.dumps(criteria)
+        stamp = now()
+        with self.db(True) as db:
+            try:
+                if segment_id:
+                    self.segment_record(db, segment_id)
+                    db.execute("UPDATE segments SET name=?,filters_json=?,updated=? WHERE id=?",
+                               (name, encoded, stamp, segment_id))
+                else:
+                    segment_id = db.execute("INSERT INTO segments(name,filters_json,created,updated) VALUES (?,?,?,?)",
+                                            (name, encoded, stamp, stamp)).lastrowid
+            except sqlite3.IntegrityError as exc:
+                raise Invalid("A segment already uses that name.") from exc
+            return self.segment_record(db, segment_id)
+
+    def delete_segment(self, data):
+        segment_id = number(data, "id")
+        with self.db(True) as db:
+            db.execute("DELETE FROM segments WHERE id=?", (segment_id,))
+        return {"ok": True}
 
     def prospect(self, prospect_id):
         with self.db() as db:
@@ -1044,20 +1193,20 @@ class Desk:
             raise Invalid("Choose a valid call filter.")
         if region and not re.fullmatch(r"(US|CA)-[A-Z]{2}", region):
             raise Invalid("Choose a state or province.")
-        return region, number(data, "list_id", 0), search, niche, call_filter, requested
+        return region, number(data, "list_id", 0), search, niche, call_filter, requested, field(data, "niche_slug", 160, False)
 
     def territory(self, data):
-        _, list_id, search, niche, call_filter, requested = self._territory_args(data)
+        _, list_id, search, niche, call_filter, requested, slug = self._territory_args(data)
         with self.db() as db:
-            return prospects.territory(db, list_id, search, niche, call_filter, requested)
+            return prospects.territory(db, list_id, search, niche, call_filter, requested, slug, data.get("options") is True)
 
     def territory_prospects(self, data):
-        region, list_id, search, niche, call_filter, requested = self._territory_args(data)
+        region, list_id, search, niche, call_filter, requested, slug = self._territory_args(data)
         if not region:
             raise Invalid("Choose a state or province.")
         after = number(data, "after", 0)
         with self.db() as db:
-            return prospects.territory_prospects(db, region, list_id, search, niche, call_filter, requested, after)
+            return prospects.territory_prospects(db, region, list_id, search, niche, call_filter, requested, after, slug)
 
     def dashboard(self):
         with self.db() as db:

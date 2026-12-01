@@ -12,10 +12,8 @@
   const feedback = $("#atlas-feedback");
   const directory = $("#prospect-list-view");
   const results = $("#prospect-results");
-  const columnLabels = node("div",undefined,"directory-columns");
   const stageSelect = node("select");
   const overviewHeading = $(".map-page-head h1", overview);
-  const smallScreen = matchMedia("(max-width: 680px)");
   const modal = $("#prospect-detail");
   const stageForm = $("#detail-stage");
   const callForm = $("#detail-call");
@@ -46,11 +44,26 @@
   let timer;
   let focusSearch = false;
   let unavailable = "";
+  let filters = {};
+  let sorting = {sort: "default", direction: "asc"};
+  let views = [];
+  let viewsRequest;
+  const groupRequests = new Map();
+  const grouped = $("#prospect-group-niche");
+  const savedView = $("#prospect-saved-view");
+  const viewDialog = $("#prospect-view-dialog");
+  const viewForm = $("#prospect-view-form");
+  const filterMenus = SegmentUI.filterMenus($("#prospect-filters"), (key, values) => {
+    filters = SegmentUI.withFilter({filters}, key, values).filters;
+    resetPages();
+  });
+  const columns = [
+    ["name", "Name"], ["company", "Business"], ["title", "Title"], ["niche", "Niche"], ["sub_niche", "Sub-niche"],
+    ["city", "City"], ["region", "State / Province"], ["country", "Country"], ["email", "Email"],
+    ["email_verification", "Email verification"], ["outreach_status", "Outreach status"], ["owner", "Owner"],
+    ["headcount", "Headcount"], ["stage", "Pipeline stage"],
+  ];
 
-  columnLabels.setAttribute("aria-hidden","true");
-  columnLabels.hidden = true;
-  for (const text of ["Prospect", "Contact", "Location", "Stage"]) columnLabels.append(node("span",text));
-  results.append(columnLabels);
   const stageLabel = node("label",undefined,"directory-filter");
   stageSelect.append(new Option("All stages", ""), ...atlasStages.map(info => new Option(info.label, info.id)));
   stageLabel.append(node("span","Filter prospects by stage","sr-only"),stageSelect);
@@ -92,7 +105,7 @@
 
   function readView() {
     const view = location.hash.split("/")[1];
-    setView(!unavailable && (view === "map" || (view !== "list" && !smallScreen.matches)));
+    setView(!unavailable && view === "map");
   }
 
   function prepareAtlas() {
@@ -125,9 +138,39 @@
     atlas = null;
   }
 
+  function abortGroups() {
+    for (const request of groupRequests.values()) request.abort();
+    groupRequests.clear();
+  }
+
   function clearDirectory() {
-    if (results.childElementCount > 1) results.replaceChildren(columnLabels);
-    columnLabels.hidden = true;
+    abortGroups();
+    viewsRequest?.abort();
+    results.replaceChildren();
+  }
+
+  function prospectCriteria() {
+    return {list_id:Number(list.value), called:calls.value, q:search.value.trim(), stage, filters};
+  }
+
+  function directorySettings() {
+    return {...prospectCriteria(), ...sorting, grouped:grouped.checked};
+  }
+
+  async function loadViews(selection = savedView.value) {
+    viewsRequest?.abort();
+    viewsRequest = new AbortController();
+    const {signal} = viewsRequest;
+    try {
+      const data = await api("/api/prospects/views", undefined, {signal});
+      if (signal.aborted) return;
+      views = data.views;
+      savedView.replaceChildren(new Option("Saved views", ""),
+        ...views.map(view => new Option(view.name, view.id)));
+      savedView.value = views.some(view => String(view.id) === selection) ? selection : "";
+    } catch (error) {
+      if (!signal.aborted) flash(error.message, true);
+    }
   }
 
   function syncOverview() {
@@ -145,6 +188,7 @@
     }
     updateLists();
     readView();
+    if (!mapView) void loadViews();
     void loadGraph();
     void refreshList();
   }
@@ -189,6 +233,7 @@
   function resetPages() {
     clearTimeout(timer);
     pageCursors = [0];
+    abortGroups();
     void refreshList();
   }
 
@@ -228,7 +273,9 @@
 
   async function refreshList() {
     if (!state || state.mode === "locked" || overview.hidden) return;
-    const filter = {list_id:Number(list.value),called:calls.value,q:search.value.trim(),stage,after:pageCursors.at(-1)};
+    const filter = mapView ?
+      {list_id:Number(list.value), called:calls.value, q:search.value.trim(), stage, after:0} :
+      {...directorySettings(), directory:true, offset:pageCursors.at(-1)};
     const key = JSON.stringify([mapView,filter]);
     if (listRequest && !listRequest.signal.aborted && key === listKey) return;
     listRequest?.abort();
@@ -263,67 +310,121 @@
     return tag;
   }
 
-  function contactLine(method, channel) {
-    const email = channel === "email";
-    const line = node("span", undefined, "directory-method");
-    line.append(icon(email ? "mail" : "phone"), node("span", email ? "Email " : "Phone ", "sr-only"));
-    const address = method.address;
-    const formatted = email ? address : address.replace(/^\+1(\d{3})(\d{3})(\d{4})$/, "+1 ($1) $2-$3");
-    const value = node("span", formatted, "directory-address");
-    value.title = address;
-    line.append(value);
-    if (method.total > 1) {
-      const extra = node("small", "+" + count(method.total - 1), "directory-additional");
-      extra.title = count(method.total - 1) + (email ? " more email addresses" : " more phone numbers");
-      line.append(extra);
+  function directoryTable(records) {
+    const frame = node("div", undefined, "prospect-table-scroll");
+    frame.tabIndex = 0;
+    frame.setAttribute("role", "region");
+    frame.setAttribute("aria-label", "Prospect table");
+    const table = node("table", undefined, "prospect-table");
+    const headings = node("tr");
+    for (const [key, label] of columns) {
+      const heading = node("th");
+      heading.scope = "col";
+      const active = sorting.sort === key || (sorting.sort === "default" && key === "niche");
+      if (active) heading.setAttribute("aria-sort", sorting.direction === "asc" ? "ascending" : "descending");
+      const button = node("button", undefined, "prospect-sort");
+      button.type = "button";
+      const icon = node("span", active ? (sorting.direction === "asc" ? "↑" : "↓") : "↕");
+      icon.setAttribute("aria-hidden", "true");
+      button.append(node("span", label), icon);
+      button.addEventListener("click", () => {
+        sorting = {sort:key, direction:sorting.sort === key && sorting.direction === "asc" ? "desc" : "asc"};
+        resetPages();
+      });
+      heading.append(button);
+      headings.append(heading);
     }
-    return line;
+    const head = node("thead");
+    const body = node("tbody");
+    head.append(headings);
+    body.append(...records.map(directoryRow));
+    table.append(head, body);
+    frame.append(table);
+    return frame;
   }
 
   function directoryRow(record) {
-    const button = node("button",undefined,"prospect-row");
-    button.type = "button";
-    button.dataset.prospectId = record.id;
-    button.dataset.stage = record.stage;
-    const name = record.display_name;
-    const nameWords = name.trim().split(/\s+/).filter(Boolean);
-    const initials = (nameWords.length > 1 ? nameWords.slice(0,2).map(word => Array.from(word)[0]).join("") :
-      Array.from(nameWords[0] || "?").slice(0,2).join("")).toUpperCase();
-    const monogram = node("span",initials,"directory-monogram");
-    monogram.setAttribute("aria-hidden","true");
-    const identity = node("span",undefined,"directory-identity");
-    const label = node("span",undefined,"prospect-row-name");
-    const title = node("strong",name);
-    title.title = name;
-    label.append(title);
-    const subtitle = [record.title, record.display_kind !== "company" && record.display_company].filter(Boolean).join(" · ");
-    if (subtitle) {
-      const secondary = node("small", subtitle);
-      secondary.title = subtitle;
-      label.append(secondary);
+    const row = node("tr", undefined, "prospect-table-row");
+    const name = node("button", record.display_name, "prospect-open");
+    name.type = "button";
+    name.dataset.prospectId = record.id;
+    const identity = node("th");
+    identity.scope = "row";
+    identity.append(name);
+    const email = record.methods?.email;
+    const address = node("span", email?.address || "—", "prospect-table-email");
+    if (email?.total > 1) {
+      const more = node("small", "+" + (email.total - 1));
+      more.title = (email.total - 1) + " more email addresses";
+      address.append(more);
     }
-    identity.append(monogram,label);
+    const country = {US: "United States", CA: "Canada"}[record.country] || record.country;
+    const fields = [
+      record.display_company, record.title, record.niche || "Unassigned", record.sub_niche || "Unassigned",
+      record.city, record.region_name || "No state", country, address, record.email_verification,
+      record.outreach_status, record.owner || "Unassigned", record.headcount || "Unassigned", stageTag(record.stage),
+    ];
+    row.append(identity, ...fields.map(value => {
+      const cell = node("td");
+      if (value instanceof Node) cell.append(value);
+      else cell.textContent = value || "—";
+      return cell;
+    }));
+    row.addEventListener("click", () => { selectedProspect = record.id; void openDetail(record.id, name); });
+    return row;
+  }
 
-    const methods = node("span",undefined,"directory-methods");
-    for (const channel of ["email","sms"]) {
-      const method = record.methods?.[channel];
-      if (method) methods.append(contactLine(method, channel));
+  function directoryGroups(groups) {
+    const expanded = new Set($$(".prospect-group[open]", results).map(section => section.dataset.niche));
+    abortGroups();
+    results.replaceChildren(...groups.map(group => {
+      const section = node("details", undefined, "prospect-group");
+      section.dataset.niche = group.value;
+      const heading = node("summary");
+      heading.append(node("strong", group.label), node("span", count(group.count) + " prospects"));
+      const content = node("div", undefined, "prospect-group-body");
+      section.append(heading, content);
+      section.open = expanded.has(group.value);
+      section.addEventListener("toggle", () => {
+        if (section.open && !content.childElementCount && !groupRequests.has(section)) {
+          void openGroup(section, content, group.value, 0);
+        }
+      });
+      return section;
+    }));
+  }
+
+  async function openGroup(section, container, niche, offset) {
+    groupRequests.get(section)?.abort();
+    const request = new AbortController();
+    groupRequests.set(section, request);
+    container.setAttribute("aria-busy", "true");
+    try {
+      const data = await api("/api/prospects", {...directorySettings(), group:niche, offset, directory:true},
+        {signal:request.signal});
+      if (request.signal.aborted || !section.isConnected) return;
+      if (!data.records.length) {
+        container.replaceChildren(node("p", "No prospects match this group.", "hint"));
+        return;
+      }
+      container.replaceChildren(directoryTable(data.records));
+      if (offset || data.next != null) {
+        const pager = node("div", undefined, "pager");
+        const back = control("Previous", () => openGroup(section, container, niche, Math.max(0, offset - 32)));
+        const next = control("Next", () => openGroup(section, container, niche, data.next));
+        back.disabled = !offset;
+        next.disabled = data.next == null;
+        pager.append(back, node("span", "Page " + (offset / 32 + 1)), next);
+        container.append(pager);
+      }
+    } catch (error) {
+      if (!request.signal.aborted) container.replaceChildren(node("p", error.message, "hint"));
+    } finally {
+      if (groupRequests.get(section) === request) {
+        groupRequests.delete(section);
+        container.setAttribute("aria-busy", "false");
+      }
     }
-    if (!methods.childElementCount) methods.append(node("small","No contact details","directory-missing"));
-
-    const location = node("span",undefined,"directory-location");
-    const place = [record.city,record.region_name].filter(Boolean).join(", ") || record.location;
-    location.append(node("span",place || "Location unavailable", place ? "directory-place" : "directory-missing"));
-    if (record.niche) location.append(node("small",record.niche));
-    location.title = [place, record.niche].filter(Boolean).join(" · ");
-
-    const details = node("span",undefined,"prospect-row-stage");
-    details.append(stageTag(record.stage),node("small",record.called ? outcomes[record.last_outcome] || "Called" : "Not called"));
-    const chevron = icon("chevron-right");
-    chevron.classList.add("prospect-chevron");
-    button.append(identity,methods,location,details,chevron);
-    button.addEventListener("click",() => { selectedProspect = record.id; void openDetail(record.id,button); });
-    return button;
   }
 
   function renderList(result) {
@@ -366,30 +467,29 @@
       icon("arrow-up-right"));
     $("#prospect-heading").textContent = stage ? stageLabels[stage] : "All prospects";
     $("#map-selection").textContent = stage ? stageLabels[stage] + " selected" : "All stages";
+    $("#map-back").hidden = !stage;
     if (mapView) return;
+    filterMenus.render(result.options, filters);
     const matched = count(result.matched) + (result.matched === 1 ? " prospect" : " prospects");
-    $("#prospect-summary").textContent = result.matched > result.records.length ? count(result.records.length) + " shown · " + matched : matched;
-    columnLabels.hidden = !result.records.length;
-    if (result.records.length) {
-      const page = node("div",undefined,"directory-entries");
-      page.append(...result.records.map(directoryRow));
-      results.replaceChildren(columnLabels,page);
-    }
+    $("#prospect-summary").textContent = grouped.checked || result.matched <= result.records.length ?
+      matched : count(result.records.length) + " shown · " + matched;
+    if (result.groups.length) directoryGroups(result.groups);
+    else if (result.records.length) results.replaceChildren(directoryTable(result.records));
     else {
-      const empty = node("div",undefined,"prospect-empty");
-      const filtered = stage || search.value || list.value !== "0" || calls.value;
-      empty.append(node("strong",filtered ? "No matching prospects" : "No prospects yet"),
-                   node("p",filtered ? "Adjust the search or filters." : "Import a list to start tracking engagement."));
+      const empty = node("div", undefined, "prospect-empty");
+      const filtered = stage || search.value || list.value !== "0" || calls.value || Object.keys(filters).length;
+      empty.append(node("strong", filtered ? "No matching prospects" : "No prospects yet"),
+                   node("p", filtered ? "Adjust the search or filters." : "Import a list to start tracking engagement."));
       if (!filtered) {
-        const link = node("a","Import a list","button primary");
-        link.href = "#lists";
-        empty.append(link);
+        const importLink = node("a", "Import a list", "button primary");
+        importLink.href = "#lists";
+        empty.append(importLink);
       }
-      results.replaceChildren(columnLabels,empty);
+      results.replaceChildren(empty);
     }
     results.scrollTop = 0;
     next = result.next;
-    $("#prospect-pager").hidden = !next && pageCursors.length === 1;
+    $("#prospect-pager").hidden = grouped.checked || (!next && pageCursors.length === 1);
     $("#prospect-previous").disabled = pageCursors.length === 1;
     $("#prospect-next").disabled = !next;
     $("#prospect-page").textContent = "Page " + pageCursors.length;
@@ -460,7 +560,8 @@
     const fields = [
       ["Title", record.title], ["Owner", record.owner], ["Website", record.website, true],
       ["LinkedIn", record.linkedin, true], ["Email verification", record.email_verification],
-      ["Outreach status", record.outreach_status], ["Source", record.source], ["Notes", record.notes],
+      ["Outreach status", record.outreach_status], ["Sub-niche", record.sub_niche], ["Headcount", record.headcount],
+      ["Source", record.source], ["Notes", record.notes],
     ].filter(([, value]) => value);
     $("#detail-profile").hidden = !fields.length;
     $("#detail-profile-fields").replaceChildren(...fields.map(([label, value, url]) => {
@@ -581,9 +682,53 @@
     if (location.hash !== hash) location.hash = hash;
     else syncOverview();
   });
-  smallScreen.addEventListener("change", () => {
-    if (overview.hidden || location.hash.includes("/")) return;
-    syncOverview();
+  grouped.addEventListener("change", resetPages);
+  $("#prospect-clear-filters").addEventListener("click", () => {
+    filters = {};
+    search.value = "";
+    calls.value = "";
+    list.value = "0";
+    stage = "";
+    stageSelect.value = "";
+    savedView.value = "";
+    filterMenus.close();
+    resetPages();
+  });
+  $("#prospect-save-segment").addEventListener("click", () => SegmentUI.open(prospectCriteria()));
+  $("#prospect-save-view").addEventListener("click", () => {
+    viewForm.elements.name.value = views.find(view => String(view.id) === savedView.value)?.name || "";
+    $("#prospect-view-status").textContent = "";
+    viewDialog.showModal();
+  });
+  viewForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    const button = event.submitter;
+    button.disabled = true;
+    try {
+      const saved = await api("/api/prospects/views", {name:viewForm.elements.name.value, settings:directorySettings()});
+      viewDialog.close();
+      await loadViews(String(saved.id));
+      flash("View saved.");
+    } catch (error) {
+      $("#prospect-view-status").textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+  savedView.addEventListener("change", () => {
+    const settings = views.find(view => String(view.id) === savedView.value)?.settings;
+    if (!settings) return;
+    filters = settings.filters;
+    search.value = settings.q;
+    calls.value = settings.called;
+    list.value = String(settings.list_id);
+    if (!list.value) list.value = "0";
+    stage = settings.stage;
+    stageSelect.value = stage;
+    sorting = {sort:settings.sort, direction:settings.direction};
+    grouped.checked = settings.grouped;
+    filterMenus.close();
+    resetPages();
   });
   $("#map-expand").addEventListener("click",() => expand(!surface.classList.contains("expanded")));
   $("#map-refresh").addEventListener("click",event => run(event.currentTarget,refresh));
@@ -598,7 +743,7 @@
     if (pageCursors.length > 1) { pageCursors.pop(); void refreshList(); }
   });
   modal.addEventListener("close",() => {
-    const row = $$(".prospect-row").find(item => item.dataset.prospectId === String(detail?.id) && item.offsetParent);
+    const row = $$(".prospect-open", results).find(item => item.dataset.prospectId === String(detail?.id) && item.offsetParent);
     const trigger = row || detailTrigger;
     if (trigger?.getClientRects().length) trigger.focus({preventScroll: true});
     detail = null;

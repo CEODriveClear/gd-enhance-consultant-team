@@ -14,7 +14,6 @@
 .directory-mode .map-footer { background: #101223; border-color: #242741; }
 
 #prospect-list-view {
-  --directory-columns: minmax(0, 1.04fr) minmax(0, 1.3fr) minmax(0, .88fr) minmax(76px, .66fr) 14px;
   --directory-inset: clamp(11px, 2.3cqi, 22px);
   container: prospect-directory / inline-size;
   background: linear-gradient(156deg, #13152a 0, #101122 170px, #0c0f1e 100%);
@@ -43,132 +42,71 @@
   border-color: #353756;
   font-size: .76rem;
 }
-.directory-columns {
-  position: sticky;
-  z-index: 1;
-  top: 0;
-  display: grid;
-  grid-template-columns: var(--directory-columns);
-  gap: 14px;
-  padding: 11px var(--directory-inset) 10px;
-  background: #15162a;
-  border-bottom: 1px solid #292b44;
-  color: #b5b8d4;
-  font-size: .65rem;
-  font-weight: 640;
-  letter-spacing: .085em;
-  text-transform: uppercase;
-}
-#prospect-list-view .prospect-results {
-  min-height: 230px;
-  max-height: clamp(300px, 56vh, 640px);
-  scrollbar-gutter: stable;
-  scrollbar-color: #49456c #101223;
-}
-.directory-entries { animation: directory-enter .22s ease-out both; }
-@keyframes directory-enter {
-  from { opacity: .7; transform: translateY(4px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-#prospect-list-view .prospect-row {
-  grid-template-columns: var(--directory-columns);
-  gap: 14px;
-  min-height: 67px;
-  padding: 11px var(--directory-inset);
-  position: relative;
-  border-color: #24263e;
-  color: #eef0ff;
-  background: transparent;
-  font-size: .81rem;
-  transition: background .18s ease, box-shadow .18s ease;
-}
-#prospect-list-view .prospect-row:hover,
-#prospect-list-view .prospect-row:focus-visible {
-  background: linear-gradient(90deg, #28234687, #181b32);
-  box-shadow: inset 2px 0 0 var(--tone, #a997f4);
-}
-#prospect-list-view .prospect-row:active { background: #242341; }
-.directory-identity { display: grid; grid-template-columns: 34px minmax(0, 1fr); align-items: center; gap: 9px; min-width: 0; }
-.directory-monogram {
-  display: grid;
-  width: 34px;
-  aspect-ratio: 1;
-  place-items: center;
-  border: 1px solid color-mix(in srgb, var(--tone) 28%, #272a46);
-  border-radius: 10px;
-  background: linear-gradient(145deg, color-mix(in srgb, var(--tone) 16%, #1b1e32), #191a2d);
-  color: color-mix(in srgb, var(--tone) 68%, white);
-  font-size: .67rem;
-  font-weight: 650;
-  letter-spacing: -.015em;
-}
-#prospect-list-view .prospect-row-name strong { font-size: .86rem; font-weight: 620; }
-#prospect-list-view .prospect-row small { color: #adb0cd; }
-.directory-methods, .directory-location { display: grid; gap: 5px; min-width: 0; }
-.directory-method { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
-.directory-method > .icon { flex: none; font-size: .72rem; color: #a69bd9; }
-.directory-address, .directory-place, .directory-location small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.directory-address { color: #d7def5; font-weight: 520; }
-.directory-method .directory-additional {
-  flex: none;
-  color: #beb5f0;
-  border: 1px solid #3a345b;
-  background: #221e36;
-  border-radius: 5px;
-  padding: 0 3px;
-  font-size: .63rem;
-  font-variant-numeric: tabular-nums;
-}
-.directory-place { font-weight: 520; }
-.directory-missing { color: #9196b6; font-weight: 470; font-size: .73rem; }
-#prospect-list-view .prospect-row-stage { justify-items: start; }
-#prospect-list-view .stage-tag { gap: 5px; border-radius: 999px; white-space: nowrap; }
-#prospect-list-view .stage-tag::before {
-  content: "";
-  width: 5px;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: currentColor;
-}
-#prospect-list-view .prospect-chevron {
-  font-size: .84rem;
-  color: #a6a1cd;
-  transition: transform .18s ease, color .18s ease;
-}
-#prospect-list-view .prospect-row:is(:hover,:focus-visible) .prospect-chevron { transform: translateX(2px); color: #e4dcff; }
-#prospect-list-view .prospect-empty { min-height: 225px; padding-inline: var(--directory-inset); }
-#prospect-list-view .pager {
-  min-height: 50px;
-  padding-inline: var(--directory-inset);
-  background: #121427;
-  border-color: #292b44;
-}
-#prospect-list-view .pager button { min-height: 36px; padding-inline: 12px; }
 
-@container prospect-directory (max-width: 625px) {
-  #prospect-list-view .directory-columns { display: none; }
-  #prospect-list-view .prospect-row {
-    grid-template-columns: minmax(0, 1fr) max-content 12px;
-    grid-template-areas: "identity stage open" "contact contact contact" "place place place";
-    gap: 8px 10px;
-    padding-block: 13px;
-    min-height: 0;
-  }
-  .directory-identity { grid-area: identity; }
-  .directory-methods { grid-area: contact; }
-  .directory-location { grid-area: place; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); gap: 9px; }
-  .directory-location small { align-self: center; }
-  .directory-methods, .directory-location { padding-inline-start: 43px; }
-  #prospect-list-view .directory-address { white-space: normal; overflow-wrap: anywhere; }
-  #prospect-list-view .prospect-row-stage { grid-area: stage; justify-items: end; text-align: right; }
-  #prospect-list-view .prospect-chevron { grid-area: open; }
+.prospect-filter-bar {
+  padding: 12px var(--directory-inset) 13px;
+  border-bottom: 1px solid #292b44;
+  display: grid;
+  gap: 11px;
 }
-@container prospect-directory (max-width: 350px) {
-  .directory-location { grid-template-columns: minmax(0, 1fr); gap: 3px; }
-  #prospect-list-view .prospect-row-name strong,
-  #prospect-list-view .prospect-row-name small { white-space: normal; overflow-wrap: anywhere; }
+.facet-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 134px), 1fr)); gap: 7px; min-width: 0; }
+.facet-menu { min-width: 0; position: relative; }
+.facet-menu summary {
+  display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; justify-content: space-between;
+  min-height: 36px; padding: 7px 8px; border: 1px solid #444061; border-radius: 8px;
+  background: #17192f; color: #ebe7fb; font-size: .75rem; font-weight: 600; cursor: pointer;
+  list-style: none;
 }
-@media (prefers-reduced-motion: reduce) {
-  .directory-entries { animation: none; }
-  #prospect-list-view .prospect-row, #prospect-list-view .prospect-chevron { transition: none; }
+.facet-menu summary::-webkit-details-marker { display: none; }
+.facet-menu summary:is(:hover, :focus-visible), .facet-menu[open] summary { border-color: #8c75be; }
+.facet-selection { color: #c8b7f5; white-space: nowrap; font-size: .69rem; }
+.facet-popover {
+  position: absolute; z-index: 6; width: max(100%, 208px); max-width: 310px; top: calc(100% + 4px);
+  max-height: 240px; padding: 4px; overflow-y: auto; border: 1px solid #5c507f; border-radius: 8px;
+  background: #17192f; box-shadow: 0 6px 16px #09081380;
+}
+.facet-menu:last-child .facet-popover { right: 0; }
+.facet-popover label { display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 6px; align-items: start; padding: 6px 7px; font-size: .74rem; color: #e0daf2; cursor: pointer; }
+.facet-popover label:is(:hover, :has(:checked)) { background: #282146; border-radius: 5px; }
+.facet-popover label input { margin: 3px 0 0; accent-color: #b39cf7; }
+.facet-popover label small { color: #c0b3e0; font-variant-numeric: tabular-nums; }
+.facet-group { padding: 6px 7px; font-size: .72rem; color: #b6accb; }
+.filter-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.filter-actions :is(button, select, .check) { min-height: 34px; font-size: .74rem; }
+.filter-actions .check { margin: 0; white-space: nowrap; }
+.filter-actions select { width: auto; max-width: 210px; }
+
+#prospect-list-view .prospect-results { min-height: 200px; max-height: none; overflow: visible; }
+.prospect-table-scroll { max-width: 100%; max-height: clamp(240px, 52vh, 630px); overflow: auto; scrollbar-color: #49456c #101223; }
+.prospect-table { min-width: 1660px; border-spacing: 0; }
+.prospect-table :is(th,td) { padding: 8px 10px; border-bottom: 1px solid #282940; font-size: .79rem; white-space: normal; text-align: left; }
+.prospect-table thead th { position: sticky; top: 0; z-index: 2; background: #1b1b34; white-space: nowrap; }
+.prospect-table thead th:first-child { left: 0; z-index: 3; }
+.prospect-table tbody th { min-width: 146px; max-width: 190px; position: sticky; left: 0; z-index: 1; background: #15172b; }
+.prospect-table tbody td { min-width: 94px; max-width: 210px; overflow-wrap: anywhere; }
+.prospect-table tbody tr:nth-child(even) :is(th, td) { background: #131527; }
+.prospect-table tbody tr:is(:hover, :focus-within) :is(th, td) { background: #211c38; }
+.prospect-table tbody tr { cursor: pointer; }
+.prospect-sort, .prospect-open { min-height: 24px; padding: 1px 0; border: 0; background: transparent; color: #eee8fb; font-size: inherit; text-align: left; }
+.prospect-sort { display: inline-flex; align-items: center; gap: 6px; }
+.prospect-sort span:last-child { color: #9f92bb; }
+.prospect-table th[aria-sort] .prospect-sort span:last-child, .prospect-open:hover { color: #d1baff; }
+.prospect-open { white-space: normal; overflow-wrap: anywhere; }
+.prospect-table-email { color: #b9dfe1; display: block; min-width: 170px; }
+.prospect-table-email small { margin-left: 4px; color: #c5b7e6; }
+.prospect-table .stage-tag { white-space: nowrap; }
+.prospect-group { border-bottom: 1px solid #292b44; }
+.prospect-group summary { padding: 12px var(--directory-inset); cursor: pointer; background: #17182c; font-size: .84rem; }
+.prospect-group summary span { margin-left: 10px; color: #bcb1d0; font-size: .76rem; }
+.prospect-group .hint { padding: 12px var(--directory-inset); }
+#prospect-list-view .prospect-empty { min-height: 200px; padding-inline: var(--directory-inset); }
+#prospect-list-view .pager { min-height: 48px; padding-inline: var(--directory-inset); background: #121427; border-color: #292b44; }
+#prospect-list-view .pager button { min-height: 34px; }
+.territory-segment-actions { display: flex; flex-wrap: wrap; gap: 7px; padding: 8px 12px; border-bottom: 1px solid #322d4a; }
+.territory-segment-actions button { min-height: 32px; padding: 5px 8px; font-size: .76rem; }
+
+@media (max-width: 560px) {
+  .facet-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .facet-popover { position: static; width: 100%; max-height: 180px; margin-top: 4px; }
+  .prospect-table tbody th { min-width: 118px; max-width: 134px; }
 }

@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS messages (
     opened INTEGER,
     replied_to INTEGER REFERENCES messages(id),
     step INTEGER NOT NULL DEFAULT 0,
+    niche_slug TEXT NOT NULL DEFAULT '',
     detail TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS message_queue ON messages(status, due, id);
@@ -60,6 +61,14 @@ CREATE TABLE IF NOT EXISTS campaign_drafts (
     version INTEGER NOT NULL DEFAULT 1,
     updated INTEGER NOT NULL,
     campaign_id INTEGER REFERENCES campaigns(id)
+);
+CREATE TABLE IF NOT EXISTS campaign_niche_sequences (
+    campaign_id INTEGER NOT NULL REFERENCES campaigns(id),
+    niche_slug TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    body TEXT NOT NULL,
+    sequence_json TEXT NOT NULL,
+    PRIMARY KEY (campaign_id, niche_slug)
 );
 CREATE TABLE IF NOT EXISTS campaign_tests (
     request_id TEXT PRIMARY KEY,
@@ -159,7 +168,24 @@ CREATE TABLE IF NOT EXISTS prospect_profiles (
     source TEXT NOT NULL DEFAULT '',
     notes TEXT NOT NULL DEFAULT '',
     outreach_status TEXT NOT NULL DEFAULT '',
-    owner TEXT NOT NULL DEFAULT ''
+    owner TEXT NOT NULL DEFAULT '',
+    niche_slug TEXT NOT NULL DEFAULT '',
+    sub_niche TEXT NOT NULL DEFAULT '',
+    headcount TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS segments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    filters_json TEXT NOT NULL,
+    created INTEGER NOT NULL,
+    updated INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS saved_views (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    settings TEXT NOT NULL,
+    created INTEGER NOT NULL,
+    updated INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS prospect_lists (
     prospect_id INTEGER NOT NULL REFERENCES prospects(id),
