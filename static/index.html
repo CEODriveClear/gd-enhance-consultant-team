@@ -17,6 +17,8 @@
   <script defer src="/atlas.js"></script>
   <script defer src="/prospect-map.js"></script>
   <script defer src="/lead-finder.js"></script>
+  <script defer src="/people-finder.js"></script>
+  <link rel="stylesheet" href="/people-finder.css">
   <script defer src="/territory.js"></script>
   <script defer src="/mission-globe.js"></script>
   <script defer src="/mission.js"></script>
@@ -541,7 +543,52 @@
       </section>
     </section>
     <section data-view="leads" hidden>
-      <header class="page-head"><p class="eyebrow">Pipeline</p><h1>Lead Finder</h1><p>Find businesses by niche and location, then review and save them to a list.</p></header>
+      <header class="page-head"><p class="eyebrow">Pipeline</p><h1>Lead Finder</h1></header>
+      <nav class="people-modes" aria-label="Lead Finder modes">
+        <a href="#leads" class="button secondary" id="people-mode">People</a>
+        <a href="#leads/businesses" class="button secondary" id="people-business-mode">Businesses</a>
+      </nav>
+      <section id="people-workspace" aria-label="People Search">
+        <div class="people-layout">
+          <aside class="panel people-filter-panel" aria-labelledby="people-filter-title">
+            <div class="section-head">
+              <h2 id="people-filter-title">Filters</h2>
+              <button type="button" id="people-clear" class="secondary">Clear all</button>
+            </div>
+            <form id="people-filters">
+              <div id="people-controls"></div>
+              <fieldset class="people-options"><legend>Search options</legend><div id="people-options"></div></fieldset>
+              <button class="primary" type="submit">Search people</button>
+            </form>
+          </aside>
+          <div class="people-main">
+            <section class="panel people-landing" id="people-landing">
+              <span class="eyebrow" id="people-provider-label">People Search</span>
+              <h2>Build your next prospect list</h2>
+              <p>Find people by role, company, or location. Preview profiles for free and choose who to add to your CRM.</p>
+            </section>
+            <section class="panel people-results" id="people-results" aria-labelledby="people-result-title" hidden>
+              <button type="button" class="secondary" id="people-back">Back to search</button>
+              <h2 id="people-result-title">Results</h2>
+              <p id="people-result-status" role="status"></p>
+              <div class="table-wrap" id="people-result-table">
+                <table aria-label="People Search results">
+                  <thead><tr><th scope="col"><input type="checkbox" id="people-select-all" aria-label="Select visible profiles"></th><th scope="col">Name</th><th scope="col">Title</th><th scope="col">Company</th><th scope="col">Location</th><th scope="col">LinkedIn</th></tr></thead>
+                  <tbody id="people-result-rows"></tbody>
+                </table>
+              </div>
+              <p class="hint" id="people-preview-note">The preview shows up to 50 profiles.</p>
+              <div class="people-result-bar" id="people-result-bar" hidden>
+                <strong id="people-result-count"></strong>
+                <button type="button" class="secondary" id="people-clear-selection" hidden>Clear selection</button>
+                <button type="button" class="primary" id="people-convert" disabled>Add to lists</button>
+              </div>
+            </section>
+          </div>
+        </div>
+      </section>
+      <div id="lead-business-workspace" hidden>
+      <p class="hint">Find businesses by niche and location, then review and save them to a list.</p>
       <form id="lead-search" class="panel search-panel stack compact">
         <p class="lead-setup" id="lead-setup" role="status" hidden></p>
         <div class="lead-search-fields">
@@ -597,6 +644,7 @@
           <table aria-label="Businesses found"><thead><tr><th scope="col">Select</th><th scope="col">Business</th><th scope="col">Location</th><th scope="col">Website and phone</th><th scope="col">Work email</th><th scope="col">CRM</th></tr></thead><tbody id="lead-results"></tbody></table>
         </div>
       </section>
+      </div>
     </section>
     <section data-view="discovery" hidden>
       <header class="page-head"><p class="eyebrow">Pipeline</p><h1>Email finder</h1><p>Find public company emails and compare them with your customer lists.</p></header>
