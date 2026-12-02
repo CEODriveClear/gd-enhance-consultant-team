@@ -33,8 +33,9 @@
 .mission-today {
   position: relative;
   z-index: 2;
+  flex: 0 0 auto;
   width: 100%;
-  margin: 0;
+  margin: 4px 0 0;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;

@@ -16,10 +16,9 @@ body.mission-mode .sidebar,
 body.mission-mode .workspace-shell { display: none; }
 
 .mission {
-  position: fixed; inset: 0; z-index: 20; display: grid; grid-template-rows: auto auto auto;
-  align-content: start;
-  gap: clamp(12px, 1.35vw, 20px); padding: clamp(14px, 1.5vw, 24px); padding-bottom: 92px;
-  overflow: auto; color: var(--sn-ink, #f8f7ff);
+  position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column;
+  gap: clamp(12px, 1.35vw, 18px); padding: clamp(14px, 1.4vw, 22px); padding-bottom: 36px;
+  overflow-y: auto; overflow-x: hidden; color: var(--sn-ink, #f8f7ff);
   background: #07060d;
 }
 .mission-bg {
@@ -30,7 +29,7 @@ body.mission-mode .workspace-shell { display: none; }
     radial-gradient(ellipse 52% 54% at 4% 88%, rgba(232, 121, 249, 0.16) 0%, transparent 56%),
     radial-gradient(ellipse 46% 42% at 32% 10%, rgba(94, 234, 212, 0.08) 0%, transparent 52%);
 }
-.mission-top, .mission-hero { position: relative; }
+.mission-top, .mission-hero, .mission-dock { position: relative; flex: 0 0 auto; }
 .mission-top { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; min-height: 48px; }
 .mission-top > button { justify-self: end; }
 .mission-kicker {
@@ -39,7 +38,11 @@ body.mission-mode .workspace-shell { display: none; }
   backdrop-filter: blur(12px);
   color: #dfd6fa; font-size: .72rem; font-weight: 600; letter-spacing: .1em; text-align: center; text-transform: uppercase;
 }
-.mission-hero { min-height: 0; display: grid; grid-template-columns: minmax(330px, 28%) minmax(0, 1fr); gap: clamp(14px, 1.45vw, 22px); }
+.mission-hero {
+  min-height: clamp(500px, calc(100dvh - 164px), 780px);
+  display: grid; grid-template-columns: minmax(330px, 28%) minmax(0, 1fr); gap: clamp(14px, 1.45vw, 22px);
+  align-items: stretch;
+}
 .glass {
   background: rgba(12, 11, 21, 0.9);
   border: 1px solid rgba(255, 255, 255, 0.09);
@@ -47,8 +50,9 @@ body.mission-mode .workspace-shell { display: none; }
   backdrop-filter: blur(20px) saturate(1.2);
 }
 .mission-copy, .mission-map, .territory-stage, .territory-panel {
-  border-radius: 24px; min-width: 0; min-height: 0;
+  border-radius: 24px; min-width: 0;
 }
+.territory-stage, .territory-panel { min-height: 0; }
 .mission-copy, .mission-map {
   position: relative; overflow: hidden;
   border-color: rgba(255, 255, 255, 0.095);
@@ -60,8 +64,7 @@ body.mission-mode .workspace-shell { display: none; }
   opacity: 0.7;
 }
 .mission-copy {
-  padding: clamp(18px, 1.8vw, 28px); display: flex; flex-direction: column;
-  overflow: visible;
+  padding: clamp(16px, 1.6vw, 26px); display: flex; flex-direction: column;
   background:
     radial-gradient(ellipse at 14% -8%, rgba(168, 85, 247, 0.28), transparent 58%),
     radial-gradient(ellipse at 92% 108%, rgba(251, 146, 60, 0.14), transparent 52%),
@@ -94,7 +97,7 @@ html:not(.booting) body.mission-mode .mission-hero { animation: mission-rise .46
 }
 .mission-subtitle { display: flex; gap: 8px; align-items: baseline; margin: 8px 0 0; color: var(--sn-muted, #9a94b4); font-size: .85rem; }
 .mission-subtitle strong { color: #f5f0ff; font-weight: 650; }
-.mission-progress { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 14px; margin-top: 24px; }
+.mission-progress { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 14px; margin-top: 18px; }
 .goal-ring { position: relative; width: clamp(72px, 6.2vw, 106px); aspect-ratio: 1; }
 .goal-ring svg { width: 100%; height: 100%; filter: drop-shadow(0 0 12px rgba(168, 85, 247, 0.36)); }
 .ring-track, #goal-arc { fill: none; stroke-width: 7; }
@@ -107,9 +110,9 @@ html:not(.booting) body.mission-mode .mission-hero { animation: mission-rise .46
 .recorded-label { color: var(--sn-muted, #9a94b4); font-size: .69rem; letter-spacing: .08em; text-transform: uppercase; font-weight: 640; }
 #mission-revenue { display: block; margin-top: 2px; font-size: clamp(1.25rem, 2.05vw, 2.2rem); letter-spacing: -.045em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; color: #fff; }
 #mission-source, #mission-note { color: var(--sn-muted, #9a94b4); font-size: .78rem; line-height: 1.48; }
-.goal-bar { height: 6px; margin-top: 20px; border-radius: 999px; background: rgba(255, 255, 255, 0.075); overflow: hidden; }
+.goal-bar { height: 6px; margin-top: 14px; border-radius: 999px; background: rgba(255, 255, 255, 0.075); overflow: hidden; }
 .goal-bar span { display: block; height: 100%; width: 0; border-radius: inherit; background: linear-gradient(90deg, #8b5cf6, #e879f9, #fb923c, #fde68a); transition: width .65s cubic-bezier(0.16, 1, 0.3, 1); }
-.mission-pace { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 18px 0 10px; }
+.mission-pace { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 14px 0 8px; }
 .mission-pace div {
   min-width: 0; padding: 10px 11px; border-radius: 13px;
   background: linear-gradient(155deg, rgba(22, 20, 38, 0.86), rgba(10, 9, 19, 0.94));
@@ -119,10 +122,10 @@ html:not(.booting) body.mission-mode .mission-hero { animation: mission-rise .46
 .mission-pace dd { margin: 4px 0 0; font-size: clamp(.78rem, 1vw, 1rem); font-weight: 660; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; color: #fff; }
 #mission-actual.is-ahead { color: #5eead4; }
 #mission-actual.is-behind { color: #fda4af; }
-.mission-copy .actions { margin-top: auto; padding-top: 18px; }
+.mission-copy .actions { margin-top: auto; padding-top: 14px; }
 
 .mission-map {
-  display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 13px;
+  display: grid; grid-template-rows: auto minmax(280px, 1fr) auto; gap: 12px;
   padding: clamp(14px, 1.45vw, 24px);
   background:
     radial-gradient(ellipse at 92% 0%, rgba(168, 85, 247, 0.16), transparent 54%),
@@ -210,8 +213,8 @@ html:not(.booting) body.mission-mode .mission-hero { animation: mission-rise .46
 
 /* Floating Superneon Pill Dock */
 .mission-dock {
-  position: fixed; left: 0; right: 0; bottom: max(14px, env(safe-area-inset-bottom, 14px)); z-index: 30;
-  width: fit-content; max-width: calc(100vw - 24px); margin-inline: auto; min-height: 52px;
+  z-index: 10; align-self: center;
+  max-width: 100%; min-height: 52px;
   display: flex; align-items: center; gap: 4px; padding: 6px;
   overflow-x: auto; overflow-y: hidden; scrollbar-width: none; border-radius: 999px;
   background: rgba(11, 10, 20, 0.94);
@@ -352,26 +355,25 @@ table { border-collapse: separate; border-spacing: 0; }
   .territory-frame { height: clamp(256px, 56vw, 460px); }
 }
 @media (max-width: 920px) {
-  .mission { display: flex; flex-direction: column; }
-  .mission-top, .mission-hero { flex: none; }
-  .mission-hero { grid-template-columns: minmax(0, 1fr); }
+  .mission-hero { min-height: 0; grid-template-columns: minmax(0, 1fr); }
   .mission-copy { grid-row: 2; padding: clamp(16px, 4vw, 30px); }
   .mission-copy .actions { margin-top: 0; }
   .mission-map { grid-row: 1; grid-template-rows: auto auto auto; }
   .mission-globe-stage { min-height: clamp(265px, 46vw, 415px); }
 }
 @media (min-width: 921px) and (max-height: 780px) {
-  .mission-globe-stage { min-height: 260px; }
+  .mission-map { grid-template-rows: auto minmax(240px, 1fr) auto; }
+  .mission-globe-stage { min-height: 240px; }
 }
 @media (max-width: 720px) {
-  .mission { padding: 12px 12px 86px; gap: 10px; }
+  .mission { padding: 12px 12px 28px; gap: 10px; }
   .mission-top { grid-template-columns: minmax(0, 1fr) auto; }
   .mission-kicker { grid-row: 2; grid-column: 1 / -1; justify-self: start; text-align: left; font-size: .65rem; }
   .mission-top > button { grid-column: 2; grid-row: 1; }
   .mission-copy, .mission-map { border-radius: 18px; }
   .mission-progress { margin-top: 18px; }
   .mission-globe-help { display: none; }
-  .mission-dock { bottom: max(10px, env(safe-area-inset-bottom, 10px)); max-width: calc(100vw - 16px); border-radius: 16px; }
+  .mission-dock { align-self: stretch; border-radius: 16px; }
   .mission-dock a { padding-inline: 10px; }
   .territory-panel { border-radius: 18px; }
   #territory-heading { scroll-margin-top: 68px; }
