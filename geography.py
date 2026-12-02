@@ -5,7 +5,10 @@ fitted projection so dots land on the same shapes the browser draws.
 """
 
 from datetime import date, datetime, timedelta
+from functools import lru_cache
 import json
+import math
+import re
 import unicodedata
 from pathlib import Path
 
@@ -29,6 +32,13 @@ US_NAMES = {
 US_ALIASES = {
     "dc": "DC", "d c": "DC", "washington dc": "DC", "washington d c": "DC",
     "puerto rico": "PR",
+    "ala": "AL", "ariz": "AZ", "ark": "AR", "calif": "CA", "colo": "CO", "conn": "CT",
+    "fla": "FL", "ill": "IL", "ind": "IN", "kan": "KS", "kans": "KS", "mass": "MA",
+    "mich": "MI", "minn": "MN", "miss": "MS", "mont": "MT", "neb": "NE", "nebr": "NE",
+    "nev": "NV", "okla": "OK", "ore": "OR", "oreg": "OR", "penn": "PA", "tenn": "TN",
+    "tex": "TX", "wash": "WA", "wis": "WI", "wisc": "WI",
+    "n y": "NY", "n j": "NJ", "n c": "NC", "s c": "SC", "n d": "ND", "s d": "SD",
+    "n m": "NM", "n h": "NH", "r i": "RI", "w va": "WV", "w v": "WV",
 }
 CA_NAMES = {
     "alberta": "AB", "british columbia": "BC", "manitoba": "MB", "new brunswick": "NB",
@@ -38,8 +48,58 @@ CA_NAMES = {
     "yukon territory": "YT",
 }
 CA_ALIASES = {
-    "pei": "PE", "nwt": "NT", "nfld": "NL", "newfoundland labrador": "NL",
+    "pei": "PE", "p e i": "PE", "nwt": "NT", "nfld": "NL", "newfoundland labrador": "NL",
+    "alta": "AB", "man": "MB", "ont": "ON", "que": "QC", "sask": "SK",
+    "b c": "BC", "n b": "NB", "n l": "NL", "n s": "NS", "n t": "NT", "n u": "NU", "y t": "YT",
 }
+
+CITY_ALIASES = {
+    ("CA-ON", "scarborough"): "toronto",
+    ("CA-ON", "north york"): "toronto",
+    ("CA-ON", "east york"): "toronto",
+    ("CA-ON", "york"): "toronto",
+    ("CA-ON", "woodbridge"): "vaughan",
+    ("CA-ON", "concord"): "vaughan",
+    ("CA-ON", "maple"): "vaughan",
+    ("CA-ON", "don mills"): "banbury don mills",
+    ("CA-ON", "willowdale"): "toronto",
+    ("CA-ON", "downsview"): "toronto",
+    ("CA-ON", "rexdale"): "etobicoke",
+    ("CA-ON", "bramalea"): "brampton",
+    ("CA-ON", "unionville"): "markham",
+    ("CA-QC", "lachine"): "montreal",
+    ("CA-QC", "lasalle"): "montreal",
+    ("CA-QC", "anjou"): "montreal",
+    ("CA-QC", "st laurent"): "montreal",
+    ("US-NY", "bay ridge"): "brooklyn",
+    ("US-NY", "riverdale"): "bronx",
+    ("US-NY", "midtown"): "manhattan",
+}
+
+COUNTRY_COORDINATES = {
+    "US": (-98.579, 39.828),
+    "CA": (-106.347, 56.130),
+}
+
+_DIRECTION_PREFIXES = {
+    "n": "north", "s": "south", "e": "east", "w": "west",
+    "ne": "northeast", "nw": "northwest", "se": "southeast", "sw": "southwest",
+}
+_CITY_WORD_EXPANSIONS = {
+    "ft": "fort", "mt": "mount", "ste": "sainte", "hts": "heights", "spgs": "springs",
+    "bch": "beach", "ctr": "center", "jct": "junction", "fls": "falls", "pk": "park",
+    "vlg": "village", "pt": "point", "hbr": "harbor", "lk": "lake", "mtn": "mountain",
+    "vly": "valley", "hls": "hills", "is": "island", "crk": "creek", "twp": "township",
+    "boro": "borough", "est": "estates", "gdns": "gardens", "grv": "grove", "rdg": "ridge",
+    "sta": "station", "ter": "terrace", "wds": "woods", "univ": "university",
+}
+_MUNICIPAL_PREFIXES = ("city of ", "town of ", "village of ", "borough of ", "township of ")
+_MUNICIPAL_SUFFIXES = (
+    " charter township", " township", " twp", " municipality", " borough", " boro",
+    " village", " town", " city", " cdp",
+)
+_TRAILING_POSTAL = re.compile(r"(?:\s+\d{5}(?:-\d{4})?|\s+[a-z]\d[a-z]\s*\d[a-z]\d)$")
+_PARENS = re.compile(r"\([^)]*\)")
 
 US_COUNTRIES = {"us", "usa", "u s", "u s a", "united states", "united states of america", "america"}
 CA_COUNTRIES = {"ca", "can", "canada"}
@@ -94,6 +154,10 @@ def _match_region(token):
     key = fold(token)
     if not key:
         return ""
+    if key.startswith("us ") and key[3:] in US_CODES:
+        return "US-" + US_CODES[key[3:]]
+    if key.startswith("ca ") and key[3:] in CA_CODES:
+        return "CA-" + CA_CODES[key[3:]]
     if key in US_CODES:
         return "US-" + US_CODES[key]
     if key in CA_CODES:
@@ -148,6 +212,12 @@ def resolve_place(city="", state="", country="", location=""):
         country = country or parsed_country
     country_code = _match_country(country)
     region = _match_region(state)
+    if not region and state:
+        # Handle "TX 78701", "Texas, USA", etc. in a state column.
+        parsed_city, parsed_state, parsed_country = _split_location(state)
+        region = _match_region(parsed_state or parsed_city)
+        if not country_code and parsed_country:
+            country_code = _match_country(parsed_country)
     if region and country_code and not region.startswith(country_code + "-"):
         # "CA" plus a US state, or a province with United States. Keep the
         # state when it is a full name; keep the country when the state is only
@@ -167,7 +237,6 @@ def resolve_place(city="", state="", country="", location=""):
 
 
 def albers(lon, lat, lon0, lat0, lat1, lat2):
-    import math
     phi = math.radians(lat)
     lam = math.radians(lon)
     phi0 = math.radians(lat0)
@@ -180,6 +249,18 @@ def albers(lon, lat, lon0, lat0, lat1, lat2):
     rho = math.sqrt(max(c - 2 * n * math.sin(phi), 0)) / n
     theta = n * (lam - lam0)
     return rho * math.sin(theta), rho0 - rho * math.cos(theta)
+
+
+def inverse_albers(x, y, lon0, lat0, lat1, lat2):
+    phi0, phi1, phi2, lam0 = map(math.radians, (lat0, lat1, lat2, lon0))
+    n = 0.5 * (math.sin(phi1) + math.sin(phi2))
+    c = math.cos(phi1) ** 2 + 2 * n * math.sin(phi1)
+    rho0 = math.sqrt(c - 2 * n * math.sin(phi0)) / n
+    dy = rho0 - y
+    rho = math.hypot(x, dy)
+    theta = math.atan2(x, dy)
+    sin_phi = max(-1.0, min(1.0, (c - (rho * n) ** 2) / (2 * n)))
+    return math.degrees(lam0 + theta / n), math.degrees(math.asin(sin_phi))
 
 
 def project_point(lon, lat, region, frames):
@@ -227,6 +308,8 @@ class Gazetteer:
 
 _GAZETTEER = None
 _ATLAS = None
+_REGION_COORDS = None
+_REGION_POINTS = None
 
 
 def gazetteer():
@@ -243,28 +326,197 @@ def atlas():
     return _ATLAS
 
 
+def _load_region_centers():
+    global _REGION_COORDS, _REGION_POINTS
+    if _REGION_COORDS is not None:
+        return
+    data = atlas()
+    frames = data.get("frames") or {}
+    coords = {}
+    points = {}
+    for entry in data.get("regions") or ():
+        rid = entry.get("id")
+        label = entry.get("label")
+        if not rid or not label or len(label) < 2:
+            continue
+        lx, ly = float(label[0]), float(label[1])
+        points[rid] = (round(lx, 1), round(ly, 1))
+        frame = frames.get(rid if rid in INSET_REGIONS else "main")
+        if frame:
+            ax = (lx - frame["tx"]) / frame["sx"]
+            ay = (ly - frame["ty"]) / frame["sy"]
+            lon, lat = inverse_albers(ax, ay, frame["lon0"], frame["lat0"], frame["lat1"], frame["lat2"])
+            coords[rid] = (round(lon, 3), round(lat, 3))
+    _REGION_COORDS = coords
+    _REGION_POINTS = points
+
+
+def region_coordinates(region):
+    """Representative (lon, lat) centroid for a US state or Canadian province."""
+    if not region:
+        return None
+    _load_region_centers()
+    return _REGION_COORDS.get(region)
+
+
+def region_point(region):
+    """Representative SVG (x, y) centroid for a US state or Canadian province."""
+    if not region:
+        return None
+    _load_region_centers()
+    return _REGION_POINTS.get(region)
+
+
+def country_coordinates(country):
+    """Representative (lon, lat) centroid for US or CA."""
+    return COUNTRY_COORDINATES.get(country)
+
+
+def country_point(country):
+    """Representative SVG (x, y) centroid for US or CA."""
+    coords = country_coordinates(country)
+    if not coords:
+        return None
+    frames = atlas().get("frames")
+    if not frames:
+        return None
+    x, y = project_point(coords[0], coords[1], "", frames)
+    return round(x, 1), round(y, 1)
+
+
+def _city_candidates(region, city):
+    """Yield normalized gazetteer lookup keys in priority order."""
+    raw = (city or "").strip()
+    if not raw:
+        return
+    seen = set()
+
+    def emit(candidate):
+        if candidate and candidate not in seen:
+            seen.add(candidate)
+            return candidate
+        return None
+
+    base = fold(raw)
+    if base in {"new york city", "nyc"}:
+        base = "new york"
+    elif base in {"washington dc", "washington d c"}:
+        base = "washington"
+    for item in (base, CITY_ALIASES.get((region, base))):
+        if (out := emit(item)):
+            yield out
+
+    cleaned = _PARENS.sub(" ", raw)
+    cleaned_key = _TRAILING_POSTAL.sub("", fold(cleaned)).strip()
+    if region and "-" in region:
+        abbr = region.split("-", 1)[1].lower()
+        rname = fold(region_name(region))
+        if cleaned_key.endswith(" " + abbr) and len(cleaned_key) > len(abbr) + 2:
+            cleaned_key = cleaned_key[:-(len(abbr) + 1)].strip()
+        elif rname and cleaned_key.endswith(" " + rname) and len(cleaned_key) > len(rname) + 2:
+            cleaned_key = cleaned_key[:-(len(rname) + 1)].strip()
+    for prefix in _MUNICIPAL_PREFIXES:
+        if cleaned_key.startswith(prefix) and len(cleaned_key) > len(prefix) + 1:
+            cleaned_key = cleaned_key[len(prefix):].strip()
+            break
+
+    seeds = [base]
+    if cleaned_key and cleaned_key != base:
+        seeds.append(cleaned_key)
+        for item in (cleaned_key, CITY_ALIASES.get((region, cleaned_key))):
+            if (out := emit(item)):
+                yield out
+
+    for seed in list(seeds):
+        words = seed.split()
+        if not words:
+            continue
+        # Expand USPS / directional / saint abbreviations
+        expanded = list(words)
+        if len(expanded) >= 2 and expanded[0] in _DIRECTION_PREFIXES:
+            expanded[0] = _DIRECTION_PREFIXES[expanded[0]]
+        expanded = [_CITY_WORD_EXPANSIONS.get(w, w) for w in expanded]
+        exp_key = " ".join(expanded)
+        for item in (exp_key, CITY_ALIASES.get((region, exp_key))):
+            if (out := emit(item)):
+                yield out
+        if exp_key != seed:
+            seeds.append(exp_key)
+        # Swap internal "st" <-> "saint" (gazetteer has both "st ..." and "... saint ...")
+        if "st" in words:
+            st_to_saint = " ".join("saint" if w == "st" else w for w in words)
+            if (out := emit(st_to_saint)):
+                yield out
+        if "saint" in words:
+            saint_to_st = " ".join("st" if w == "saint" else w for w in words)
+            if (out := emit(saint_to_st)):
+                yield out
+        if "sainte" in words:
+            ste_to_st = " ".join("st" if w == "sainte" else w for w in words)
+            if (out := emit(ste_to_st)):
+                yield out
+
+    # Strip trailing municipal qualifiers ("township", "village", "city", etc.)
+    for seed in list(seeds):
+        for suffix in _MUNICIPAL_SUFFIXES:
+            if seed.endswith(suffix) and len(seed) > len(suffix) + 1:
+                stripped = seed[:-len(suffix)].strip()
+                for item in (stripped, CITY_ALIASES.get((region, stripped))):
+                    if (out := emit(item)):
+                        yield out
+
+    # Split hyphenated or slash-separated names ("Dallas/Fort Worth", "Winston-Salem")
+    head = fold(cleaned.replace("–", "-").replace("/", "-").split("-", 1)[0])
+    for item in (head, CITY_ALIASES.get((region, head))):
+        if (out := emit(item)):
+            yield out
+    # Joined without spaces ("De Kalb" -> "dekalb")
+    if " " in base:
+        compact = base.replace(" ", "")
+        if len(compact) >= 4 and (out := emit(compact)):
+            yield out
+
+
+@lru_cache(maxsize=65536)
+def infer_city_region(city, country=""):
+    """Infer an unambiguous US/CA region code from a city name."""
+    books = gazetteer()
+    key = fold(city)
+    if key in {"new york city", "nyc"}:
+        return "US-NY" if country in {"", "US"} else ""
+    if key in {"washington dc", "washington d c"}:
+        return "US-DC" if country in {"", "US"} else ""
+    for (alias_region, alias_key) in CITY_ALIASES:
+        if alias_key == key and (not country or alias_region.startswith(country + "-")):
+            return alias_region
+    for candidate in _city_candidates("", city):
+        inferred = books.infer_region(candidate, country)
+        if inferred:
+            return inferred
+    return ""
+
+
 def locate_record(city="", state="", country="", location=""):
     place = resolve_place(city, state, country, location)
     if not place["region"] and place["city_key"]:
-        inferred = gazetteer().infer_region(place["city_key"], place["country"])
+        inferred = infer_city_region(place["city"], place["country"])
         if inferred:
             place["region"] = inferred
             place["country"] = inferred.split("-", 1)[0]
     return place
 
 
+@lru_cache(maxsize=65536)
 def city_coordinates(region, city):
     """Longitude and latitude from the city gazetteer, when available."""
-    key = fold(city)
-    if key in {"new york city", "nyc"}:
-        key = "new york"
+    if not region or not city:
+        return None
     books = gazetteer()
-    hit = books.locate(region, key)
-    if hit is None:
-        head = fold(city.replace("–", "-").replace("/", "-").split("-", 1)[0])
-        if head and head != key:
-            hit = books.locate(region, head)
-    return hit
+    for candidate in _city_candidates(region, city):
+        hit = books.locate(region, candidate)
+        if hit is not None:
+            return hit
+    return None
 
 
 def city_point(region, city, coordinates=None):

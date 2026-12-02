@@ -119,8 +119,12 @@ function paintMap(svg, data, options = {}) {
   }
   const dots = svg.querySelector('[data-layer="dots"]');
   const markers = document.createDocumentFragment();
+  let drawn = 0;
   for (const city of data?.cities || []) {
-    if (city.x == null || (options.region && city.region !== options.region)) continue;
+    if (city.x == null || city.scope === "region" || city.scope === "country") continue;
+    if (options.region && city.region !== options.region) continue;
+    if (drawn >= 500) break;
+    drawn += 1;
     const dot = document.createElementNS(SVG_NS, "circle");
     const scale = Math.min(5.5, 1.6 + Math.log2(city.total + 1) * 0.62);
     dot.setAttribute("cx", city.x);

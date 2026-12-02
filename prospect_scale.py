@@ -297,7 +297,7 @@ def _cache_token(db):
     return (db_path, row["rev"])
 
 
-def cached(db, namespace, key, loader):
+def cached(db, namespace, key, loader, *, copy_result=True):
     token = _cache_token(db)
     if token is None:
         return loader()
@@ -305,10 +305,11 @@ def cached(db, namespace, key, loader):
     with _CACHE_LOCK:
         if full_key in _CACHE:
             _CACHE.move_to_end(full_key)
-            return copy.deepcopy(_CACHE[full_key])
+            entry = _CACHE[full_key]
+            return copy.deepcopy(entry) if copy_result else entry
     value = loader()
     with _CACHE_LOCK:
-        _CACHE[full_key] = copy.deepcopy(value)
+        _CACHE[full_key] = copy.deepcopy(value) if copy_result else value
         _CACHE.move_to_end(full_key)
         while len(_CACHE) > _CACHE_LIMIT:
             _CACHE.popitem(last=False)

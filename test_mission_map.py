@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from desk import Desk, Invalid, Settings
-from geography import locate_record, mission_window
+from geography import city_coordinates, gazetteer, locate_record, mission_window, region_coordinates
 from providers import Providers
 
 
@@ -186,6 +186,73 @@ class MissionMapTests(unittest.TestCase):
             self.assertIn("prospect_profiles_region", fresh_indexes)
             self.assertEqual(count, 0)
             self.assertEqual(fresh.mission()["revenue_source"], "none")
+
+    def test_plots_beyond_500_cities_and_falls_back_to_region_and_country_centers(self):
+        with TemporaryDirectory() as temp:
+            desk = make_desk(Path(temp) / "many-cities.sqlite3")
+            # Pull 620 real US cities across multiple states so we exceed the old 500-city cap.
+            sample_cities = []
+            for region, entries in sorted(gazetteer().by_region.items()):
+                if not region.startswith("US-"):
+                    continue
+                state = region.split("-", 1)[1]
+                for city_key in sorted(entries):
+                    sample_cities.append((city_key.title(), state))
+                    if len(sample_cities) >= 620:
+                        break
+                if len(sample_cities) >= 620:
+                    break
+            rows = ["first_name,email,city,state,country,email_opt_in"]
+            for i, (city, state) in enumerate(sample_cities):
+                rows.append(f"Lead {i},lead{i}@example.test,{city},{state},US,no")
+            # Variants that should normalize and merge into existing cities:
+            rows.extend([
+                "Ft,ft@example.test,Ft. Worth,TX,US,no",
+                "Fort,fort@example.test,FORT WORTH,TX,US,no",
+                "Fort2,fort2@example.test,Fort Worth,TX,US,no",
+                "Scar,scar@example.test,Scarborough,ON,Canada,no",
+                "Port,port@example.test,Port St. Lucie,FL,US,no",
+                # State known, blank city or unknown town -> plotted via state centroid
+                "StateOnly,stateonly@example.test,,Texas,US,no",
+                "UnknownTown,unknowntown@example.test,NotARealHamletXYZ,Texas,US,no",
+                # Country known, no state -> plotted via country centroid
+                "CountryOnly,countryonly@example.test,,,United States,no",
+                # Truly no location at all -> unplotted
+                "Blank,blank@example.test,,,,no",
+            ])
+            import_places(desk, "\n".join(rows))
+
+            report = desk.territory({"list_id": 0, "q": "", "niche": "", "called": "", "stage": ""})
+            expected_total = len(sample_cities) + 9
+            self.assertEqual(report["total"], expected_total)
+            # All located + country-only prospects (everything except the 1 blank row) must be plotted.
+            self.assertEqual(report["plotted"], expected_total - 1)
+            self.assertEqual(
+                sum(c["total"] for c in report["cities"] if c["lon"] is not None and c["lat"] is not None),
+                expected_total - 1,
+            )
+            city_entries = [c for c in report["cities"] if c.get("scope") not in ("region", "country")]
+            self.assertGreater(len(city_entries), 500)
+            fort_worth = [c for c in city_entries if c["region"] == "US-TX" and c["city"] == "Fort Worth"]
+            self.assertEqual(len(fort_worth), 1)
+            self.assertGreaterEqual(fort_worth[0]["total"], 3)
+            self.assertIsNotNone(city_coordinates("CA-ON", "Scarborough"))
+            self.assertIsNotNone(city_coordinates("US-FL", "Port St. Lucie"))
+            tx_fallback = next(c for c in report["cities"] if c.get("scope") == "region" and c["region"] == "US-TX")
+            self.assertEqual(tx_fallback["total"], 2)
+            self.assertEqual((tx_fallback["lon"], tx_fallback["lat"]), region_coordinates("US-TX"))
+            us_fallback = next(c for c in report["cities"] if c.get("scope") == "country" and c.get("country") == "US")
+            self.assertEqual(us_fallback["total"], 1)
+
+            # Verify rollup (ready=1) and non-rollup (ready=0) produce identical territory output.
+            with desk.db(True) as db:
+                db.execute("UPDATE scale_checkpoint SET ready=0")
+            try:
+                raw_report = desk.territory({"list_id": 0, "q": "", "niche": "", "called": "", "stage": ""})
+            finally:
+                with desk.db(True) as db:
+                    db.execute("UPDATE scale_checkpoint SET ready=1")
+            self.assertEqual(raw_report, report)
 
 
 if __name__ == "__main__":

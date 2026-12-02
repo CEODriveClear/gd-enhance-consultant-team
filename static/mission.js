@@ -124,10 +124,11 @@ function selectMissionCity(city) {
   const locationCard = $("#mission-location");
   locationCard.hidden = !city;
   if (city) {
-    const region = city.region.split("-").at(-1);
-    $("#mission-location-name").textContent = `${city.city}, ${region}`;
+    const isArea = city.scope === "region" || city.scope === "country" || !city.region;
+    const region = city.region ? city.region.split("-").at(-1) : "";
+    $("#mission-location-name").textContent = isArea ? city.city : `${city.city}, ${region}`;
     $("#mission-location-count").textContent = `${city.total.toLocaleString()} ${city.total === 1 ? "prospect" : "prospects"}`;
-    $("#mission-location-link").href = "#territory/" + city.region;
+    $("#mission-location-link").href = city.region ? "#territory/" + city.region : "#territory";
   }
   for (const button of $$("#mission-hotspots button")) {
     button.setAttribute("aria-pressed", String(button.dataset.city === missionCityKey(city)));
@@ -186,8 +187,10 @@ async function renderMissionMap() {
       kpi("Areas", data.regions.length.toLocaleString()),
     );
     missionGlobe?.setData({cities});
+    const realCities = cities.filter(city => !city.scope || city.scope === "city");
+    const hotspotSource = realCities.length ? realCities : cities;
     const hotspots = $("#mission-hotspots");
-    hotspots.replaceChildren(...cities.slice(0, 4).map(city => {
+    hotspots.replaceChildren(...hotspotSource.slice(0, 4).map(city => {
       const button = node("button", city.city);
       button.type = "button";
       button.dataset.city = missionCityKey(city);
@@ -198,12 +201,30 @@ async function renderMissionMap() {
       });
       return button;
     }));
-    hotspots.hidden = cities.length === 0;
+    hotspots.hidden = hotspotSource.length === 0;
     selectMissionCity(cities.find(city => missionCityKey(city) === missionCityKey(missionCity)) || null);
-    const remaining = data.total - plotted;
-    coverage.textContent = cities.length
-      ? `${cities.length.toLocaleString()} ${cities.length === 1 ? "city" : "cities"} plotted${remaining ? " · " + remaining.toLocaleString() + " without a plotted city" : ""}`
-      : data.total ? "No prospects have a city we can plot." : "Add prospects with cities to plot them on the globe.";
+    const areaFallbackTotal = cities
+      .filter(city => city.scope === "region" || city.scope === "country")
+      .reduce((sum, city) => sum + city.total, 0);
+    const remaining = Math.max(0, data.total - plotted);
+    if (cities.length) {
+      const parts = [
+        realCities.length
+          ? `${realCities.length.toLocaleString()} ${realCities.length === 1 ? "city" : "cities"} plotted`
+          : `${cities.length.toLocaleString()} ${cities.length === 1 ? "area" : "areas"} plotted`,
+      ];
+      if (realCities.length && areaFallbackTotal) {
+        parts.push(`${areaFallbackTotal.toLocaleString()} via area center`);
+      }
+      if (remaining) {
+        parts.push(`${remaining.toLocaleString()} without location data`);
+      }
+      coverage.textContent = parts.join(" · ");
+    } else {
+      coverage.textContent = data.total
+        ? "No prospects have a location we can plot."
+        : "Add prospects with locations to plot them on the globe.";
+    }
   } catch (error) {
     if (token === missionMapRequest) coverage.textContent = error.message;
   }

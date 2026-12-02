@@ -83,6 +83,7 @@
     let sprite;
     let cities = [];
     let hits = [];
+    let visibleDots = [];
     let width = 0;
     let height = 0;
     let ratio = 1;
@@ -102,6 +103,7 @@
     let cachedProjection;
     const projectedPoint = [0, 0, 0];
     const glowTiles = new Set();
+    const dotTiles = new Set();
 
     function listen(element, event, handler) {
       element.addEventListener(event, handler, {signal: listeners.signal});
@@ -183,16 +185,24 @@
         backdrop.width = backdrop.height = 1;
         cachedBackdrop = cachedProjection = undefined;
         hits = [];
+        visibleDots = [];
         clearHover();
       }
     }
 
     function setData(data) {
-      cities = (data?.cities || []).filter(city =>
+      const valid = (data?.cities || []).filter(city =>
         Number.isFinite(city.lon) && Number.isFinite(city.lat) && city.total > 0
-      ).map(city => ({city, position: unitPoint(city.lon, city.lat),
+      );
+      const dense = valid.length > 600;
+      cities = valid.map(city => ({
+        city,
+        position: unitPoint(city.lon, city.lat),
         phase: city.lat * .23 + city.lon * .16,
-        size: Math.min(3.7, 1.25 + Math.log2(city.total) * .43)}));
+        size: dense
+          ? Math.min(3.5, .7 + Math.log2(city.total + 1) * .22)
+          : Math.min(3.7, 1.25 + Math.log2(city.total) * .43),
+      }));
       cities.sort((a, b) => a.city.total - b.city.total);
       cachedProjection = undefined;
       schedule();
@@ -310,6 +320,7 @@
       if (cachedProjection?.lon === camera.lon && cachedProjection?.lat === camera.lat &&
           cachedProjection?.radius === radius) return;
       hits.length = 0;
+      visibleDots.length = 0;
       for (const entry of cities) {
         const [pointX, pointY, depth] = transform(entry.position);
         if (depth < .043) continue;
@@ -321,45 +332,94 @@
         entry.dot = entry.size * (.62 + .38 * depth);
         hits.push(entry);
       }
-      // Nearby markers share the brightest halo while each keeps its own dot and hit target.
+      // Nearby markers share the brightest halo, and sub-pixel duplicates collapse until zoomed in.
       glowTiles.clear();
+      dotTiles.clear();
       const tileWidth = 7;
       const columns = Math.ceil((width + 24) / tileWidth);
+      const dotTileWidth = hits.length > 1200 ? 2 : 0;
+      const dotColumns = dotTileWidth ? Math.ceil((width + 24) / dotTileWidth) : 0;
       for (let i = hits.length - 1; i >= 0; i--) {
         const entry = hits[i];
         const tile = Math.floor((entry.x + 12) / tileWidth) + columns * Math.floor((entry.y + 12) / tileWidth);
         entry.glows = !glowTiles.has(tile);
         glowTiles.add(tile);
+        if (dotTileWidth) {
+          const dTile = Math.floor((entry.x + 12) / dotTileWidth) + dotColumns * Math.floor((entry.y + 12) / dotTileWidth);
+          if (!entry.glows && dotTiles.has(dTile)) continue;
+          dotTiles.add(dTile);
+        }
+        visibleDots.push(entry);
       }
+      visibleDots.reverse();
       cachedProjection = {lon: camera.lon, lat: camera.lat, radius};
     }
 
+    function sameCity(a, b) {
+      return Boolean(a && b && a.city === b.city && a.region === b.region);
+    }
+
+    function drawHighlight(entry, phase) {
+      const {x: px, y: py, dot, phase: offsetPhase} = entry;
+      const pulse = motion.matches ? .55 : (Math.sin(phase + offsetPhase) + 1) / 2;
+      const glow = dot * (2.65 + pulse * 1.1);
+      context.globalAlpha = .28 + pulse * .28;
+      context.drawImage(sprite, px - glow, py - glow, glow * 2, glow * 2);
+      context.globalAlpha = 1;
+      context.beginPath();
+      context.fillStyle = "#c2fff4";
+      context.arc(px, py, dot * 1.27, 0, orbit);
+      context.fill();
+      context.beginPath();
+      context.strokeStyle = "#9cecdf";
+      context.lineWidth = 1;
+      context.arc(px, py, dot * 2 + 3, 0, orbit);
+      context.stroke();
+    }
+
     function drawCities(now) {
-      if (!hits.length) return;
+      if (!visibleDots.length) return;
       sprite ||= pointGlow();
       const phase = now * .00145;
-      for (const {city, x: px, y: py, dot, phase: offsetPhase, glows} of hits) {
-        const chosen = selected && city.city === selected.city && city.region === selected.region;
-        const over = hovered && city.city === hovered.city && city.region === hovered.region;
-        const pulse = motion.matches ? .55 : (Math.sin(phase + offsetPhase) + 1) / 2;
-        if (glows || chosen || over) {
-          const glow = dot * (2.65 + pulse * 1.1);
-          context.globalAlpha = .28 + pulse * .28;
-          context.drawImage(sprite, px - glow, py - glow, glow * 2, glow * 2);
-        }
-        context.globalAlpha = chosen || over ? 1 : .48 + pulse * .24;
-        context.beginPath();
-        context.fillStyle = chosen || over ? "#c2fff4" : "#86dace";
-        context.arc(px, py, dot * (chosen || over ? 1.27 : 1), 0, orbit);
-        context.fill();
-        if (chosen || over) {
-          context.beginPath();
-          context.strokeStyle = "#9cecdf";
-          context.lineWidth = 1;
-          context.arc(px, py, dot * 2 + 3, 0, orbit);
-          context.stroke();
-        }
+      // Batch ambient non-glowing dots so tens of thousands of cities render smoothly.
+      context.globalAlpha = .58;
+      context.fillStyle = "#86dace";
+      context.beginPath();
+      for (let i = 0; i < visibleDots.length; i++) {
+        const entry = visibleDots[i];
+        if (entry.glows || sameCity(entry.city, selected) || sameCity(entry.city, hovered)) continue;
+        const r = entry.dot;
+        context.rect(entry.x - r, entry.y - r, r * 2, r * 2);
       }
+      context.fill();
+
+      // Draw glowing hub beacons with pulsing halos.
+      let selectedEntry = null;
+      let hoveredEntry = null;
+      for (let i = 0; i < visibleDots.length; i++) {
+        const entry = visibleDots[i];
+        if (sameCity(entry.city, selected)) { selectedEntry = entry; continue; }
+        if (sameCity(entry.city, hovered)) { hoveredEntry = entry; continue; }
+        if (!entry.glows) continue;
+        const {x: px, y: py, dot, phase: offsetPhase} = entry;
+        const pulse = motion.matches ? .55 : (Math.sin(phase + offsetPhase) + 1) / 2;
+        const glow = dot * (2.65 + pulse * 1.1);
+        context.globalAlpha = .28 + pulse * .28;
+        context.drawImage(sprite, px - glow, py - glow, glow * 2, glow * 2);
+        context.globalAlpha = .48 + pulse * .24;
+        context.beginPath();
+        context.fillStyle = "#86dace";
+        context.arc(px, py, dot, 0, orbit);
+        context.fill();
+      }
+      if (selected && !selectedEntry) {
+        selectedEntry = hits.find(entry => sameCity(entry.city, selected)) || null;
+      }
+      if (hovered && !hoveredEntry) {
+        hoveredEntry = hits.find(entry => sameCity(entry.city, hovered)) || null;
+      }
+      if (selectedEntry) drawHighlight(selectedEntry, phase);
+      if (hoveredEntry && hoveredEntry !== selectedEntry) drawHighlight(hoveredEntry, phase);
       context.globalAlpha = 1;
     }
 
@@ -421,7 +481,7 @@
       const rect = canvas.getBoundingClientRect();
       let closest = null;
       let distance = 13 * 13;
-      for (const hit of hits) {
+      for (const hit of visibleDots) {
         const next = (clientX - rect.left - hit.x) ** 2 + (clientY - rect.top - hit.y) ** 2;
         if (next < distance) {
           closest = hit.city;

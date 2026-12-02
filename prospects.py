@@ -2,7 +2,16 @@
 
 from collections import defaultdict
 
-from geography import city_coordinates, city_point, region_name
+from geography import (
+    city_coordinates,
+    city_point,
+    country_coordinates,
+    country_point,
+    infer_city_region,
+    region_coordinates,
+    region_name,
+    region_point,
+)
 import segments
 import prospect_scale as scale
 
@@ -496,6 +505,7 @@ def _territory_base(list_id, search, niche, region="", niche_slug="", *, indexed
     sql = f"""WITH base AS (
         SELECT {SUMMARY_COLUMNS},
                COALESCE(pp.region,'') AS region,
+               COALESCE(pp.country,'') AS country,
                COALESCE(pp.city,'') AS city,
                COALESCE(pp.niche,'') AS niche
         FROM prospects p
@@ -505,52 +515,137 @@ def _territory_base(list_id, search, niche, region="", niche_slug="", *, indexed
     return sql, params
 
 
-def _territory_rollup(db, list_id, niche, call_filter, stage, niche_slug, include_options):
-    chosen = {"niche": [niche_slug]} if niche_slug else {}
-    criteria = {"list_id": list_id, "called": call_filter, "stage": stage, "filters": chosen}
-    selected, args = scale.scope(**criteria, niche=niche)
-    # Single pass computes regions+stages and city totals together when scanning scale_totals
-    grouped = db.execute(
-        f"""SELECT d.region,s.stage,SUM(s.total) AS total,SUM(s.total*s.called) AS called
-            {selected} GROUP BY d.region,s.stage""", args).fetchall()
-    city_rows = db.execute(
-        f"""SELECT d.region,d.city,SUM(s.total) AS total {selected}
-            AND d.region!='' AND d.city!='' GROUP BY d.region,d.city ORDER BY total DESC,d.city LIMIT 500""", args)
+def _city_label_rank(name):
+    """Prefer mixed-case, unabbreviated city labels when merging variants."""
+    has_upper = any(ch.isupper() for ch in name)
+    has_lower = any(ch.islower() for ch in name)
+    return 2 if (has_upper and has_lower) else 1 if has_upper else 0
+
+
+def _build_territory_result(grouped, city_rows, niches):
     regions = {}
     unlocated = 0
+    country_unlocated = defaultdict(int)
     for row in grouped:
-        if not row["region"]:
+        reg = row["region"]
+        if not reg:
             unlocated += row["total"]
+            country = row["country"]
+            if country:
+                country_unlocated[country] += row["total"]
             continue
-        bucket = regions.setdefault(row["region"], {
-            "id": row["region"], "name": region_name(row["region"]),
-            "country": row["region"].split("-", 1)[0],
+        bucket = regions.setdefault(reg, {
+            "id": reg, "name": region_name(reg),
+            "country": reg.split("-", 1)[0],
             "total": 0, "called": 0, "stages": {key: 0 for key in STAGES},
         })
         bucket["total"] += row["total"]
         bucket["called"] += row["called"]
         if row["stage"] in bucket["stages"]:
-            bucket["stages"][row["stage"]] = row["total"]
-    cities = []
+            bucket["stages"][row["stage"]] += row["total"]
+
+    merged_cities = {}
+    region_city_plotted = defaultdict(int)
     for row in city_rows:
-        coordinates = city_coordinates(row["region"], row["city"])
-        point = city_point(row["region"], row["city"], coordinates) if coordinates else None
+        raw_region = row["region"]
+        raw_country = row["country"]
+        raw_city = row["city"]
+        count = row["total"]
+        if not count:
+            continue
+        target_region = raw_region or infer_city_region(raw_city, raw_country)
+        if not target_region:
+            continue
+        coordinates = city_coordinates(target_region, raw_city)
+        if not coordinates:
+            continue
+        key = (target_region, coordinates[0], coordinates[1])
+        label_score = (_city_label_rank(raw_city), count, int("." not in raw_city), len(raw_city), raw_city)
+        existing = merged_cities.get(key)
+        if existing is None:
+            merged_cities[key] = [count, label_score, raw_city]
+        else:
+            existing[0] += count
+            if label_score > existing[1]:
+                existing[1] = label_score
+                existing[2] = raw_city
+        if raw_region:
+            region_city_plotted[raw_region] += count
+        elif raw_country and raw_country in country_unlocated:
+            country_unlocated[raw_country] = max(0, country_unlocated[raw_country] - count)
+
+    cities = []
+    for (reg, lon, lat), (total, _, label) in merged_cities.items():
+        point = city_point(reg, label, (lon, lat))
         cities.append({
-            "region": row["region"], "city": row["city"], "total": row["total"],
+            "region": reg, "city": label, "total": total,
             "x": point[0] if point else None, "y": point[1] if point else None,
-            "lon": coordinates[0] if coordinates else None,
-            "lat": coordinates[1] if coordinates else None,
+            "lon": lon, "lat": lat,
         })
-    niches = scale.top_niches(db, 60)
+
+    # Plot any prospects in a known state/province whose city was blank or not in the gazetteer.
+    for reg, bucket in regions.items():
+        remainder = bucket["total"] - region_city_plotted.get(reg, 0)
+        if remainder <= 0:
+            continue
+        coordinates = region_coordinates(reg)
+        if not coordinates:
+            continue
+        point = region_point(reg)
+        rname = bucket["name"] or reg
+        label = f"{rname} (other areas)" if region_city_plotted.get(reg, 0) > 0 else rname
+        cities.append({
+            "region": reg, "city": label, "total": remainder,
+            "x": point[0] if point else None, "y": point[1] if point else None,
+            "lon": coordinates[0], "lat": coordinates[1],
+            "scope": "region",
+        })
+
+    # Plot any prospects with a known country (US/CA) but no state/province.
+    country_labels = {
+        "US": "United States (state unspecified)",
+        "CA": "Canada (province unspecified)",
+    }
+    for country, remaining in country_unlocated.items():
+        if remaining <= 0:
+            continue
+        coordinates = country_coordinates(country)
+        if not coordinates:
+            continue
+        point = country_point(country)
+        cities.append({
+            "region": "", "city": country_labels.get(country, country), "total": remaining,
+            "x": point[0] if point else None, "y": point[1] if point else None,
+            "lon": coordinates[0], "lat": coordinates[1],
+            "scope": "country",
+            "country": country,
+        })
+
+    cities.sort(key=lambda item: (-item["total"], item.get("scope", ""), item["city"].casefold(), item["region"]))
     located = sum(item["total"] for item in regions.values())
-    result = {
+    plotted = sum(item["total"] for item in cities if item["lon"] is not None and item["lat"] is not None)
+    return {
         "regions": list(regions.values()),
         "cities": cities,
         "unlocated": unlocated,
         "located": located,
+        "plotted": plotted,
         "total": located + unlocated,
         "niches": niches,
     }
+
+
+def _territory_rollup(db, list_id, niche, call_filter, stage, niche_slug, include_options):
+    chosen = {"niche": [niche_slug]} if niche_slug else {}
+    criteria = {"list_id": list_id, "called": call_filter, "stage": stage, "filters": chosen}
+    selected, args = scale.scope(**criteria, niche=niche)
+    grouped = db.execute(
+        f"""SELECT d.region,d.country,s.stage,SUM(s.total) AS total,SUM(s.total*s.called) AS called
+            {selected} GROUP BY d.region,d.country,s.stage""", args).fetchall()
+    city_rows = db.execute(
+        f"""SELECT d.region,d.country,d.city,SUM(s.total) AS total {selected}
+            AND d.city!='' GROUP BY d.region,d.country,d.city""", args)
+    result = _build_territory_result(grouped, city_rows, scale.top_niches(db, 60))
     if include_options:
         result["options"] = scale.facets(db, criteria, ("niche", "region"))
     return result
@@ -565,6 +660,7 @@ def territory(db, list_id, search, niche, call_filter, stage, niche_slug="", inc
         return scale.cached(
             db, "territory", cache_key,
             lambda: _territory_rollup(db, list_id, niche, call_filter, stage, niche_slug, include_options),
+            copy_result=False,
         )
     sql, params = _territory_base(
         list_id, search, niche, niche_slug=niche_slug,
@@ -573,52 +669,18 @@ def territory(db, list_id, search, niche, call_filter, stage, niche_slug="", inc
     call_predicate = {"called": "called=1", "uncalled": "called=0"}.get(call_filter, "1=1")
     filtered = f"{call_predicate} AND (?='' OR stage=?)"
     grouped = db.execute(
-        sql + f""" SELECT region,stage,COUNT(*) AS total,COALESCE(SUM(called),0) AS called
-                   FROM base WHERE {filtered} GROUP BY region,stage""",
+        sql + f""" SELECT region,country,stage,COUNT(*) AS total,COALESCE(SUM(called),0) AS called
+                   FROM base WHERE {filtered} GROUP BY region,country,stage""",
         (*params, stage, stage)).fetchall()
     city_rows = db.execute(
-        sql + f""" SELECT region,city,COUNT(*) AS total FROM base
-                   WHERE region!='' AND city!='' AND {filtered} GROUP BY region,city
-                   ORDER BY total DESC,city LIMIT 500""", (*params, stage, stage))
-    regions = {}
-    unlocated = 0
-    for row in grouped:
-        if not row["region"]:
-            unlocated += row["total"]
-            continue
-        bucket = regions.setdefault(row["region"], {
-            "id": row["region"], "name": region_name(row["region"]),
-            "country": row["region"].split("-", 1)[0],
-            "total": 0, "called": 0, "stages": {key: 0 for key in STAGES},
-        })
-        bucket["total"] += row["total"]
-        bucket["called"] += row["called"]
-        if row["stage"] in bucket["stages"]:
-            bucket["stages"][row["stage"]] = row["total"]
-    cities = []
-    for row in city_rows:
-        coordinates = city_coordinates(row["region"], row["city"])
-        point = city_point(row["region"], row["city"], coordinates) if coordinates else None
-        cities.append({
-            "region": row["region"], "city": row["city"], "total": row["total"],
-            "x": point[0] if point else None, "y": point[1] if point else None,
-            "lon": coordinates[0] if coordinates else None,
-            "lat": coordinates[1] if coordinates else None,
-        })
+        sql + f""" SELECT region,country,city,COUNT(*) AS total FROM base
+                   WHERE city!='' AND {filtered} GROUP BY region,country,city""", (*params, stage, stage))
     if scale.ready(db):
         niches = scale.top_niches(db, 60)
     else:
         niches = [row["niche"] for row in db.execute(
             "SELECT niche FROM prospect_profiles WHERE niche!='' GROUP BY niche ORDER BY COUNT(*) DESC,niche LIMIT 60")]
-    located = sum(item["total"] for item in regions.values())
-    result = {
-        "regions": list(regions.values()),
-        "cities": cities,
-        "unlocated": unlocated,
-        "located": located,
-        "total": located + unlocated,
-        "niches": niches,
-    }
+    result = _build_territory_result(grouped, city_rows, niches)
     if include_options:
         clauses, args = criteria_scope({**criteria, "q": search}, indexed=scale.indexed_search(db),
                                        indexed_membership=scale.ready(db))
