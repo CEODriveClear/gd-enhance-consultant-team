@@ -165,10 +165,32 @@ function searchProspects(query = "") {
   } else focus();
 }
 
+let paletteTimer = 0;
+let paletteSearchSeq = 0;
+
 function renderCommands(query) {
   const needle = query.trim().toLowerCase();
   const box = $("#command-results");
   box.replaceChildren();
+  const quickActions = [
+    ["+ New prospect", "Create a prospect directly in CRM", () => $("#prospect-new-open")?.click()],
+    ["☎ Power Dial uncalled leads", "Start a rapid calling session", () => window.GDPowerDialer?.startFromCriteria("Uncalled Prospects", {called: "uncalled"})],
+    ["✦ AI Campaign Studio", "Build & A/B test a campaign with Claude", () => { location.hash = "campaigns/assistant"; }],
+    ["▦ Kanban Pipeline Board", "Drag deals across pipeline stages", () => { location.hash = "overview/board"; }],
+    ["⚙ Workspace Settings & Themes", "Switch theme, manage team & mailboxes", () => window.GDSettings?.open("appearance")],
+  ];
+  for (const [label, hint, action] of quickActions) {
+    if (needle && !`${label} ${hint}`.toLowerCase().includes(needle)) continue;
+    const button = node("button", undefined, "command-item");
+    button.type = "button";
+    button.setAttribute("role", "option");
+    button.append(node("strong", label), node("small", hint));
+    button.addEventListener("click", () => {
+      $("#command-palette").close();
+      action();
+    });
+    box.append(button);
+  }
   const matches = commands.filter(([, label, hint]) => !needle || `${label} ${hint}`.toLowerCase().includes(needle));
   for (const [id, label, hint] of matches) {
     const button = node("button", undefined, "command-item");
@@ -191,6 +213,29 @@ function renderCommands(query) {
       searchProspects(query.trim());
     });
     box.append(button);
+    clearTimeout(paletteTimer);
+    if (needle.length >= 2) {
+      const seq = ++paletteSearchSeq;
+      paletteTimer = window.setTimeout(async () => {
+        try {
+          const res = await api("/api/prospects", {q: query.trim(), directory: true, options: false});
+          if (seq !== paletteSearchSeq || !$("#command-palette").open) return;
+          for (const rec of (res.records || []).slice(0, 5)) {
+            const pBtn = node("button", undefined, "command-item");
+            pBtn.type = "button";
+            pBtn.setAttribute("role", "option");
+            const sub = [rec.display_company, rec.methods?.email?.address, rec.city || rec.region_name].filter(Boolean).join(" · ");
+            pBtn.append(node("strong", "👤 " + (rec.display_name || "Prospect")), node("small", sub || "Open prospect drawer"));
+            pBtn.addEventListener("click", () => {
+              $("#command-palette").close();
+              location.hash = "overview/list";
+              document.dispatchEvent(new CustomEvent("gd:open-prospect", {detail: {id: rec.id}}));
+            });
+            box.prepend(pBtn);
+          }
+        } catch {}
+      }, 180);
+    }
   }
   const first = $("button", box);
   if (first) first.classList.add("is-active");
@@ -233,6 +278,47 @@ function render() {
   ]), 4, "No appointment times yet.");
   renderMailbox();
   renderConversations();
+  const discSel = $("#discovery-save-list");
+  if (discSel) {
+    const prev = discSel.value;
+    discSel.replaceChildren(new Option("New customer list", "0"), ...state.lists.map(l => new Option(l.name, l.id)));
+    discSel.value = [...discSel.options].some(o => o.value === prev) ? prev : "0";
+  }
+  if (state.pulse) updatePulseBadges(state.pulse);
+}
+
+let lastPulseRev = 0;
+let pulseTimer = 0;
+
+function updatePulseBadges(pulse) {
+  if (!pulse) return;
+  if (pulse.rev) lastPulseRev = Math.max(lastPulseRev, pulse.rev);
+  const badge = $("#nav-unibox-badge");
+  if (badge) {
+    const unread = (pulse.unread_replies || 0) + (pulse.interested_count || 0);
+    badge.textContent = String(unread > 99 ? "99+" : unread);
+    badge.hidden = unread <= 0;
+  }
+}
+
+function schedulePulse() {
+  window.clearTimeout(pulseTimer);
+  pulseTimer = window.setTimeout(async () => {
+    if (document.visibilityState === "visible" && state && state.mode !== "locked") {
+      try {
+        const pulse = await api("/api/pulse");
+        const changed = lastPulseRev > 0 && pulse.rev > lastPulseRev;
+        updatePulseBadges(pulse);
+        if (changed) {
+          await refresh();
+          if (contactId && !$('[data-view="inbox"]').hidden && typeof openThread === "function") {
+            await openThread(contactId);
+          }
+        }
+      } catch {}
+    }
+    schedulePulse();
+  }, 8000);
 }
 
 function renderMailbox() {
@@ -803,6 +889,22 @@ listen($("#slot"), async e => {
   flash("Appointment time added.");
 });
 
+if ($("#recurring-slot-form")) {
+  listen($("#recurring-slot-form"), async e => {
+    const res = await api("/api/appointments/generate", {
+      days: [0, 1, 2, 3, 4],
+      start_hour: Number(e.start_hour.value || 9),
+      end_hour: Number(e.end_hour.value || 17),
+      duration_min: Number(e.duration_min.value || 30),
+      buffer_min: Number(e.buffer_min.value || 15),
+      days_ahead: Number(e.days_ahead.value || 14),
+      external_url: e.external_url.value,
+    });
+    await refresh();
+    flash(`Generated ${res.created} new open appointment slot(s).`);
+  });
+}
+
 function showDiscovery(result) {
   discovered = result.hits;
   const sites = $("#scan-status");
@@ -817,6 +919,22 @@ function showDiscovery(result) {
     return [hit.email, hit.mail_dns, hit.list_status, page];
   }), 4, "No email addresses found in this scan.");
   $("#download-discovery").hidden = !discovered.length;
+  const saveForm = $("#discovery-save-form");
+  if (saveForm) saveForm.hidden = !discovered.length;
+}
+
+if ($("#discovery-save-form")) {
+  listen($("#discovery-save-form"), async e => {
+    if (!discovered.length) return;
+    const res = await api("/api/discover/save", {
+      list_id: Number(e.list_id.value || 0),
+      list_name: e.list_name.value,
+      emails: discovered.map(h => ({email: h.email, source: h.source})),
+    });
+    e.list_name.value = "";
+    await refresh();
+    flash(`Saved ${res.saved} discovered email(s) directly to your CRM list.`);
+  });
 }
 
 listen($("#discover"), async e => {
@@ -887,3 +1005,4 @@ document.addEventListener("keydown", event => {
 window.addEventListener("hashchange", navigate);
 navigate();
 void run(null, refresh);
+schedulePulse();

@@ -39,6 +39,10 @@
   const legend = new Map();
   let stage = "";
   let mapView;
+  let viewMode = "list"; // "list" | "board" | "map"
+  const boardView = $("#prospect-board-view");
+  const selectedIds = new Set();
+  let lastRecords = [];
   let atlas;
   let camera;
   let selectedProspect;
@@ -95,28 +99,28 @@
     control.replaceChildren(icon(enabled ? "minimize" : "maximize"));
   }
 
-  function setView(showMap) {
-    mapView = showMap;
+  function setView(modeOrBool) {
+    const mode = typeof modeOrBool === "string" ? modeOrBool : (modeOrBool ? "map" : "list");
+    viewMode = (!unavailable || mode !== "map") ? mode : "list";
+    mapView = viewMode === "map";
+    const isBoard = viewMode === "board";
     viewport.hidden = !mapView;
-    directory.hidden = mapView;
+    directory.hidden = mapView || isBoard;
+    if (boardView) boardView.hidden = !isBoard;
     surface.classList.toggle("directory-mode", !mapView);
     overview.classList.toggle("overview-directory", !mapView && state?.mode !== "locked");
-    stageStrip.hidden = mapView;
+    stageStrip.hidden = mapView || isBoard;
     const legendHome = mapView ? mapLegend : stageStrip;
     if (stageLegend.parentElement !== legendHome) legendHome.append(stageLegend);
-    if (mapView && mapToggle.parentElement !== mapControls) mapControls.prepend(mapToggle);
-    if (!mapView && mapToggle.parentElement !== quickControls) quickControls.append(mapToggle);
-    overviewHeading.textContent = mapView ? "Prospect Map" : "Prospect List";
+    for (const btn of $$("[data-overview-mode]")) {
+      btn.setAttribute("aria-pressed", String(btn.dataset.overviewMode === viewMode));
+      if (btn.dataset.overviewMode === "map") btn.disabled = Boolean(unavailable);
+    }
+    overviewHeading.textContent = mapView ? "Prospect Map" : isBoard ? "Pipeline Board" : "Prospect List";
     if (!overview.hidden) $("#workspace-page").textContent = overviewHeading.textContent;
-    panel.setAttribute("aria-label", mapView ? "Prospect stage map" : "Prospect directory");
-    $(".map-panel-title h2",panel).textContent = mapView ? "Engagement map" : "Prospect directory";
-    feedback.textContent = mapView ? (graphDirty || graphRequest ? "Loading prospect positions…" : count(atlas?.rows.length || 0) + " mapped prospects") : (unavailable || "Contact details and pipeline stages");
-    const viewLabel = mapView ? "List view" : "Map view";
-    mapToggle.replaceChildren(icon(mapView ? "list" : "map"), node("span",viewLabel,"tool-label"));
-    mapToggle.setAttribute("aria-label",viewLabel);
-    mapToggle.title = viewLabel;
-    mapToggle.setAttribute("aria-pressed",String(!mapView));
-    mapToggle.disabled = Boolean(unavailable);
+    panel.setAttribute("aria-label", mapView ? "Prospect stage map" : isBoard ? "Kanban pipeline board" : "Prospect directory");
+    $(".map-panel-title h2",panel).textContent = mapView ? "Engagement map" : isBoard ? "Kanban pipeline" : "Prospect directory";
+    feedback.textContent = mapView ? (graphDirty || graphRequest ? "Loading prospect positions…" : count(atlas?.rows.length || 0) + " mapped prospects") : isBoard ? "Drag cards across columns to update stages" : (unavailable || "Contact details and pipeline stages");
     for (const id of ["map-zoom-in","map-zoom-out","map-reset","map-group","map-expand"]) $("#" + id).disabled = !mapView;
     if (!mapView) {
       expand(false);
@@ -125,11 +129,16 @@
       clearDirectory();
       prepareAtlas();
     }
+    if (isBoard && window.GDKanban) {
+      void window.GDKanban.load(prospectCriteria());
+    }
   }
 
   function readView() {
     const view = location.hash.split("/")[1];
-    setView(!unavailable && view === "map");
+    if (view === "board") setView("board");
+    else if (!unavailable && view === "map") setView("map");
+    else setView("list");
   }
 
   function prepareAtlas() {
@@ -431,15 +440,39 @@
     return frame;
   }
 
+  function syncBulkBar() {
+    const bar = $("#prospect-bulk-bar");
+    if (!bar) return;
+    bar.hidden = selectedIds.size === 0;
+    $("#prospect-bulk-count").textContent = `${selectedIds.size} selected`;
+    const listSel = $("#prospect-bulk-list");
+    if (listSel && state?.lists) {
+      const prev = listSel.value;
+      listSel.replaceChildren(new Option("Add to list…", ""), ...state.lists.map(l => new Option(l.name, l.id)));
+      listSel.value = [...listSel.options].some(o => o.value === prev) ? prev : "";
+    }
+  }
+
   function directoryRow(record) {
     const row = node("tr", undefined, "prospect-table-row");
+    const chk = document.createElement("input");
+    chk.type = "checkbox";
+    chk.checked = selectedIds.has(record.id);
+    chk.setAttribute("aria-label", "Select " + (record.display_name || "prospect"));
+    chk.style.marginRight = "8px";
+    chk.addEventListener("click", ev => {
+      ev.stopPropagation();
+      if (chk.checked) selectedIds.add(record.id);
+      else selectedIds.delete(record.id);
+      syncBulkBar();
+    });
     const name = node("button", record.display_name, "prospect-open");
     name.type = "button";
     name.dataset.prospectId = record.id;
     const identity = node("th");
     identity.scope = "row";
     identity.dataset.column = "name";
-    identity.append(name);
+    identity.append(chk, name);
     const email = record.methods?.email;
     const address = node("span", email?.address || "—", "prospect-table-email");
     if (email?.total > 1) {
@@ -579,7 +612,10 @@
       matched : count(result.records.length) + " shown · " + matched;
     results.classList.toggle("is-grouped", result.groups.length > 0);
     if (result.groups.length) directoryGroups(result.groups);
-    else if (result.records.length) results.replaceChildren(directoryTable(result.records));
+    else if (result.records.length) {
+      lastRecords = result.records;
+      results.replaceChildren(directoryTable(result.records));
+    }
     else {
       const empty = node("div", undefined, "prospect-empty");
       const filtered = stage || search.value || list.value !== "0" || calls.value || Object.keys(filters).length;
@@ -610,6 +646,31 @@
   function displayDetail(record) {
     detail = record;
     permissionForm.hidden = true;
+    const editForm = $("#detail-edit-form");
+    if (editForm) {
+      editForm.hidden = true;
+      const f = editForm.elements;
+      f.name.value = record.name || "";
+      f.company.value = record.company || "";
+      f.title.value = record.title || "";
+      f.deal_value.value = record.deal_value_cents ? String((record.deal_value_cents / 100).toFixed(2)).replace(/\.00$/, "") : "";
+      f.deal_probability.value = record.deal_probability ? String(record.deal_probability) : "";
+      f.expected_close.value = record.expected_close || "";
+      f.email.value = record.channels?.find(c => c.channel === "email")?.address || "";
+      f.phone.value = record.phone || record.channels?.find(c => c.channel === "sms")?.address || "";
+      f.niche.value = record.niche || "";
+      f.owner.value = record.owner || "";
+      f.city.value = record.city || "";
+      f.region.value = record.region || "";
+      f.website.value = record.website || "";
+      f.linkedin.value = record.linkedin || "";
+      f.notes.value = record.notes || "";
+    }
+    const callNowBtn = $("#detail-call-now");
+    if (callNowBtn) {
+      const pPhone = record.phone || record.channels?.find(c => c.channel === "sms")?.address || "";
+      callNowBtn.textContent = pPhone ? `☎ Call ${pPhone}` : "☎ Call";
+    }
     $("#detail-name").textContent = record.display_name;
     const country = {US: "United States", CA: "Canada"}[record.country] || record.country;
     const place = [record.city, record.region_name, country].filter(Boolean).join(", ");
@@ -878,6 +939,193 @@
     if (state?.mode === "locked") return;
     void openDetail(event.detail.id, event.detail.trigger);
   });
+  document.addEventListener("gd:board-refresh", () => {
+    if (viewMode === "board" && window.GDKanban) void window.GDKanban.load(prospectCriteria());
+  });
+
+  // View Switcher (List / Kanban Board / Map)
+  for (const btn of $$("[data-overview-mode]")) {
+    btn.addEventListener("click", () => {
+      const m = btn.dataset.overviewMode;
+      location.hash = m === "list" ? "overview/list" : m === "board" ? "overview/board" : "overview/map";
+    });
+  }
+
+  // + New Prospect Dialog
+  $("#prospect-new-open")?.addEventListener("click", () => {
+    const dlg = $("#new-prospect-dialog");
+    const sel = $("#new-prospect-list");
+    if (sel && state?.lists) {
+      sel.replaceChildren(new Option("None", "0"), ...state.lists.map(l => new Option(l.name, l.id)));
+    }
+    $("#new-prospect-form")?.reset();
+    if (dlg && !dlg.open) dlg.showModal();
+  });
+  if ($("#new-prospect-form")) {
+    listen($("#new-prospect-form"), async e => {
+      const created = await api("/api/prospects/create", {
+        name: e.name.value,
+        company: e.company.value,
+        email: e.email.value,
+        phone: e.phone.value,
+        title: e.title.value,
+        niche: e.niche.value,
+        city: e.city.value,
+        region: e.region.value,
+        deal_value: e.deal_value.value,
+        owner: e.owner.value,
+        list_id: Number(e.list_id.value || 0),
+        stage: e.stage.value,
+        notes: e.notes.value,
+        opted_in: e.opted_in.checked,
+      });
+      $("#new-prospect-dialog").close();
+      await refresh();
+      flash(`Created prospect ${created.display_name || "record"}.`);
+      if (viewMode === "board" && window.GDKanban) void window.GDKanban.load(prospectCriteria());
+    });
+  }
+
+  // Export CSV & Power Dial filtered prospects
+  $("#prospect-export-csv")?.addEventListener("click", ev => run(ev.currentTarget, async () => {
+    const resp = await fetch("/api/prospects/export", {
+      method: "POST",
+      headers: {"Content-Type": "application/json", "X-GD-Request": "1"},
+      body: JSON.stringify(prospectCriteria()),
+    });
+    if (!resp.ok) throw Error("Could not export prospects.");
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const a = node("a");
+    a.href = url;
+    a.download = "prospects-export.csv";
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    flash("Exported filtered prospects to CSV.");
+  }));
+
+  $("#prospect-power-dial")?.addEventListener("click", () => {
+    window.GDPowerDialer?.startFromCriteria("Filtered Prospects", prospectCriteria());
+  });
+
+  // Bulk Action Bar Controls
+  $("#prospect-bulk-clear")?.addEventListener("click", () => {
+    selectedIds.clear();
+    for (const c of $$("#prospect-results input[type='checkbox']")) c.checked = false;
+    syncBulkBar();
+  });
+  $("#prospect-bulk-stage")?.addEventListener("change", ev => {
+    const val = ev.target.value;
+    if (!val || !selectedIds.size) return;
+    void run(ev.target, async () => {
+      await api("/api/prospects/bulk", {ids: [...selectedIds], action: "set_stage", stage: val});
+      ev.target.value = "";
+      selectedIds.clear();
+      syncBulkBar();
+      await refresh();
+      flash("Updated pipeline stage for selected prospects.");
+    });
+  });
+  $("#prospect-bulk-apply-owner")?.addEventListener("click", ev => run(ev.currentTarget, async () => {
+    const owner = $("#prospect-bulk-owner").value.trim();
+    if (!selectedIds.size) return;
+    await api("/api/prospects/bulk", {ids: [...selectedIds], action: "set_owner", owner});
+    $("#prospect-bulk-owner").value = "";
+    selectedIds.clear();
+    syncBulkBar();
+    await refresh();
+    flash(`Assigned selected prospects to ${owner || "Unassigned"}.`);
+  }));
+  $("#prospect-bulk-list")?.addEventListener("change", ev => {
+    const lid = Number(ev.target.value || 0);
+    if (!lid || !selectedIds.size) return;
+    void run(ev.target, async () => {
+      await api("/api/prospects/bulk", {ids: [...selectedIds], action: "add_to_list", list_id: lid});
+      ev.target.value = "";
+      selectedIds.clear();
+      syncBulkBar();
+      await refresh();
+      flash("Added selected prospects to list.");
+    });
+  });
+  $("#prospect-bulk-dial")?.addEventListener("click", () => {
+    const leads = lastRecords.filter(r => selectedIds.has(r.id)).map(r => ({
+      ...r, phone: r.methods?.sms?.address || r.phone || "",
+    }));
+    if (leads.length) window.GDPowerDialer?.startWithLeads(`Selected (${leads.length})`, leads);
+  });
+  $("#prospect-bulk-delete")?.addEventListener("click", ev => run(ev.currentTarget, async () => {
+    if (!selectedIds.size) return;
+    if (!confirm(`Permanently delete ${selectedIds.size} selected prospect(s)?`)) return;
+    await api("/api/prospects/bulk", {ids: [...selectedIds], action: "delete"});
+    selectedIds.clear();
+    syncBulkBar();
+    await refresh();
+    flash("Deleted selected prospects.");
+  }));
+
+  // Prospect Drawer Quick Actions: Call, Edit, Quick Tasks, Delete
+  $("#detail-call-now")?.addEventListener("click", () => {
+    if (!detail) return;
+    const phone = detail.phone || detail.channels?.find(c => c.channel === "sms")?.address || "";
+    const emailContact = detail.channels?.find(c => c.channel === "email") || detail.channels?.[0];
+    document.dispatchEvent(new CustomEvent("gd:open-dialer", {
+      detail: {phone, name: detail.display_name || "", contactId: emailContact?.id || 0, prospectId: detail.id},
+    }));
+  });
+  $("#detail-edit-toggle")?.addEventListener("click", () => {
+    const f = $("#detail-edit-form");
+    if (f) f.hidden = !f.hidden;
+  });
+  $("#detail-edit-cancel")?.addEventListener("click", () => {
+    const f = $("#detail-edit-form");
+    if (f) f.hidden = true;
+  });
+  if ($("#detail-edit-form")) {
+    saveDetail($("#detail-edit-form"), "/api/prospects/update", e => ({
+      name: e.name.value,
+      company: e.company.value,
+      title: e.title.value,
+      deal_value: e.deal_value.value,
+      deal_probability: e.deal_probability.value,
+      expected_close: e.expected_close.value,
+      email: e.email.value,
+      phone: e.phone.value,
+      niche: e.niche.value,
+      owner: e.owner.value,
+      city: e.city.value,
+      region: e.region.value,
+      website: e.website.value,
+      linkedin: e.linkedin.value,
+      notes: e.notes.value,
+    }), "Prospect updated.");
+  }
+  $("#detail-task-2d")?.addEventListener("click", ev => run(ev.currentTarget, async () => {
+    if (!detail) return;
+    await window.GDTasks?.quickSchedule({
+      title: `Follow up with ${detail.display_name}`,
+      kind: "call",
+      prospectId: detail.id,
+      dueDays: 2,
+    });
+  }));
+  $("#detail-task-7d")?.addEventListener("click", ev => run(ev.currentTarget, async () => {
+    if (!detail) return;
+    await window.GDTasks?.quickSchedule({
+      title: `Check in with ${detail.display_name}`,
+      kind: "followup",
+      prospectId: detail.id,
+      dueDays: 7,
+    });
+  }));
+  $("#detail-delete-btn")?.addEventListener("click", ev => run(ev.currentTarget, async () => {
+    if (!detail) return;
+    if (!confirm(`Delete prospect ${detail.display_name}?`)) return;
+    await api("/api/prospects/delete", {ids: [detail.id]});
+    modal.close();
+    await refresh();
+    flash("Prospect deleted.");
+  }));
   document.addEventListener("gd:navigate",event => {
     if (modal.open && detailPage !== event.detail) modal.close();
     syncOverview();

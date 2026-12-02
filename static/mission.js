@@ -169,6 +169,24 @@ $("#mission-zoom-in").addEventListener("click", () => missionGlobe.zoom(1));
 $("#mission-zoom-out").addEventListener("click", () => missionGlobe.zoom(-1));
 $("#mission-globe-reset").addEventListener("click", () => missionGlobe.reset());
 
+$("#mission-location-dial")?.addEventListener("click", () => {
+  if (!missionCity) return;
+  const crit = {called: "uncalled", filters: {}};
+  if (missionCity.region) crit.filters.region = [missionCity.region];
+  if (missionCity.city && (!missionCity.scope || missionCity.scope === "city")) crit.q = missionCity.city;
+  window.GDPowerDialer?.startFromCriteria(`${missionCity.city} Prospects`, crit);
+});
+
+$("#mission-location-campaign")?.addEventListener("click", () => {
+  if (!missionCity) return;
+  location.hash = "campaigns/assistant";
+  window.setTimeout(() => {
+    document.dispatchEvent(new CustomEvent("gd:studio-region", {
+      detail: {region: missionCity.region || "", city: (!missionCity.scope || missionCity.scope === "city") ? (missionCity.city || "") : ""},
+    }));
+  }, 80);
+});
+
 async function renderMissionMap() {
   if ($("#mission").hidden || state?.mode === "locked") return;
   const token = ++missionMapRequest;

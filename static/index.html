@@ -11,11 +11,17 @@
   <link rel="stylesheet" href="/premium.css">
   <link rel="stylesheet" href="/prospect-directory.css">
   <link rel="stylesheet" href="/workspace-brand.css">
+  <link rel="stylesheet" href="/tokens.css">
+  <link rel="stylesheet" href="/upgrades.css">
   <script defer src="/orbit.js"></script>
   <link rel="stylesheet" href="/campaigns.css">
   <link rel="stylesheet" href="/campaign-assistant.css">
   <link rel="stylesheet" href="/unibox.css">
   <script defer src="/desk.js"></script>
+  <script defer src="/kanban.js"></script>
+  <script defer src="/tasks.js"></script>
+  <script defer src="/power-dialer.js"></script>
+  <script defer src="/team.js"></script>
   <script defer src="/unibox.js"></script>
   <script defer src="/segments.js"></script>
   <script defer src="/campaigns.js"></script>
@@ -66,9 +72,11 @@
           <div><dt>Needed per day</dt><dd id="mission-needed">—</dd></div>
           <div><dt>Actual per day</dt><dd id="mission-actual">—</dd></div>
         </dl>
+        <div id="mission-pipeline-bar" class="mission-pipeline-bar" hidden></div>
         <p id="mission-note" class="hint"></p>
         <div class="actions">
           <a class="button primary" href="#overview/list">Prospect list <span class="icon i-arrow-up-right" aria-hidden="true"></span></a>
+          <a class="button secondary" href="#overview/board">Pipeline board</a>
           <button type="button" class="secondary js-goal-settings">Set revenue</button>
         </div>
       </section>
@@ -94,7 +102,11 @@
           </div>
           <div class="mission-location" id="mission-location" aria-live="polite" hidden>
             <div><strong id="mission-location-name"></strong><small id="mission-location-count"></small></div>
-            <a id="mission-location-link" href="#territory">Open territory <span class="icon i-arrow-up-right" aria-hidden="true"></span></a>
+            <div class="mission-loc-actions">
+              <button type="button" id="mission-location-dial" class="secondary unibox-btn-xs">☎ Power Dial</button>
+              <button type="button" id="mission-location-campaign" class="secondary unibox-btn-xs">✦ Campaign</button>
+              <a id="mission-location-link" href="#territory">Open territory <span class="icon i-arrow-up-right" aria-hidden="true"></span></a>
+            </div>
           </div>
           <div class="mission-hotspots" id="mission-hotspots" role="group" aria-label="Top prospect cities" hidden></div>
           <p id="mission-coverage" role="status">Loading prospect locations…</p>
@@ -102,6 +114,7 @@
         </div>
       </section>
     </div>
+    <div id="mission-today" class="mission-today" aria-label="Today's Focus" hidden></div>
     <nav class="mission-dock" aria-label="Workspace">
       <a href="#mission" data-page="mission"><span class="icon i-orbit" aria-hidden="true"></span>Mission</a>
       <a href="#territory" data-page="territory"><span class="icon i-map" aria-hidden="true"></span>Territory</a>
@@ -151,7 +164,7 @@
       </div>
       <div class="nav-group" data-private hidden>
         <p class="nav-label">Outreach</p>
-        <a href="#inbox" data-page="inbox" data-tooltip="Unibox · Email & Calls"><span class="icon i-inbox" aria-hidden="true"></span><span class="nav-text">Unibox</span></a>
+        <a href="#inbox" data-page="inbox" data-tooltip="Unibox · Email & Calls"><span class="icon i-inbox" aria-hidden="true"></span><span class="nav-text">Unibox</span><span id="nav-unibox-badge" class="nav-badge" hidden>0</span></a>
         <a href="#campaigns" data-page="campaigns" data-tooltip="Campaigns"><span class="icon i-send" aria-hidden="true"></span><span class="nav-text">Campaigns</span></a>
         <a href="#planner" data-page="planner" data-tooltip="Sequence builder"><span class="icon i-workflow" aria-hidden="true"></span><span class="nav-text">Sequence builder</span></a>
         <a href="#appointments" data-page="appointments" data-tooltip="Appointments"><span class="icon i-calendar-days" aria-hidden="true"></span><span class="nav-text">Appointments</span></a>
@@ -170,6 +183,7 @@
     <div class="workspace-path"><span class="icon i-panels-top-left" aria-hidden="true"></span><span>Workspace</span><span class="icon i-chevron-right" aria-hidden="true"></span><strong id="workspace-page">Prospect map</strong></div>
     <div class="workspace-bar-right">
       <button type="button" class="secondary unibox-btn-sm unibox-call-pill" id="global-dialer-toggle" data-private hidden title="Open floating call keypad">☎ Call</button>
+      <button type="button" class="secondary unibox-btn-sm" id="global-settings-toggle" data-private hidden title="Themes, Team & Mailboxes">⚙ Settings</button>
       <button type="button" class="workspace-search" id="workspace-search" data-private hidden><span class="icon i-search" aria-hidden="true"></span><span>Search or jump</span><kbd aria-hidden="true">/</kbd></button>
     </div>
   </header>
@@ -178,7 +192,13 @@
     <section data-view="overview">
       <header class="page-head map-page-head">
         <div><p class="eyebrow">Pipeline</p><h1>Prospect Map</h1><p>Track every prospect from first contact to closed deal.</p></div>
-        <div class="actions" data-private hidden><a class="button secondary prospect-new-campaign" href="#planner" aria-label="New campaign" title="New campaign"><span class="icon i-send" aria-hidden="true"></span><span>New campaign</span></a><a class="button primary" href="#lists"><span class="icon i-plus" aria-hidden="true"></span>Import list</a></div>
+        <div class="actions" data-private hidden>
+          <button type="button" id="prospect-new-open" class="primary"><span class="icon i-plus" aria-hidden="true"></span>New prospect</button>
+          <button type="button" id="prospect-power-dial" class="secondary">☎ Power Dial</button>
+          <button type="button" id="prospect-export-csv" class="secondary">Export CSV</button>
+          <a class="button secondary prospect-new-campaign" href="#campaigns/assistant" aria-label="New campaign" title="New campaign"><span class="icon i-send" aria-hidden="true"></span><span>Campaign Studio</span></a>
+          <a class="button secondary" href="#lists">Import CSV</a>
+        </div>
       </header>
       <div class="access-gate panel" id="access-gate" hidden>
         <canvas class="access-orbit" data-orbit aria-hidden="true"></canvas>
@@ -232,7 +252,12 @@
             <header class="map-panel-head">
               <div class="map-panel-title"><span class="surface-icon" aria-hidden="true"><span class="icon i-orbit"></span></span><div><h2>Engagement map</h2><p id="atlas-feedback" role="status">Loading prospect positions…</p></div></div>
               <div class="map-tools" aria-label="Map view controls">
-                <button type="button" id="map-mode" aria-pressed="false"><span class="icon i-list" aria-hidden="true"></span><span class="tool-label">List view</span></button>
+                <div class="view-switcher" role="group" aria-label="Prospect view mode">
+                  <button type="button" data-overview-mode="list" aria-pressed="true">List</button>
+                  <button type="button" data-overview-mode="board" aria-pressed="false">Kanban</button>
+                  <button type="button" data-overview-mode="map" aria-pressed="false">Map</button>
+                </div>
+                <button type="button" id="map-mode" aria-pressed="false" hidden><span class="icon i-list" aria-hidden="true"></span><span class="tool-label">List view</span></button>
                 <button type="button" id="map-expand" class="icon-button" aria-label="Expand map" title="Expand map" aria-pressed="false"><span class="icon i-maximize" aria-hidden="true"></span></button>
               </div>
             </header>
@@ -266,6 +291,20 @@
                 </div>
                 <div id="prospect-filters" class="facet-grid"></div>
               </div>
+              <div id="prospect-bulk-bar" class="bulk-action-bar" hidden>
+                <strong id="prospect-bulk-count">0 selected</strong>
+                <select id="prospect-bulk-stage" aria-label="Bulk change stage">
+                  <option value="">Set stage…</option>
+                  <option value="new">New</option><option value="attempted">Attempted</option><option value="engaged">Engaged</option>
+                  <option value="qualified">Qualified</option><option value="booked">Booked</option><option value="won">Won</option><option value="lost">Closed</option>
+                </select>
+                <input id="prospect-bulk-owner" maxlength="80" placeholder="Assign owner…" aria-label="Bulk assign owner" style="max-width:150px;min-height:34px;">
+                <button type="button" id="prospect-bulk-apply-owner" class="secondary unibox-btn-xs">Assign</button>
+                <select id="prospect-bulk-list" aria-label="Add selected to list"><option value="">Add to list…</option></select>
+                <button type="button" id="prospect-bulk-dial" class="secondary unibox-btn-xs">☎ Power Dial</button>
+                <button type="button" id="prospect-bulk-delete" class="secondary danger-text unibox-btn-xs">Delete</button>
+                <button type="button" id="prospect-bulk-clear" class="secondary unibox-btn-xs">Clear</button>
+              </div>
               <div id="prospect-results" class="prospect-results" aria-busy="true"></div>
               <div class="pager" id="prospect-pager" hidden>
                 <button type="button" class="secondary" id="prospect-previous">Previous</button>
@@ -273,6 +312,7 @@
                 <button type="button" class="secondary" id="prospect-next">Next</button>
               </div>
             </section>
+            <section id="prospect-board-view" aria-label="Kanban pipeline board" hidden></section>
             <footer class="map-footer">
               <div class="map-scope"><span class="icon i-layers" aria-hidden="true"></span><span id="map-selection">All stages</span><button class="map-back" type="button" id="map-back" hidden>Back to overview</button></div>
               <div class="map-tools">
@@ -333,6 +373,7 @@
           <div id="territory-summary" class="territory-summary" role="status"></div>
           <div id="territory-segment-actions" class="territory-segment-actions" hidden>
             <button type="button" class="secondary" id="territory-campaign">Use in campaign</button>
+            <button type="button" class="secondary" id="territory-power-dial">☎ Power Dial</button>
             <button type="button" class="secondary" id="territory-segment">Save as segment</button>
           </div>
           <div id="territory-results" class="territory-results" aria-busy="false"></div>
@@ -711,6 +752,18 @@
                   </label>
                   <button id="assistant-preview" type="submit" class="studio-ghost-btn">Refresh estimate</button>
                 </div>
+                <details class="studio-more-filters">
+                  <summary>Send window &amp; deliverability options <small>(business hours, weekdays, spintax supported via {Hi|Hey|Hello})</small></summary>
+                  <div class="studio-filter-grid studio-filter-grid-more">
+                    <label>Send from hour
+                      <select name="win_start"><option value="">Anytime</option><option value="8">8:00 AM</option><option value="9">9:00 AM</option><option value="10">10:00 AM</option></select>
+                    </label>
+                    <label>Send until hour
+                      <select name="win_end"><option value="17">5:00 PM</option><option value="18">6:00 PM</option><option value="20">8:00 PM</option></select>
+                    </label>
+                    <label class="check"><input type="checkbox" name="weekdays_only" checked> Weekdays only (Mon–Fri)</label>
+                  </div>
+                </details>
               </form>
 
               <div id="assistant-quote" class="assistant-quote" aria-label="Delivery estimate" tabindex="-1" hidden>
@@ -1040,6 +1093,7 @@
       <nav class="people-modes" aria-label="Lead Finder modes">
         <a href="#leads" class="button secondary" id="people-mode">People</a>
         <a href="#leads/businesses" class="button secondary" id="people-business-mode">Businesses</a>
+        <a href="#discovery" class="button secondary" id="people-discovery-mode">Website Emails</a>
         <button type="button" id="people-credit-button" class="secondary" hidden>Credits</button>
       </nav>
       <section id="people-workspace" aria-label="People Search">
@@ -1228,6 +1282,11 @@
         <div class="section-head"><div><h2>Findings</h2><p>MX indicates the domain is set up for email. Individual inbox activity is unverified.</p></div><button type="button" id="download-discovery" class="secondary" hidden>Export review CSV</button></div>
         <ul id="scan-status" class="hint" hidden></ul>
         <div class="table-wrap"><table><thead><tr><th>Email</th><th>Domain check</th><th>List status</th><th>Source</th></tr></thead><tbody id="discovered"></tbody></table></div>
+        <form id="discovery-save-form" class="actions spaced" hidden>
+          <select name="list_id" id="discovery-save-list"><option value="0">New customer list</option></select>
+          <input name="list_name" maxlength="80" placeholder="New list name (e.g. Website finds)">
+          <button type="submit" class="primary">Save all to CRM list</button>
+        </form>
       </section>
     </section>
     <section data-view="inbox" class="unibox-view" hidden>
@@ -1375,6 +1434,8 @@
             <div id="thread-head" class="unibox-thread-head">
               <div class="unibox-empty-head"><h2>Choose a conversation</h2><p>Select a thread from the list, or click <strong>+ New email</strong> or <strong>☎ Call</strong>.</p></div>
             </div>
+            <div id="unibox-context-bar" class="unibox-context-bar" hidden></div>
+            <p class="unibox-shortcut-hint" aria-hidden="true">Shortcuts: <kbd>J</kbd>/<kbd>K</kbd> navigate · <kbd>R</kbd> reply · <kbd>C</kbd> call · <kbd>1</kbd>–<kbd>5</kbd> status · <kbd>⌘↵</kbd> send</p>
 
             <!-- Inline Quick Forward Bar (hidden until Forward clicked) -->
             <form id="unibox-forward-form" class="unibox-inline-bar" hidden>
@@ -1402,6 +1463,13 @@
             </div>
 
             <form id="reply" class="unibox-reply-box stack compact" hidden>
+              <div class="unibox-copilot-bar" id="unibox-copilot-bar" role="group" aria-label="Claude AI Reply Copilot">
+                <small class="hint">✦ AI Draft:</small>
+                <button type="button" class="unibox-copilot-pill" data-ai-intent="book">Book call</button>
+                <button type="button" class="unibox-copilot-pill" data-ai-intent="details">Send details</button>
+                <button type="button" class="unibox-copilot-pill" data-ai-intent="objection">Handle objection</button>
+                <button type="button" class="unibox-copilot-pill" data-ai-intent="nudge">Soft follow-up</button>
+              </div>
               <label id="reply-subject">Subject<input name="subject" maxlength="130"></label>
               <label>Your reply<textarea name="body" rows="4" maxlength="12000" placeholder="Write your reply…" required></textarea></label>
               <div class="signature-attach-bar" id="reply-sig-bar">
@@ -1532,11 +1600,24 @@
       </div>
     </section>
     <section data-view="appointments" hidden>
-      <header class="page-head"><p class="eyebrow">Outreach</p><h1>Appointments</h1><p>Offer open times for customers to book from an automated reply.</p></header>
-      <form id="slot" class="panel search-panel compact stack">
-        <h2>Add an available time</h2>
+      <header class="page-head"><p class="eyebrow">Outreach</p><h1>Appointments</h1><p>Offer open times for customers to book from an automated reply, complete with 1-click .ics calendar invites.</p></header>
+      <form id="recurring-slot-form" class="panel search-panel compact stack">
+        <h2>Recurring availability generator</h2>
+        <p class="hint">Auto-generate open booking slots across your weekly business hours without duplicates.</p>
+        <div class="grid">
+          <label>Start hour<select name="start_hour"><option value="8">8:00 AM</option><option value="9" selected>9:00 AM</option><option value="10">10:00 AM</option><option value="11">11:00 AM</option></select></label>
+          <label>End hour<select name="end_hour"><option value="16">4:00 PM</option><option value="17" selected>5:00 PM</option><option value="18">6:00 PM</option><option value="19">7:00 PM</option></select></label>
+          <label>Slot length (min)<select name="duration_min"><option value="15">15 min</option><option value="30" selected>30 min</option><option value="45">45 min</option><option value="60">60 min</option></select></label>
+          <label>Buffer (min)<select name="buffer_min"><option value="0">None</option><option value="15" selected>15 min</option><option value="30">30 min</option></select></label>
+          <label>Generate days ahead<input name="days_ahead" type="number" min="1" max="60" value="14"></label>
+          <label>External booking link (optional)<input name="external_url" type="url" maxlength="300" placeholder="https://cal.com/your-team"></label>
+        </div>
+        <div class="actions"><button type="submit" class="primary">Generate recurring slots</button></div>
+      </form>
+      <form id="slot" class="panel spaced compact stack">
+        <h2>Add a single time manually</h2>
         <label>Date and time<input type="datetime-local" name="starts" required><small>Enter the time in your device’s local time.</small></label>
-        <button type="submit" class="primary">Add time</button>
+        <button type="submit" class="secondary">Add single time</button>
       </form>
       <section class="panel spaced">
         <h2>Upcoming and booked times</h2>
@@ -1611,6 +1692,15 @@
               <button type="button" data-outcome="wrong_number">Wrong #</button>
             </div>
             <textarea name="notes" rows="3" maxlength="4000" placeholder="Quick call notes…"></textarea>
+            <label class="quick-task-row">
+              <small class="hint">Follow-up reminder:</small>
+              <select name="followup_days" style="min-height:30px;padding:3px 8px;font-size:0.78rem;">
+                <option value="0">None</option>
+                <option value="1">Tomorrow</option>
+                <option value="2">In 2 days</option>
+                <option value="7">In 1 week</option>
+              </select>
+            </label>
             <div class="rim-call-footer">
               <button type="button" id="active-call-dismiss" class="rim-clear-btn">Dismiss</button>
               <button type="submit" class="rim-call-btn">Save call log</button>
@@ -1667,6 +1757,34 @@
     <div class="drawer-body">
       <p id="detail-feedback" class="detail-feedback" role="status" hidden></p>
       <div id="detail-status" class="detail-status"></div>
+      <div class="detail-quick-actions">
+        <button type="button" id="detail-call-now" class="primary unibox-btn-sm">☎ Call</button>
+        <button type="button" id="detail-edit-toggle" class="secondary unibox-btn-sm">✎ Edit</button>
+        <button type="button" id="detail-task-2d" class="secondary unibox-btn-sm">+ Follow-up (2d)</button>
+        <button type="button" id="detail-task-7d" class="secondary unibox-btn-sm">+ Follow-up (1w)</button>
+        <button type="button" id="detail-delete-btn" class="secondary danger-text unibox-btn-sm">Delete</button>
+      </div>
+      <form id="detail-edit-form" class="detail-edit-form" hidden>
+        <label>Name<input name="name" maxlength="120"></label>
+        <label>Company<input name="company" maxlength="140"></label>
+        <label>Job title<input name="title" maxlength="120"></label>
+        <label>Deal value ($)<input name="deal_value" inputmode="decimal" placeholder="2500"></label>
+        <label>Win probability (%)<input name="deal_probability" type="number" min="0" max="100" placeholder="50"></label>
+        <label>Expected close<input name="expected_close" type="date"></label>
+        <label>Email<input name="email" type="email" maxlength="254" placeholder="Add or link email"></label>
+        <label>Phone<input name="phone" type="tel" maxlength="40" placeholder="Add or update phone"></label>
+        <label>Niche<input name="niche" maxlength="120"></label>
+        <label>Owner<input name="owner" maxlength="100"></label>
+        <label>City<input name="city" maxlength="100"></label>
+        <label>State / Province<input name="region" maxlength="40" placeholder="e.g. TX or Oklahoma"></label>
+        <label>Website<input name="website" maxlength="240"></label>
+        <label>LinkedIn<input name="linkedin" maxlength="240"></label>
+        <label class="wide">Notes<textarea name="notes" rows="3" maxlength="2000"></textarea></label>
+        <div class="actions wide">
+          <button type="submit" class="primary">Save changes</button>
+          <button type="button" id="detail-edit-cancel" class="secondary">Cancel</button>
+        </div>
+      </form>
       <p id="detail-last-call" class="hint"></p>
       <section class="detail-contacts" aria-labelledby="detail-contacts-title">
         <h3 id="detail-contacts-title">Contact details</h3>
@@ -1879,6 +1997,145 @@
       </div>
       <div class="campaign-dialog-footer"><button type="submit" class="primary">Send test</button></div>
     </form>
+  </dialog>
+
+  <!-- + New Prospect Dialog -->
+  <dialog id="new-prospect-dialog" class="campaign-dialog" aria-labelledby="new-prospect-title">
+    <div class="campaign-dialog-head">
+      <div><h2 id="new-prospect-title">New prospect</h2><p>Add a prospect directly to your pipeline, deal board, and territory map.</p></div>
+      <form method="dialog"><button type="submit" class="secondary">Close</button></form>
+    </div>
+    <form id="new-prospect-form" class="campaign-dialog-body stack compact">
+      <div class="grid">
+        <label>Full name<input name="name" maxlength="120" placeholder="Alex Rivera"></label>
+        <label>Company<input name="company" maxlength="140" placeholder="Rivera Dental"></label>
+        <label>Email<input name="email" type="email" maxlength="254" placeholder="alex@company.com"></label>
+        <label>Phone<input name="phone" type="tel" maxlength="40" placeholder="918-555-0199"></label>
+        <label>Job title<input name="title" maxlength="120" placeholder="Owner / Partner"></label>
+        <label>Niche<input name="niche" maxlength="120" placeholder="Dentists"></label>
+        <label>City<input name="city" maxlength="100" placeholder="Tulsa"></label>
+        <label>State / Province<input name="region" maxlength="40" placeholder="OK"></label>
+        <label>Deal value ($)<input name="deal_value" inputmode="decimal" placeholder="5000"></label>
+        <label>Owner<input name="owner" maxlength="100" placeholder="Assigned rep"></label>
+        <label>Customer list<select name="list_id" id="new-prospect-list"><option value="0">None</option></select></label>
+        <label>Stage<select name="stage"><option value="">Automatic</option><option value="new">New</option><option value="engaged">Engaged</option><option value="qualified">Qualified</option><option value="booked">Booked</option><option value="won">Won</option></select></label>
+      </div>
+      <label>Notes<textarea name="notes" rows="2" maxlength="2000" placeholder="Context, referral source, or call notes…"></textarea></label>
+      <label class="check"><input name="opted_in" type="checkbox"> Documented campaign permission (opted in)</label>
+      <div class="actions"><button type="submit" class="primary">Create prospect</button></div>
+    </form>
+  </dialog>
+
+  <!-- 1-Click Power Dialer HUD -->
+  <dialog id="power-dialer-hud" class="power-dialer-dialog" aria-labelledby="pd-title">
+    <div class="pd-header">
+      <div>
+        <strong id="pd-title">Power Dialer</strong>
+        <small id="pd-progress" class="hint" style="margin-left:10px;"></small>
+      </div>
+      <div class="pd-stats">
+        <span>Dialed: <strong id="pd-stat-dialed">0</strong></span>
+        <span>Connected: <strong id="pd-stat-connected">0</strong></span>
+        <span>Booked: <strong id="pd-stat-booked">0</strong></span>
+      </div>
+      <button type="button" id="pd-close-btn" class="secondary unibox-btn-xs">End session</button>
+    </div>
+    <div class="pd-body">
+      <div class="pd-lead-card">
+        <div id="pd-lead-info"></div>
+        <div id="pd-brief-box" class="pd-brief-box"></div>
+        <div class="actions">
+          <button type="button" id="pd-dial-btn" class="primary">☎ Dial now</button>
+          <button type="button" id="pd-brief-btn" class="secondary">✦ Refresh AI brief</button>
+          <button type="button" id="pd-skip-btn" class="secondary">Skip →</button>
+        </div>
+      </div>
+      <div class="pd-controls">
+        <strong>Log outcome &amp; advance</strong>
+        <div class="call-outcome-pills" id="pd-outcome-pills">
+          <button type="button" data-outcome="connected">Connected</button>
+          <button type="button" data-outcome="booked">Meeting booked</button>
+          <button type="button" data-outcome="voicemail">Voicemail</button>
+          <button type="button" data-outcome="no_answer">No answer</button>
+          <button type="button" data-outcome="callback">Callback</button>
+          <button type="button" data-outcome="not_interested">Not interested</button>
+          <button type="button" data-outcome="wrong_number">Wrong #</button>
+        </div>
+        <label>Call notes<textarea id="pd-notes" rows="4" maxlength="4000" placeholder="Key takeaways, objections, next steps…"></textarea></label>
+        <label>Schedule follow-up callback
+          <select id="pd-followup-days">
+            <option value="0">No follow-up task</option>
+            <option value="1">Tomorrow</option>
+            <option value="2">In 2 days</option>
+            <option value="5">In 5 days</option>
+            <option value="7">In 1 week</option>
+          </select>
+        </label>
+        <button type="button" id="pd-save-next" class="primary">Save &amp; Next lead →</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Workspace Settings, Themes, Team & Multi-Inbox Dialog -->
+  <dialog id="workspace-settings-dialog" class="campaign-dialog bulk-dialog" aria-labelledby="ws-settings-title">
+    <div class="campaign-dialog-head">
+      <div><h2 id="ws-settings-title">Workspace Settings &amp; Team</h2><p>Switch themes, manage consultant team accounts, and rotate sending mailboxes with real DNS checks.</p></div>
+      <form method="dialog"><button type="submit" class="secondary">Close</button></form>
+    </div>
+    <div class="campaign-dialog-body stack compact">
+      <div class="settings-tabs" role="tablist">
+        <button type="button" role="tab" data-settings-tab="appearance" aria-selected="true">Appearance &amp; Themes</button>
+        <button type="button" role="tab" data-settings-tab="team" aria-selected="false">Team Accounts</button>
+        <button type="button" role="tab" data-settings-tab="mailboxes" aria-selected="false">Multi-Inbox Rotation</button>
+      </div>
+
+      <section data-settings-pane="appearance" class="stack compact">
+        <p class="hint">Pick your workspace palette — saved per browser and applied instantly across all views.</p>
+        <div id="settings-theme-grid" class="theme-grid"></div>
+      </section>
+
+      <section data-settings-pane="team" class="stack compact" hidden>
+        <div class="table-wrap">
+          <table><thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead><tbody id="settings-users-rows"></tbody></table>
+        </div>
+        <form id="settings-user-form" class="panel stack compact">
+          <h3>Add team member</h3>
+          <div class="grid">
+            <label>Full name<input name="name" maxlength="100" required placeholder="Jordan Lee"></label>
+            <label>Username<input name="username" maxlength="40" required placeholder="jordan"></label>
+            <label>Email<input name="email" type="email" maxlength="254" placeholder="jordan@gdenhance.agency"></label>
+            <label>Role<select name="role"><option value="rep">Consultant / Rep</option><option value="admin">Admin</option></select></label>
+            <label>Password (8+ chars)<input name="password" type="password" minlength="8" maxlength="200" required></label>
+            <label>CloudTalk Agent ID (optional)<input name="ct_agent_id" maxlength="40" placeholder="e.g. 102"></label>
+          </div>
+          <div class="actions"><button type="submit" class="primary">Add team member</button></div>
+        </form>
+      </section>
+
+      <section data-settings-pane="mailboxes" class="stack compact" hidden>
+        <p id="settings-mailboxes-cap" class="pill"></p>
+        <div class="table-wrap">
+          <table><thead><tr><th>Mailbox</th><th>Provider</th><th>Today / Cap</th><th>DNS Health</th><th>Actions</th></tr></thead><tbody id="settings-mailboxes-rows"></tbody></table>
+        </div>
+        <form id="settings-mailbox-form" class="panel stack compact">
+          <h3>Add sending mailbox to rotation</h3>
+          <div class="grid">
+            <label>Email address<input name="email" type="email" maxlength="254" required placeholder="outreach2@domain.com"></label>
+            <label>Password / App password<input name="password" type="password" autocomplete="off" placeholder="Required in live mode"></label>
+            <label>Display name<input name="from_name" maxlength="80" placeholder="Mark - GD Enhance"></label>
+            <label>Daily cap<input name="daily_cap" type="number" min="1" max="2000" value="50"></label>
+            <label>SMTP host<input name="smtp_host" value="mail.privateemail.com"></label>
+            <label>SMTP port<input name="smtp_port" type="number" value="465"></label>
+            <label>IMAP host<input name="imap_host" value="mail.privateemail.com"></label>
+            <label>IMAP port<input name="imap_port" type="number" value="993"></label>
+            <label>Warmup daily ramp (+/day)<input name="warmup_increment" type="number" min="1" max="100" value="5"></label>
+          </div>
+          <label class="check"><input name="warmup_enabled" type="checkbox" checked> Enable gradual warmup ramp (starts at 10/day)</label>
+          <label class="check"><input name="is_primary" type="checkbox"> Set as primary inbox</label>
+          <div class="actions"><button type="submit" class="primary">Connect &amp; add to rotation</button></div>
+        </form>
+      </section>
+    </div>
   </dialog>
 </body>
 </html>

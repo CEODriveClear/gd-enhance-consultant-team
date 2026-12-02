@@ -1394,8 +1394,17 @@
     void runStep("send", async () => {
       requestId ??= crypto.randomUUID();
       const {draft, eligible, audience_key, daily_cap} = quote;
+      const winStartVal = timing.elements.win_start?.value || "";
+      const winPayload = winStartVal !== "" ? {
+        start: Number(winStartVal),
+        end: Number(timing.elements.win_end?.value || 17),
+        days: timing.elements.weekdays_only?.checked ? [0, 1, 2, 3, 4] : [0, 1, 2, 3, 4, 5, 6],
+        timezone: state?.timezone || "America/Chicago",
+        daily_limit: 0,
+      } : undefined;
       const result = await api(base + "/schedule", {
         ...draft, eligible, audience_key, daily_cap, confirmed: true, request_id: requestId,
+        ...(winPayload ? {window: winPayload} : {}),
       });
       scheduled = result.id;
       const dom = selectedDomain();
@@ -1447,4 +1456,18 @@
   });
   document.addEventListener("gd:navigate", event => loadCatalog(event.detail));
   document.addEventListener("gd:segments-updated", () => loadCatalog("campaigns"));
+  document.addEventListener("gd:studio-region", async event => {
+    const d = event.detail || {};
+    await ensureCatalog();
+    workspaceOpen = true;
+    audienceMode = "criteria";
+    criteria = emptyCriteria();
+    if (d.region) criteria.filters.region = [d.region];
+    if (d.city) criteria.q = d.city;
+    activeStage = "audience";
+    populateFilterControls();
+    renderFilterChips();
+    sync();
+    onAudienceChanged(true);
+  });
 })();

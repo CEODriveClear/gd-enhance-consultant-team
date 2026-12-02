@@ -1,0 +1,542 @@
+/* 10x CRM Upgrade Components: Today's Focus, Kanban Board, Bulk Bar, Power Dialer, AI Copilot, Team & Settings */
+
+/* Sidebar Unread Badge */
+.nav-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  background: linear-gradient(135deg, var(--sn-rose, #fb7185), var(--sn-amber, #fb923c));
+  color: #ffffff;
+  margin-left: auto;
+  box-shadow: 0 0 12px rgba(251, 113, 133, 0.45);
+}
+.sidebar-rail:not(.rail-expanded) .nav-badge {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  min-width: 15px;
+  height: 15px;
+  font-size: 0.62rem;
+  padding: 0 3px;
+}
+#workspace-nav a[data-page] {
+  position: relative;
+}
+
+/* Mission Control — Today's Focus Command Strip */
+.mission-today {
+  max-width: 1320px;
+  width: 100%;
+  margin: 18px auto 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+@media (max-width: 980px) {
+  .mission-today { grid-template-columns: 1fr; }
+}
+.today-card {
+  padding: 16px 18px;
+  border-radius: 18px;
+  border: 1px solid var(--sn-line, rgba(255,255,255,0.09));
+  background: var(--sn-panel, rgba(12,11,21,0.92));
+  backdrop-filter: blur(18px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.today-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.today-card-head h3 {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 660;
+  letter-spacing: -0.02em;
+}
+.today-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.today-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 11px;
+  border: 1px solid var(--sn-line, rgba(255,255,255,0.07));
+  background: rgba(255,255,255,0.025);
+  font-size: 0.81rem;
+}
+.today-item.is-overdue {
+  border-color: rgba(251, 113, 133, 0.36);
+  background: rgba(251, 113, 133, 0.08);
+}
+.today-item-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.today-item-info strong {
+  font-weight: 620;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.today-item-info small {
+  color: var(--sn-muted, #9a94b4);
+  font-size: 0.74rem;
+}
+.today-item-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.mission-pipeline-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--sn-line, rgba(255,255,255,0.08));
+}
+.mission-pipeline-bar div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mission-pipeline-bar span {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--sn-muted, #9a94b4);
+}
+.mission-pipeline-bar strong {
+  font-size: 0.95rem;
+  color: var(--sn-mint, #5eead4);
+}
+.mission-loc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+/* View Switcher (List / Board / Map) & Bulk Actions */
+.view-switcher {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 12px;
+  border: 1px solid var(--sn-line, rgba(255,255,255,0.1));
+  background: var(--sn-inset, #080710);
+  gap: 3px;
+}
+.view-switcher button {
+  border: 0;
+  background: transparent;
+  color: var(--sn-muted, #9a94b4);
+  padding: 6px 11px;
+  border-radius: 9px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.view-switcher button[aria-pressed="true"] {
+  background: var(--sn-violet, #a855f7);
+  color: #ffffff;
+  box-shadow: 0 2px 12px rgba(168, 85, 247, 0.35);
+}
+
+.bulk-action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  margin: 0 0 12px;
+  border-radius: 13px;
+  border: 1px solid var(--sn-line-strong, rgba(196,168,255,0.32));
+  background: linear-gradient(135deg, rgba(168, 85, 247, 0.16), rgba(94, 234, 212, 0.08));
+}
+.bulk-action-bar strong {
+  margin-right: 6px;
+  font-size: 0.84rem;
+}
+.bulk-action-bar select {
+  min-height: 34px !important;
+  padding: 4px 10px;
+  font-size: 0.8rem;
+}
+
+/* Kanban Pipeline Board */
+.kanban-wrap {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.kanban-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-radius: 13px;
+  border: 1px solid var(--sn-line, rgba(255,255,255,0.08));
+  background: rgba(255,255,255,0.025);
+  font-size: 0.84rem;
+}
+.kanban-kpis {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+}
+.kanban-kpis span { color: var(--sn-muted, #9a94b4); margin-right: 5px; }
+.kanban-kpis strong { color: var(--sn-mint, #5eead4); }
+.kanban-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(220px, 1fr));
+  gap: 10px;
+  overflow-x: auto;
+  padding-bottom: 10px;
+}
+.kanban-col {
+  border-radius: 15px;
+  border: 1px solid var(--sn-line, rgba(255,255,255,0.085));
+  background: rgba(8, 7, 16, 0.65);
+  display: flex;
+  flex-direction: column;
+  min-height: 420px;
+  max-height: 68vh;
+  transition: border-color 0.15s, background 0.15s;
+}
+.kanban-col.is-drag-over {
+  border-color: var(--sn-mint, #5eead4);
+  background: rgba(94, 234, 212, 0.08);
+}
+.kanban-col-head {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--sn-line, rgba(255,255,255,0.07));
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.kanban-col-head-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.kanban-col-head strong {
+  font-size: 0.84rem;
+  font-weight: 660;
+}
+.kanban-col-cnt {
+  font-size: 0.72rem;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255,255,255,0.08);
+  color: var(--sn-muted, #9a94b4);
+}
+.kanban-col-val {
+  font-size: 0.75rem;
+  color: var(--sn-mint, #5eead4);
+  font-weight: 600;
+}
+.kanban-cards {
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  flex: 1;
+}
+.kanban-card {
+  padding: 10px 11px;
+  border-radius: 11px;
+  border: 1px solid var(--sn-line, rgba(255,255,255,0.085));
+  background: var(--sn-panel, rgba(16, 15, 28, 0.95));
+  cursor: grab;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  transition: transform 0.14s, border-color 0.14s;
+}
+.kanban-card:hover {
+  border-color: var(--sn-line-strong, rgba(196, 168, 255, 0.35));
+  transform: translateY(-1px);
+}
+.kanban-card.is-dragging { opacity: 0.45; }
+.kanban-card-title {
+  font-weight: 640;
+  font-size: 0.84rem;
+  color: var(--sn-ink, #f8f7ff);
+}
+.kanban-card-sub {
+  font-size: 0.75rem;
+  color: var(--sn-muted, #9a94b4);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kanban-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 3px;
+}
+.kanban-deal-pill {
+  font-size: 0.73rem;
+  font-weight: 680;
+  color: var(--sn-gold, #fde68a);
+  background: rgba(253, 230, 138, 0.12);
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+.kanban-card-actions {
+  display: flex;
+  gap: 4px;
+}
+.kanban-mini-btn {
+  border: 1px solid var(--sn-line, rgba(255,255,255,0.12));
+  background: rgba(255,255,255,0.05);
+  color: var(--sn-ink, #f8f7ff);
+  border-radius: 7px;
+  padding: 2px 7px;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+.kanban-mini-btn:hover { border-color: var(--sn-mint, #5eead4); }
+
+/* Prospect Drawer — Quick Action Bar, Inline Edit & Tasks */
+.detail-quick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+.detail-edit-form {
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid var(--sn-line-strong, rgba(196,168,255,0.28));
+  background: rgba(255,255,255,0.025);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.detail-edit-form .wide { grid-column: 1 / -1; }
+.quick-task-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 8px;
+}
+
+/* Unibox — Prospect Context Strip & Claude AI Reply Copilot */
+.unibox-context-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 14px;
+  margin: 0 14px 8px;
+  border-radius: 12px;
+  border: 1px solid var(--sn-line, rgba(255,255,255,0.09));
+  background: rgba(168, 85, 247, 0.07);
+  font-size: 0.79rem;
+}
+.unibox-context-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.unibox-context-meta strong { color: var(--sn-ink, #f8f7ff); }
+.unibox-context-meta span { color: var(--sn-muted, #9a94b4); }
+.unibox-copilot-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 0;
+}
+.unibox-copilot-pill {
+  border: 1px solid rgba(196, 168, 255, 0.34);
+  background: rgba(168, 85, 247, 0.14);
+  color: var(--sn-ink, #f8f7ff);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s;
+}
+.unibox-copilot-pill:hover:not(:disabled) {
+  background: rgba(168, 85, 247, 0.28);
+  border-color: var(--sn-lavender, #cfb6ff);
+}
+.unibox-shortcut-hint {
+  font-size: 0.7rem;
+  color: var(--sn-muted, #9a94b4);
+  padding: 4px 14px 0;
+}
+.unibox-shortcut-hint kbd {
+  padding: 1px 5px;
+  border-radius: 5px;
+  border: 1px solid var(--sn-line, rgba(255,255,255,0.14));
+  background: rgba(255,255,255,0.05);
+  font-size: 0.68rem;
+}
+
+/* Power Dialer HUD */
+.power-dialer-dialog {
+  width: min(860px, calc(100vw - 32px));
+  max-height: 88vh;
+  padding: 0;
+  border-radius: 22px;
+  border: 1px solid var(--sn-line-strong, rgba(196,168,255,0.34));
+  background: var(--sn-panel, rgba(12, 11, 21, 0.97));
+  color: var(--sn-ink, #f8f7ff);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72);
+}
+.power-dialer-dialog::backdrop {
+  background: rgba(4, 3, 10, 0.72);
+  backdrop-filter: blur(8px);
+}
+.pd-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--sn-line, rgba(255,255,255,0.09));
+}
+.pd-stats {
+  display: flex;
+  gap: 14px;
+  font-size: 0.8rem;
+}
+.pd-stats strong { color: var(--sn-mint, #5eead4); }
+.pd-body {
+  padding: 18px 20px;
+  display: grid;
+  grid-template-columns: 1.15fr 0.85fr;
+  gap: 18px;
+  overflow-y: auto;
+}
+@media (max-width: 780px) {
+  .pd-body { grid-template-columns: 1fr; }
+}
+.pd-lead-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.pd-brief-box {
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(196, 168, 255, 0.25);
+  background: rgba(168, 85, 247, 0.08);
+  font-size: 0.82rem;
+}
+.pd-brief-box ul {
+  margin: 8px 0;
+  padding-left: 18px;
+}
+.pd-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Workspace Settings, Themes, Team & Multi-Inbox Dialog */
+.settings-tabs {
+  display: flex;
+  gap: 6px;
+  border-bottom: 1px solid var(--sn-line, rgba(255,255,255,0.09));
+  padding-bottom: 10px;
+  margin-bottom: 14px;
+}
+.settings-tabs button {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--sn-muted, #9a94b4);
+  padding: 7px 14px;
+  border-radius: 10px;
+  font-size: 0.82rem;
+  font-weight: 620;
+  cursor: pointer;
+}
+.settings-tabs button[aria-selected="true"] {
+  background: rgba(168, 85, 247, 0.18);
+  border-color: var(--sn-line-strong, rgba(196,168,255,0.34));
+  color: var(--sn-ink, #f8f7ff);
+}
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.theme-card {
+  text-align: left;
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid var(--sn-line, rgba(255,255,255,0.12));
+  background: rgba(255,255,255,0.03);
+  color: var(--sn-ink, #f8f7ff);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.theme-card[aria-pressed="true"] {
+  border-color: var(--sn-mint, #5eead4);
+  box-shadow: 0 0 0 2px rgba(94, 234, 212, 0.25);
+}
+.theme-swatches {
+  display: flex;
+  gap: 6px;
+}
+.theme-swatches span {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid rgba(255,255,255,0.2);
+}
+.dns-pills {
+  display: inline-flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.dns-pill {
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(94, 234, 212, 0.14);
+  color: #5eead4;
+}
+.dns-pill.is-miss {
+  background: rgba(251, 113, 133, 0.15);
+  color: #fb7185;
+}

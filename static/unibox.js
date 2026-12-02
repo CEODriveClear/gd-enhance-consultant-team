@@ -339,13 +339,61 @@
     }
   }
 
+  function renderContextBar(prospect, contact) {
+    const bar = $("#unibox-context-bar");
+    if (!bar) return;
+    if (!prospect) {
+      bar.hidden = true;
+      bar.replaceChildren();
+      return;
+    }
+    bar.hidden = false;
+    const meta = node("div", undefined, "unibox-context-meta");
+    if (prospect.display_company) meta.append(node("strong", prospect.display_company));
+    if (prospect.title) meta.append(node("span", prospect.title));
+    if (prospect.niche) meta.append(node("span", prospect.niche));
+    const place = [prospect.city, prospect.region_name].filter(Boolean).join(", ");
+    if (place) meta.append(node("span", place));
+    if (prospect.stage) meta.append(node("span", "Stage: " + prospect.stage, "pill"));
+    if (prospect.deal_value_cents > 0) {
+      meta.append(node("span", "$" + Math.round(prospect.deal_value_cents / 100).toLocaleString("en-US"), "kanban-deal-pill"));
+    }
+    const actions = node("div", undefined, "today-item-actions");
+    if (prospect.linkedin && /^https?:\/\//i.test(prospect.linkedin)) {
+      const li = node("a", "LinkedIn ↗", "kanban-mini-btn");
+      li.href = prospect.linkedin;
+      li.target = "_blank";
+      li.rel = "noopener noreferrer";
+      actions.append(li);
+    }
+    const taskBtn = node("button", "+ Task (2d)", "kanban-mini-btn");
+    taskBtn.type = "button";
+    taskBtn.addEventListener("click", () => run(taskBtn, async () => {
+      await window.GDTasks?.quickSchedule({
+        title: `Follow up with ${contact.name || prospect.display_name || contact.address}`,
+        kind: "email",
+        prospectId: prospect.id,
+        contactId: contact.id,
+        dueDays: 2,
+      });
+    }));
+    const openBtn = node("button", "Open record →", "kanban-mini-btn");
+    openBtn.type = "button";
+    openBtn.addEventListener("click", () => {
+      document.dispatchEvent(new CustomEvent("gd:open-prospect", {detail: {id: prospect.id}}));
+    });
+    actions.append(taskBtn, openBtn);
+    bar.replaceChildren(meta, actions);
+  }
+
   // ---- 4. Open Conversation Thread (Rich HTML + AI Status + Inline Calls) ----
   async function openUniboxThread(id) {
     const changed = contactId !== id;
     contactId = id;
-    const {contact, messages, calls = []} = await api("/api/thread/" + id);
+    const {contact, messages, calls = [], prospect = null} = await api("/api/thread/" + id);
     if (contactId !== id) return;
     currentContact = contact;
+    renderContextBar(prospect, contact);
     if (changed) {
       $("#reply").reset();
       $("#simulate").reset();
@@ -912,12 +960,22 @@
     if (!activeCallId) return;
     stopCallTimer();
     const elapsed = activeCallStarted ? Math.floor((Date.now() - activeCallStarted) / 1000) : 0;
+    const followDays = Number(e.followup_days?.value || 0);
     await api("/api/calls/update", {
       call_id: activeCallId,
       outcome: activeCallOutcome || "connected",
       duration_sec: elapsed,
       notes: e.notes.value,
     });
+    if (followDays > 0 && window.GDTasks) {
+      await window.GDTasks.quickSchedule({
+        title: `Callback: ${$("#active-call-target")?.textContent || "Contact"}`,
+        kind: "call",
+        contactId: dialerContactId || 0,
+        dueDays: followDays,
+        note: e.notes.value,
+      });
+    }
     $("#active-call-form").hidden = true;
     $("#dialer-form").hidden = false;
     $("#rim-keypad-shell")?.classList.remove("is-calling");
@@ -1028,6 +1086,85 @@
       row.append(info, buyBtn);
       return row;
     }));
+  });
+
+  // ---- 9. Cross-view Dialer Event, Claude AI Reply Copilot & Keyboard Shortcuts ----
+  document.addEventListener("gd:open-dialer", ev => {
+    const d = ev.detail || {};
+    openDialerFor(d.phone || "", d.name || "", d.contactId || 0);
+  });
+
+  $("#unibox-copilot-bar")?.addEventListener("click", ev => {
+    const btn = ev.target.closest("button[data-ai-intent]");
+    if (!btn || !contactId) return;
+    const intent = btn.dataset.aiIntent;
+    const prev = btn.textContent;
+    btn.textContent = "✦ Drafting…";
+    void run(btn, async () => {
+      try {
+        const res = await api("/api/inbox/draft-reply", {contact_id: contactId, intent});
+        const form = $("#reply");
+        form.hidden = false;
+        if (res.subject && form.elements.subject) form.elements.subject.value = res.subject;
+        if (res.body && form.elements.body) {
+          form.elements.body.value = res.body;
+          form.elements.body.focus();
+        }
+        flash(`AI reply drafted (${res.source || "copilot"}) — review and send.`);
+      } finally {
+        btn.textContent = prev;
+      }
+    });
+  });
+
+  // Cmd/Ctrl+Enter sends reply inside Unibox reply textarea
+  $("#reply")?.elements.body?.addEventListener("keydown", ev => {
+    if ((ev.metaKey || ev.ctrlKey) && ev.key === "Enter") {
+      ev.preventDefault();
+      $("#reply").requestSubmit();
+    }
+  });
+
+  // Superhuman-style Unibox shortcuts (J/K navigate, R reply, C call, 1-5 status)
+  const SHORTCUT_STATUSES = {
+    "1": "interested",
+    "2": "meeting_booked",
+    "3": "meeting_completed",
+    "4": "out_of_office",
+    "5": "not_interested",
+  };
+  document.addEventListener("keydown", ev => {
+    const inboxView = $('[data-view="inbox"]');
+    if (!inboxView || inboxView.hidden || !state || state.mode === "locked") return;
+    if (ev.target.closest("input,textarea,select,[contenteditable]") || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+    if ($("#prospect-detail")?.open || $("#command-palette")?.open) return;
+
+    const key = ev.key.toLowerCase();
+    if (key === "j" || key === "k") {
+      const threads = filteredThreads();
+      if (!threads.length) return;
+      ev.preventDefault();
+      const idx = threads.findIndex(t => t.id === contactId);
+      const nextIdx = key === "j" ? Math.min(threads.length - 1, idx + 1) : Math.max(0, idx <= 0 ? 0 : idx - 1);
+      if (threads[nextIdx]) void openUniboxThread(threads[nextIdx].id);
+    } else if (key === "r" && contactId) {
+      ev.preventDefault();
+      const form = $("#reply");
+      form.hidden = false;
+      form.elements.body.focus();
+    } else if (key === "c" && currentContact) {
+      ev.preventDefault();
+      $("#unibox-call-contact-btn")?.click();
+    } else if (SHORTCUT_STATUSES[key] && contactId) {
+      ev.preventDefault();
+      const st = SHORTCUT_STATUSES[key];
+      void run(null, async () => {
+        await api("/api/inbox/status", {contact_id: contactId, status: st});
+        await refresh();
+        await openUniboxThread(contactId);
+        flash(`Tagged as ${STATUS_BY_KEY[st]?.label || st}.`);
+      });
+    }
   });
 
   document.addEventListener("gd:refresh", () => {

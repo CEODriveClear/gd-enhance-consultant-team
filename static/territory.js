@@ -432,6 +432,10 @@ function territoryAudience() {
 }
 
 $("#territory-campaign").addEventListener("click", () => SegmentUI.useInCampaign({criteria: territoryAudience()}));
+$("#territory-power-dial")?.addEventListener("click", () => {
+  const label = $("#territory-heading")?.textContent || "Territory";
+  window.GDPowerDialer?.startFromCriteria(`${label} Uncalled`, {...territoryAudience(), called: "uncalled"});
+});
 $("#territory-segment").addEventListener("click", () => SegmentUI.open(territoryAudience()));
 $("#territory-next").addEventListener("click", () => {
   const next = Number($("#territory-next").dataset.next || 0);
