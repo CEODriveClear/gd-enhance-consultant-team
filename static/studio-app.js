@@ -221,25 +221,25 @@
       let s = `<div>
         <div class="st-tree-item brand ${isBActive ? "active" : ""}" data-scope-type="brand" data-scope-id="${br.id}">
           <span class="st-tree-caret js-toggle-brand" data-bid="${br.id}">${bCollapsed ? I.chevRight : I.chevDown}</span>
-          <span class="st-avatar xs" style="background:${esc(br.avatar_color || V().avatarColor(br.name))}">${esc(V().initials(br.name))}</span>
+          <span class="st-avatar xs ${V().avatarClass(br.name)}">${esc(V().initials(br.name))}</span>
           <span class="st-tree-label">${esc(br.name)}</span>
           ${b.user.can_manage ? `<button type="button" class="st-tree-act js-brand-gear" data-bid="${br.id}" title="Brand Brain & ACLs">${I.more}</button>` : ""}
         </div>`;
       if (!bCollapsed) {
         s += `<div class="st-tree-children">`;
-        s += `<div class="st-tree-item asset js-open-brand-assets" data-bid="${br.id}"><span style="color:var(--ink-muted);display:inline-flex">${I.folder}</span><span class="st-tree-label">Brand assets</span></div>`;
+        s += `<div class="st-tree-item asset js-open-brand-assets" data-bid="${br.id}"><span class="st-lock-ico">${I.folder}</span><span class="st-tree-label">Brand assets</span></div>`;
         for (const p of projs) {
           if (q && !br.name.toLowerCase().includes(q) && !p.name.toLowerCase().includes(q)) continue;
           const isPActive = state.section === "workspace" && state.scope.type === "project" && state.scope.id === p.id;
           s += `<div class="st-tree-item project ${isPActive ? "active" : ""}" data-scope-type="project" data-scope-id="${p.id}">
-            <span style="color:var(--ink-muted);display:inline-flex">${I.folder}</span>
+            <span class="st-lock-ico">${I.folder}</span>
             <span class="st-tree-label">${esc(p.name)}</span>
             ${p.counts?.total ? `<span class="st-tree-count">${p.counts.total}</span>` : ""}
           </div>`;
           for (const sf of (sfByProj.get(p.id) || [])) {
             const isSActive = state.section === "workspace" && state.scope.type === "subfolder" && state.scope.id === sf.id;
             s += `<div class="st-tree-item subfolder ${isSActive ? "active" : ""}" data-scope-type="subfolder" data-scope-id="${sf.id}">
-              <span style="color:var(--ink-muted)">↳</span><span class="st-tree-label">${esc(sf.name)}</span>
+              <span class="st-muted">↳</span><span class="st-tree-label">${esc(sf.name)}</span>
             </div>`;
           }
         }
@@ -257,7 +257,7 @@
       html += `<div>
         <div class="st-tree-folder-hdr" data-fid="${f.id}">
           <span class="st-tree-caret">${fCollapsed ? I.chevRight : I.chevDown}</span>
-          <span style="color:var(--ink-muted);display:inline-flex">${I.folderOpen}</span>
+          <span class="st-lock-ico">${I.folderOpen}</span>
           <span class="st-tree-label">${esc(f.name)}</span>
         </div>
         ${fCollapsed ? "" : body}
@@ -350,7 +350,7 @@
       const br = b.brands.find(x => x.id === state.scope.id);
       if (br) {
         title = br.name;
-        scopeIco = `<span class="st-avatar xs" style="background:${esc(br.avatar_color || V().avatarColor(br.name))}">${esc(V().initials(br.name))}</span>`;
+        scopeIco = `<span class="st-avatar xs ${V().avatarClass(br.name)}">${esc(V().initials(br.name))}</span>`;
         const pCount = b.projects.filter(p => p.brand_id === br.id).length;
         meta = `${pCount} projects · ${br.kind} brand`;
         if (b.user.can_manage) {
@@ -610,19 +610,21 @@
   function openCellDeadlinePopover(anchor, task) {
     const val = task.deadline_at ? new Date(task.deadline_at * 1000).toISOString().slice(0, 10) : "";
     openPopover(anchor, `
-      <div style="font-size:11.5px;font-weight:600;color:var(--ink-dim);margin-bottom:8px">Deadline</div>
-      <div class="st-row" style="gap:6px;margin-bottom:10px">
-        <button type="button" class="st-pill-btn sm js-dl-q" data-days="0">Today</button>
-        <button type="button" class="st-pill-btn sm js-dl-q" data-days="1">Tomorrow</button>
-        <button type="button" class="st-pill-btn sm js-dl-q" data-days="3">+3 days</button>
-        <button type="button" class="st-pill-btn sm js-dl-q" data-days="7">Next week</button>
-      </div>
-      <div class="st-field" style="margin-bottom:10px">
-        <input type="date" class="js-dl-inp" value="${esc(val)}">
-      </div>
-      <div class="st-row" style="justify-content:space-between">
-        <button type="button" class="st-pill-btn sm danger js-dl-clear">Clear</button>
-        <button type="button" class="st-pill-btn sm primary js-dl-save">Save</button>
+      <div class="st-stack-sm">
+        <div class="st-pop-title">Deadline</div>
+        <div class="st-row tight">
+          <button type="button" class="st-pill-btn sm js-dl-q" data-days="0">Today</button>
+          <button type="button" class="st-pill-btn sm js-dl-q" data-days="1">Tomorrow</button>
+          <button type="button" class="st-pill-btn sm js-dl-q" data-days="3">+3 days</button>
+          <button type="button" class="st-pill-btn sm js-dl-q" data-days="7">Next week</button>
+        </div>
+        <div class="st-field">
+          <input type="date" class="js-dl-inp" value="${esc(val)}">
+        </div>
+        <div class="st-row between">
+          <button type="button" class="st-pill-btn sm danger js-dl-clear">Clear</button>
+          <button type="button" class="st-pill-btn sm primary js-dl-save">Save</button>
+        </div>
       </div>
     `, pop => {
       const inp = pop.querySelector(".js-dl-inp");
@@ -638,16 +640,16 @@
     const current = new Set((task.assignees || []).map(a => a.user_id != null ? a.user_id : a.id));
     const members = (state.boot.members || []).filter(m => m.role !== "rep");
     openPopover(anchor, `
-      <div style="font-size:11.5px;font-weight:600;color:var(--ink-dim);margin-bottom:8px">Assign Team</div>
-      <div style="max-height:220px;overflow-y:auto;display:flex;flex-direction:column;gap:2px;margin-bottom:10px">
+      <div class="st-pop-title">Assign Team</div>
+      <div class="st-pop-scroll">
         ${members.length ? members.map(m => `<label class="st-filter-opt">
           <input type="checkbox" class="st-chk js-asg-cb" value="${m.id}" ${current.has(m.id) ? "checked" : ""}>
-          <span class="st-avatar xs" style="background:${V().avatarColor(m.name)}">${esc(V().initials(m.name))}</span>
-          <span style="flex:1">${esc(m.name)}</span>
-          <span style="font-size:10.5px;color:var(--ink-muted)">${esc(m.role)}</span>
-        </label>`).join("") : `<div style="font-size:12px;color:var(--ink-muted);padding:6px">Invite editors in Settings → Team</div>`}
+          <span class="st-avatar xs ${V().avatarClass(m.name)}">${esc(V().initials(m.name))}</span>
+          <span class="st-flex-1">${esc(m.name)}</span>
+          <small class="st-muted">${esc(m.role)}</small>
+        </label>`).join("") : `<div class="st-muted">Invite editors in Settings → Team</div>`}
       </div>
-      <div class="st-row" style="justify-content:flex-end">
+      <div class="st-row end">
         <button type="button" class="st-pill-btn sm primary js-asg-save">Apply</button>
       </div>
     `, pop => {
@@ -667,11 +669,11 @@
       ["none", "None"],
     ];
     openPopover(anchor, `
-      <div style="font-size:11.5px;font-weight:600;color:var(--ink-dim);margin-bottom:6px">Priority</div>
-      <div style="display:flex;flex-direction:column;gap:2px">
+      <div class="st-pop-title">Priority</div>
+      <div class="st-stack-xs">
         ${opts.map(([val, lbl]) => `<button type="button" class="st-cell-pop-item ${(task.priority || "none") === val ? "active" : ""} js-pr-opt" data-val="${val}">
           <span class="st-prio-pill st-prio-${val}">${lbl}</span>
-          ${(task.priority || "none") === val ? `<span style="font-size:11px;color:var(--accent-bright)">✓</span>` : ""}
+          ${(task.priority || "none") === val ? `<small>✓</small>` : ""}
         </button>`).join("")}
       </div>
     `, pop => {
@@ -685,17 +687,19 @@
     const price = task.price_cents != null ? (Number(task.price_cents) / 100) : "";
     const pay = task.editor_pay_cents != null ? (Number(task.editor_pay_cents) / 100) : "";
     openPopover(anchor, `
-      <div style="font-size:11.5px;font-weight:600;color:var(--ink-dim);margin-bottom:8px">Pricing</div>
-      <div class="st-field" style="margin-bottom:8px">
-        <label>Client Price ($)</label>
-        <input type="number" step="1" min="0" class="js-prc-client" value="${esc(price)}" placeholder="350">
-      </div>
-      <div class="st-field" style="margin-bottom:10px">
-        <label>Editor Pay ($)</label>
-        <input type="number" step="1" min="0" class="js-prc-editor" value="${esc(pay)}" placeholder="75">
-      </div>
-      <div class="st-row" style="justify-content:flex-end">
-        <button type="button" class="st-pill-btn sm primary js-prc-save">Save</button>
+      <div class="st-stack-sm">
+        <div class="st-pop-title">Pricing</div>
+        <div class="st-field">
+          <label>Client Price ($)</label>
+          <input type="number" step="1" min="0" class="js-prc-client" value="${esc(price)}" placeholder="350">
+        </div>
+        <div class="st-field">
+          <label>Editor Pay ($)</label>
+          <input type="number" step="1" min="0" class="js-prc-editor" value="${esc(pay)}" placeholder="75">
+        </div>
+        <div class="st-row end">
+          <button type="button" class="st-pill-btn sm primary js-prc-save">Save</button>
+        </div>
       </div>
     `, pop => {
       pop.querySelector(".js-prc-save").addEventListener("click", () => {
@@ -721,24 +725,26 @@
       ["x", "X"],
     ];
     openPopover(anchor, `
-      <div style="font-size:11.5px;font-weight:600;color:var(--ink-dim);margin-bottom:8px">Posting Schedule</div>
-      <div class="st-field" style="margin-bottom:8px">
-        <label>Platform</label>
-        <select class="js-post-plat">
-          ${platforms.map(([k, lbl]) => `<option value="${esc(k)}" ${(task.posted_platform || "").toLowerCase() === k ? "selected" : ""}>${esc(lbl)}</option>`).join("")}
-        </select>
-      </div>
-      <div class="st-field" style="margin-bottom:8px">
-        <label>Posting Date</label>
-        <input type="date" class="js-post-date" value="${esc(val)}">
-      </div>
-      <div class="st-field" style="margin-bottom:10px">
-        <label>Live Post URL (optional)</label>
-        <input type="url" class="js-post-url" value="${esc(task.posted_url || "")}" placeholder="https://…">
-      </div>
-      <div class="st-row" style="justify-content:space-between">
-        <button type="button" class="st-pill-btn sm danger js-post-clear">Clear</button>
-        <button type="button" class="st-pill-btn sm primary js-post-save">Save</button>
+      <div class="st-stack-sm">
+        <div class="st-pop-title">Posting Schedule</div>
+        <div class="st-field">
+          <label>Platform</label>
+          <select class="js-post-plat">
+            ${platforms.map(([k, lbl]) => `<option value="${esc(k)}" ${(task.posted_platform || "").toLowerCase() === k ? "selected" : ""}>${esc(lbl)}</option>`).join("")}
+          </select>
+        </div>
+        <div class="st-field">
+          <label>Posting Date</label>
+          <input type="date" class="js-post-date" value="${esc(val)}">
+        </div>
+        <div class="st-field">
+          <label>Live Post URL (optional)</label>
+          <input type="url" class="js-post-url" value="${esc(task.posted_url || "")}" placeholder="https://…">
+        </div>
+        <div class="st-row between">
+          <button type="button" class="st-pill-btn sm danger js-post-clear">Clear</button>
+          <button type="button" class="st-pill-btn sm primary js-post-save">Save</button>
+        </div>
       </div>
     `, pop => {
       pop.querySelector(".js-post-clear").addEventListener("click", () => {
@@ -800,7 +806,7 @@
     const kind = defaults.task_kind || "media";
 
     openModal("Create Deliverable Task", `
-      <form id="st-nt-form" style="display:flex;flex-direction:column;gap:12px">
+      <form id="st-nt-form" class="st-stack">
         <div class="st-field">
           <label>Title</label>
           <input name="title" required maxlength="180" value="${esc(defaults.file ? defaults.file.name.replace(/\.[^.]+$/, "") : "")}" placeholder="e.g. Hook 01 — Implant Myth">
@@ -852,7 +858,7 @@
           <input type="file" name="media_file" accept="video/*,audio/*,image/*,.pdf,.txt,.md">
         </div>
         <div class="st-field"><label>Brief / Instructions</label><textarea name="brief_md" rows="3" placeholder="Pacing, hooks, caption notes…"></textarea></div>
-        <div class="st-row" style="justify-content:flex-end">
+        <div class="st-row end">
           <button type="button" class="st-pill-btn js-m-close">Cancel</button>
           <button type="submit" class="st-pill-btn primary">Create Task</button>
         </div>
@@ -915,21 +921,21 @@
 
       pop.innerHTML = `
         <div class="st-filter-grid">
-          <div style="border-right:1px solid var(--line);padding-right:8px">
+          <div class="st-filter-cats">
             ${cats.map(([k, lbl]) => `<button type="button" class="st-filter-cat ${activeCat === k ? "active" : ""} js-fcat" data-cat="${k}">
-              <span class="st-row" style="gap:7px">${lbl}</span>${state.filters[k] ? '<span class="st-dot" style="background:var(--accent)"></span>' : I.chevRight}
+              <span class="st-row tight">${lbl}</span>${state.filters[k] ? '<span class="st-dot"></span>' : I.chevRight}
             </button>`).join("")}
           </div>
-          <div style="max-height:260px;overflow-y:auto">
+          <div class="st-pop-scroll">
             ${opts.map(([val, lbl]) => `<label class="st-filter-opt">
               <input type="radio" name="fopt" value="${esc(val)}" ${state.filters[activeCat] === val ? "checked" : ""}>
               <span>${esc(lbl)}</span>
             </label>`).join("")}
           </div>
         </div>
-        <div class="st-row" style="justify-content:space-between;border-top:1px solid var(--line);margin-top:10px;padding-top:10px;font-size:12px">
-          <label class="st-row" style="gap:6px;cursor:pointer">
-            <input type="checkbox" class="js-keep-filters" ${state.keepFilters ? "checked" : ""}>
+        <div class="st-filter-foot">
+          <label class="st-row tight">
+            <input type="checkbox" class="st-chk js-keep-filters" ${state.keepFilters ? "checked" : ""}>
             <span>Keep filters on every brand and project</span>
           </label>
           <button type="button" class="st-pill-btn sm js-clear-filters">Clear all</button>
@@ -962,26 +968,28 @@
     function renderBody(pop) {
       const views = state.boot.saved_views || [];
       pop.innerHTML = `
-        <div style="font-size:12px;font-weight:700;margin-bottom:8px">Columns</div>
-        <div class="st-row" style="gap:6px;margin-bottom:12px">
-          ${colLabels.map(([k, lbl]) => `<button type="button" class="st-pill-btn sm ${state.display.columns[k] ? "active" : ""} js-dcol" data-col="${k}">${state.display.columns[k] ? "✓" : "+"} ${lbl}</button>`).join("")}
-        </div>
-        <div style="font-size:12px;font-weight:700;margin-bottom:6px">Cut columns (under parent tasks)</div>
-        <div class="st-row" style="gap:12px;margin-bottom:12px;font-size:12px">
-          ${["status", "assignees", "deadline"].map(k => `<label class="st-row" style="gap:5px"><input type="checkbox" class="js-cut-col" data-col="${k}" ${state.display.cutColumns[k] ? "checked" : ""}>${k}</label>`).join("")}
-        </div>
-        <label class="st-row" style="gap:6px;font-size:12px;margin-bottom:12px">
-          <input type="checkbox" class="js-empty-grp" ${state.display.showEmptyGroups ? "checked" : ""}> Show empty status groups in List
-        </label>
-        <div style="border-top:1px solid var(--line);padding-top:10px;display:flex;flex-direction:column;gap:8px">
-          <div class="st-row" style="justify-content:space-between">
-            <strong style="font-size:12px">Saved views</strong>
+        <div class="st-stack-sm">
+          <div class="st-pop-title">Columns</div>
+          <div class="st-row tight">
+            ${colLabels.map(([k, lbl]) => `<button type="button" class="st-pill-btn sm ${state.display.columns[k] ? "active" : ""} js-dcol" data-col="${k}">${state.display.columns[k] ? "✓" : "+"} ${lbl}</button>`).join("")}
+          </div>
+          <div class="st-pop-title">Cut columns (under parent tasks)</div>
+          <div class="st-row">
+            ${["status", "assignees", "deadline"].map(k => `<label class="st-row tight"><input type="checkbox" class="st-chk js-cut-col" data-col="${k}" ${state.display.cutColumns[k] ? "checked" : ""}>${k}</label>`).join("")}
+          </div>
+          <label class="st-row tight">
+            <input type="checkbox" class="st-chk js-empty-grp" ${state.display.showEmptyGroups ? "checked" : ""}> Show empty status groups in List
+          </label>
+          <div class="st-filter-foot">
+            <strong>Saved views</strong>
             <button type="button" class="st-pill-btn sm primary js-save-view">+ Save current view</button>
           </div>
-          ${views.map(v => `<div class="st-row" style="justify-content:space-between;font-size:12px">
-            <button type="button" class="st-row js-apply-view" data-id="${v.id}" style="color:var(--ink);gap:6px">${V().ICONS.bookmark} ${esc(v.name)} <span style="color:var(--ink-muted)">(${esc(v.view_mode)})</span></button>
-            <button type="button" class="st-icon-btn js-del-view" data-id="${v.id}" style="width:22px;height:22px">×</button>
-          </div>`).join("") || `<span style="font-size:11.5px;color:var(--ink-muted)">No saved views yet.</span>`}
+          <div class="st-stack-xs">
+            ${views.map(v => `<div class="st-row between">
+              <button type="button" class="st-row tight js-apply-view" data-id="${v.id}">${V().ICONS.bookmark} ${esc(v.name)} <span class="st-muted">(${esc(v.view_mode)})</span></button>
+              <button type="button" class="st-icon-btn js-del-view" data-id="${v.id}">×</button>
+            </div>`).join("") || `<small class="st-muted">No saved views yet.</small>`}
+          </div>
         </div>`;
 
       pop.querySelectorAll(".js-dcol").forEach(b => b.addEventListener("click", () => {
@@ -1051,7 +1059,7 @@
   function openNewBrandModal() {
     const b = state.boot;
     openModal("Onboard New Brand", `
-      <form id="st-nb-form" style="display:flex;flex-direction:column;gap:12px">
+      <form id="st-nb-form" class="st-stack">
         <div class="st-grid-2">
           <div class="st-field"><label>Brand / Client Name</label><input name="name" required placeholder="e.g. Summit Legal Group"></div>
           <div class="st-field"><label>Folder Group</label><select name="folder_id">
@@ -1068,7 +1076,7 @@
           <label>Assign Editors to Brand</label>
           <div class="st-row">${b.members.filter(m => m.role === "editor").map(m => `<label class="st-filter-opt"><input type="checkbox" name="editor_ids" value="${m.id}">${esc(m.name)}</label>`).join("") || '<span style="color:var(--ink-muted);font-size:12px">Invite editors in Settings → Team</span>'}</div>
         </div>
-        <div class="st-row" style="justify-content:flex-end"><button type="button" class="st-pill-btn js-m-close">Cancel</button><button type="submit" class="st-pill-btn primary">Create Brand</button></div>
+        <div class="st-row end"><button type="button" class="st-pill-btn js-m-close">Cancel</button><button type="submit" class="st-pill-btn primary">Create Brand</button></div>
       </form>
     `, wrap => {
       wrap.querySelector("#st-nb-form").addEventListener("submit", async ev => {
@@ -1095,14 +1103,14 @@
     const b = state.boot;
     const defBrand = state.scope.type === "brand" ? state.scope.id : b.brands[0]?.id;
     openModal("New Project", `
-      <form id="st-np-form" style="display:flex;flex-direction:column;gap:12px">
+      <form id="st-np-form" class="st-stack">
         <div class="st-field"><label>Brand</label><select name="brand_id" required>${b.brands.map(br => `<option value="${br.id}" ${br.id === defBrand ? "selected" : ""}>${esc(br.name)}</option>`).join("")}</select></div>
         <div class="st-field"><label>Project Name</label><input name="name" required placeholder="e.g. Shoot 2 — Q1 Paid Ads"></div>
         <div class="st-grid-2">
           <div class="st-field"><label>Pipeline Stage</label><select name="stage">${b.project_stages.map(s => `<option value="${s.key}">${esc(s.label)}</option>`).join("")}</select></div>
           <div class="st-field"><label>Target Due Date</label><input type="date" name="due_date"></div>
         </div>
-        <div class="st-row" style="justify-content:flex-end"><button type="button" class="st-pill-btn js-m-close">Cancel</button><button type="submit" class="st-pill-btn primary">Create Project</button></div>
+        <div class="st-row end"><button type="button" class="st-pill-btn js-m-close">Cancel</button><button type="submit" class="st-pill-btn primary">Create Project</button></div>
       </form>
     `, wrap => {
       wrap.querySelector("#st-np-form").addEventListener("submit", async ev => {
@@ -1128,7 +1136,7 @@
     const assigned = new Set((data.members || []).map(m => m.user_id));
     const intakeUrl = `${window.location.origin}/intake/${br.intake_token}`;
     openModal(`Brand Settings · ${br.name}`, `
-      <form id="st-bm-form" style="display:flex;flex-direction:column;gap:12px">
+      <form id="st-bm-form" class="st-stack">
         <div class="st-grid-2">
           <div class="st-field"><label>Brand Name</label><input name="name" value="${esc(br.name)}" required></div>
           <div class="st-field"><label>Included Revision Rounds</label><input type="number" name="default_revision_limit" min="0" max="20" value="${br.default_revision_limit || 2}"></div>
@@ -1145,7 +1153,7 @@
             <button type="button" class="st-pill-btn sm js-copy-intake">Copy</button>
           </div>
         </div>
-        <div class="st-row" style="justify-content:flex-end"><button type="button" class="st-pill-btn js-m-close">Cancel</button><button type="submit" class="st-pill-btn primary">Save Brand</button></div>
+        <div class="st-row end"><button type="button" class="st-pill-btn js-m-close">Cancel</button><button type="submit" class="st-pill-btn primary">Save Brand</button></div>
       </form>
     `, wrap => {
       wrap.querySelector(".js-copy-intake").addEventListener("click", () => {
@@ -1229,11 +1237,11 @@
   function openUploadAssetModal() {
     const b = state.boot;
     openModal("Upload Brand or Workspace Asset", `
-      <form id="st-ua-form" style="display:flex;flex-direction:column;gap:12px">
+      <form id="st-ua-form" class="st-stack">
         <div class="st-field"><label>Scope</label><select name="asset_scope"><option value="brand_asset">Brand Asset (Brand Brain)</option><option value="workspace_asset">Workspace Asset (Shared Agency)</option></select></div>
         <div class="st-field"><label>Brand</label><select name="brand_id">${b.brands.map(br => `<option value="${br.id}">${esc(br.name)}</option>`).join("")}</select></div>
         <div class="st-field"><label>File</label><input type="file" name="file" required></div>
-        <div class="st-row" style="justify-content:flex-end"><button type="button" class="st-pill-btn js-m-close">Cancel</button><button type="submit" class="st-pill-btn primary">Upload</button></div>
+        <div class="st-row end"><button type="button" class="st-pill-btn js-m-close">Cancel</button><button type="submit" class="st-pill-btn primary">Upload</button></div>
       </form>
     `, wrap => {
       wrap.querySelector("#st-ua-form").addEventListener("submit", async ev => {
@@ -1252,12 +1260,12 @@
 
   function openNewHQBoardModal() {
     openModal("New Internal HQ Board", `
-      <form id="st-hq-form" style="display:flex;flex-direction:column;gap:12px">
+      <form id="st-hq-form" class="st-stack">
         <div class="st-field"><label>Board Name</label><input name="name" required placeholder="e.g. Editor Onboarding SOPs"></div>
         <div class="st-field"><label>Description</label><input name="description" placeholder="Short summary…"></div>
         <div class="st-field"><label>Visible to Roles</label><select name="restricted_roles"><option value="admin,supervisor,editor">All Internal Team (Admin, Supervisor, Editor)</option><option value="admin,supervisor">Leadership Only (Admin, Supervisor)</option></select></div>
         <div class="st-field"><label>SOP / Guidelines Content</label><textarea name="content_md" rows="6"></textarea></div>
-        <div class="st-row" style="justify-content:flex-end"><button type="button" class="st-pill-btn js-m-close">Cancel</button><button type="submit" class="st-pill-btn primary">Create Board</button></div>
+        <div class="st-row end"><button type="button" class="st-pill-btn js-m-close">Cancel</button><button type="submit" class="st-pill-btn primary">Create Board</button></div>
       </form>
     `, wrap => {
       wrap.querySelector("#st-hq-form").addEventListener("submit", async ev => {
@@ -1392,7 +1400,7 @@
   function openInviteCreateModal(onDone) {
     const b = state.boot;
     openModal("Invite Editor or Supervisor", `
-      <form id="st-inv-form" style="display:flex;flex-direction:column;gap:12px">
+      <form id="st-inv-form" class="st-stack">
         <div class="st-grid-2">
           <div class="st-field"><label>Role</label><select name="role"><option value="editor">Editor (Scoped to assigned brands/tasks)</option><option value="supervisor">Supervisor (Full studio management)</option></select></div>
           <div class="st-field"><label>Sub-Role Tag</label><input name="sub_role" placeholder="e.g. Short-Form Editor, Colorist"></div>
@@ -1406,7 +1414,7 @@
           <div class="st-row">${b.brands.map(br => `<label class="st-filter-opt"><input type="checkbox" name="brand_ids" value="${br.id}">${esc(br.name)}</label>`).join("")}</div>
         </div>
         <label class="st-row" style="gap:6px;font-size:12.5px"><input type="checkbox" name="reusable"> Make this a reusable onboarding link</label>
-        <div class="st-row" style="justify-content:flex-end"><button type="button" class="st-pill-btn js-m-close">Cancel</button><button type="submit" class="st-pill-btn primary">Generate Invite Link</button></div>
+        <div class="st-row end"><button type="button" class="st-pill-btn js-m-close">Cancel</button><button type="submit" class="st-pill-btn primary">Generate Invite Link</button></div>
       </form>
     `, wrap => {
       wrap.querySelector("#st-inv-form").addEventListener("submit", async ev => {
@@ -1431,14 +1439,14 @@
 
   function openNewTemplateModal(onDone) {
     openModal("New Video Type Template", `
-      <form id="st-tpl-form" style="display:flex;flex-direction:column;gap:12px">
+      <form id="st-tpl-form" class="st-stack">
         <div class="st-field"><label>Template Name</label><input name="name" required placeholder="e.g. 9:16 Organic Reel"></div>
         <div class="st-field"><label>Description</label><input name="description" placeholder="30–60s vertical cut with dynamic captions"></div>
         <div class="st-grid-2">
           <div class="st-field"><label>Default Client Price ($)</label><input type="number" name="price" value="350"></div>
           <div class="st-field"><label>Default Editor Pay ($)</label><input type="number" name="pay" value="75"></div>
         </div>
-        <div class="st-row" style="justify-content:flex-end"><button type="button" class="st-pill-btn js-m-close">Cancel</button><button type="submit" class="st-pill-btn primary">Save Template</button></div>
+        <div class="st-row end"><button type="button" class="st-pill-btn js-m-close">Cancel</button><button type="submit" class="st-pill-btn primary">Save Template</button></div>
       </form>
     `, wrap => {
       wrap.querySelector("#st-tpl-form").addEventListener("submit", async ev => {

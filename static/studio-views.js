@@ -1,4 +1,4 @@
-/* GD Studio — 1:1 Production Pipeline Views (List, Board, Files, Workload, Calendar, Analytics, Project-Level, HQ, Automations, Intake, Trash) */
+/* GD Studio — 1:1 Production Pipeline Views (CSP-Compliant, Zero Inline Style Attributes) */
 (function () {
   "use strict";
 
@@ -32,10 +32,6 @@
     more: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>`,
   };
 
-  const AVATAR_PALETTE = [
-    "#ca8a04", "#db2777", "#7c3aed", "#2563eb", "#059669", "#ea580c", "#0891b2", "#9333ea",
-  ];
-
   function esc(str) {
     return String(str == null ? "" : str)
       .replace(/&/g, "&amp;")
@@ -45,11 +41,11 @@
       .replace(/'/g, "&#39;");
   }
 
-  function avatarColor(seed) {
+  function avatarClass(seed) {
     const s = String(seed || "A");
     let h = 0;
     for (let i = 0; i < s.length; i++) h = ((h << 5) - h + s.charCodeAt(i)) | 0;
-    return AVATAR_PALETTE[Math.abs(h) % AVATAR_PALETTE.length];
+    return "st-av-" + (Math.abs(h) % 8);
   }
 
   function fmtBytes(bytes) {
@@ -107,21 +103,21 @@
 
   /* --------------------------------------------------------------------
      1. 1:1 TIMELINER LIST VIEW
-        Single Sticky Grid Header + 9 Colored Left-Bracket Groups + Aligned Grid Rows
+        Single Sticky Flex Header + 9 Color-Coded Left-Bracket Groups + Aligned Rows
      -------------------------------------------------------------------- */
   const COL_DEFS = [
-    { key: "task", label: "Task", track: "minmax(290px, 2.35fr)", sortKey: "title" },
-    { key: "chat", label: "Chat", track: "66px" },
-    { key: "brand", label: "Brand", track: "160px" },
-    { key: "project", label: "Project", track: "120px" },
-    { key: "subfolder", label: "Sub-folder", track: "110px" },
-    { key: "deadline", label: "Deadline", track: "112px", sortKey: "deadline" },
-    { key: "assignees", label: "Assignees", track: "100px" },
-    { key: "pricing", label: "Pricing", track: "86px" },
-    { key: "revisions", label: "Revisions", track: "88px" },
-    { key: "posting", label: "Posting time", track: "120px" },
-    { key: "priority", label: "Priority", track: "94px", sortKey: "priority" },
-    { key: "time_est", label: "Time est.", track: "84px" },
+    { key: "task", label: "Task", sortKey: "title" },
+    { key: "chat", label: "Chat" },
+    { key: "brand", label: "Brand" },
+    { key: "project", label: "Project" },
+    { key: "subfolder", label: "Sub-folder" },
+    { key: "deadline", label: "Deadline", sortKey: "deadline" },
+    { key: "assignees", label: "Assignees" },
+    { key: "pricing", label: "Pricing" },
+    { key: "revisions", label: "Revisions" },
+    { key: "posting", label: "Posting time" },
+    { key: "priority", label: "Priority", sortKey: "priority" },
+    { key: "time_est", label: "Time est." },
   ];
 
   function renderList(ctx) {
@@ -134,11 +130,11 @@
     const noBrands = (boot.brands || []).length === 0;
     if (noBrands && !tasks.length) {
       const empty = document.createElement("div");
-      empty.innerHTML = `<div style="text-align:center;padding:72px 20px;max-width:500px;margin:0 auto">
-        <div style="width:48px;height:48px;border-radius:14px;background:var(--accent-soft);border:1px solid var(--accent-border);color:var(--accent-bright);display:grid;place-items:center;margin:0 auto 14px">${ICONS.film}</div>
-        <h2 style="margin:0 0 8px;font-size:18px;font-weight:700">Welcome to GD Studio</h2>
-        <p style="margin:0 0 22px;color:var(--ink-dim);font-size:13px">Your production pipeline is live. Onboard your first client brand (or convert a won prospect from the Sales CRM) and invite your editors to start moving cuts through review.</p>
-        <div class="st-row" style="justify-content:center;gap:10px">
+      empty.innerHTML = `<div class="st-empty-state">
+        <div class="st-empty-ico">${ICONS.film}</div>
+        <h2>Welcome to GD Studio</h2>
+        <p>Your production pipeline is live. Onboard your first client brand (or convert a won prospect from the Sales CRM) and invite your editors to start moving cuts through review.</p>
+        <div class="st-row center">
           <button type="button" class="st-pill-btn primary js-empty-new-brand">${ICONS.plus} Onboard First Brand</button>
           <button type="button" class="st-pill-btn js-empty-invite-ed">${ICONS.users} Invite Editor</button>
         </div>
@@ -164,16 +160,16 @@
       if (c.key === "pricing") return !!showPrice;
       return !!cols[c.key];
     });
-    const gridTemplate = activeCols.map(c => c.track).join(" ");
 
     let html = `<div class="st-tl-list">`;
 
-    // Single Sticky Column Header aligned pixel-for-pixel with task rows
-    html += `<div class="st-tl-grid-head" style="grid-template-columns:${gridTemplate}">`;
+    // Single Sticky Column Header (pure CSS flexbox tracks — 100% CSP safe)
+    html += `<div class="st-tl-grid-head">`;
     for (const c of activeCols) {
       const isSorted = c.sortKey && sort === c.sortKey;
       const cls = [
         "st-tl-th",
+        `st-col-${c.key}`,
         c.key === "task" ? "is-task" : "",
         c.sortKey ? "sortable" : "",
         isSorted ? "sorted" : "",
@@ -193,24 +189,24 @@
       const collapsed = collapsedGroups[s.key] !== undefined ? !!collapsedGroups[s.key] : list.length === 0;
       const allSelected = list.length > 0 && list.every(t => selectedIds.has(t.id));
 
-      html += `<section class="st-tl-group" data-status="${esc(s.key)}" style="--grp-color:${esc(s.color)}">
+      html += `<section class="st-tl-group" data-status="${esc(s.key)}">
         <div class="st-tl-group-hdr" data-toggle-group="${esc(s.key)}">
           <span class="st-tl-chev">${collapsed ? ICONS.chevRight : ICONS.chevDown}</span>
           ${!collapsed && list.length ? `<input type="checkbox" class="st-chk js-group-check" data-group="${esc(s.key)}" ${allSelected ? "checked" : ""}>` : ""}
-          <span class="st-dot" style="background:${esc(s.color)}"></span>
+          <span class="st-dot" data-status="${esc(s.key)}"></span>
           <span class="st-tl-grp-name">${esc(s.label)}</span>
           <span class="st-tl-grp-count">${list.length}</span>
-          ${s.locked ? `<span style="color:var(--ink-muted);display:inline-flex" title="Locked on publish">${ICONS.lock}</span>` : ""}
+          ${s.locked ? `<span class="st-lock-ico" title="Locked on publish">${ICONS.lock}</span>` : ""}
           <button type="button" class="st-tl-grp-add js-quick-add" data-status="${esc(s.key)}" title="Add task in ${esc(s.label)}">${ICONS.plus}</button>
         </div>`;
 
       if (!collapsed && list.length) {
         html += `<div class="st-tl-rows">`;
         for (const t of list) {
-          html += renderListRow(t, activeCols, gridTemplate, selectedIds, expandedParents, false, display.cutColumns);
+          html += renderListRow(t, activeCols, selectedIds, expandedParents, false, display.cutColumns);
           if (t.variants?.length && expandedParents[t.id]) {
             for (const v of t.variants) {
-              html += renderListRow(v, activeCols, gridTemplate, selectedIds, expandedParents, true, display.cutColumns);
+              html += renderListRow(v, activeCols, selectedIds, expandedParents, true, display.cutColumns);
             }
           }
         }
@@ -220,9 +216,9 @@
     }
 
     if (!renderedGroups) {
-      html += `<div style="text-align:center;padding:56px 20px;color:var(--ink-muted)">
-        <p style="font-size:14.5px;color:var(--ink);font-weight:600;margin:0 0 6px">No tasks match your current filters</p>
-        <p style="margin:0">Create a new task or adjust filters to see your production pipeline.</p>
+      html += `<div class="st-empty-state">
+        <h2>No tasks match your current filters</h2>
+        <p>Create a new task or adjust filters to see your production pipeline.</p>
       </div>`;
     }
 
@@ -237,12 +233,10 @@
       for (const v of (t.variants || [])) taskById.set(v.id, v);
     }
 
-    // Sortable sticky headers
     wrap.querySelectorAll("[data-sort-col]").forEach(th => {
       th.addEventListener("click", () => onSortColumn?.(th.dataset.sortCol));
     });
 
-    // Toggle status group collapse
     wrap.querySelectorAll("[data-toggle-group]").forEach(el => {
       el.addEventListener("click", ev => {
         if (ev.target.closest("input, button")) return;
@@ -254,13 +248,12 @@
       });
     });
 
-    // Drag-and-drop between status groups right in List view
     wrap.querySelectorAll(".st-tl-row").forEach(row => {
       row.addEventListener("dragstart", ev => {
-        row.style.opacity = "0.5";
+        row.classList.add("dragging");
         ev.dataTransfer.setData("text/studio-task-id", row.dataset.taskId);
       });
-      row.addEventListener("dragend", () => { row.style.opacity = ""; });
+      row.addEventListener("dragend", () => row.classList.remove("dragging"));
     });
     wrap.querySelectorAll(".st-tl-group").forEach(grp => {
       grp.addEventListener("dragover", ev => { ev.preventDefault(); grp.classList.add("drag-over"); });
@@ -308,7 +301,6 @@
       });
     });
 
-    // Clean cell popovers (NO ugly native browser inputs in rows!)
     wrap.querySelectorAll(".js-cell-deadline").forEach(btn => {
       btn.addEventListener("click", ev => {
         ev.stopPropagation();
@@ -348,7 +340,7 @@
     return wrap;
   }
 
-  function renderListRow(t, activeCols, gridTemplate, selectedIds, expandedParents, isVariant, cutCols) {
+  function renderListRow(t, activeCols, selectedIds, expandedParents, isVariant, cutCols) {
     const tUrl = thumbUrl(t);
     const metaBits = [
       fmtUpdatedRelative(t.updated),
@@ -357,60 +349,61 @@
     ].filter(Boolean).join(" · ");
     const hasVariants = !isVariant && t.variants && t.variants.length > 0;
 
-    let row = `<div class="st-tl-row ${isVariant ? "variant-row" : ""}" draggable="true" data-task-id="${t.id}" style="grid-template-columns:${gridTemplate}">`;
+    let row = `<div class="st-tl-row ${isVariant ? "variant-row" : ""}" draggable="true" data-task-id="${t.id}">`;
     for (const c of activeCols) {
+      const colCls = `st-tl-cell st-col-${c.key}`;
       if (c.key === "task") {
-        row += `<div class="st-tl-cell is-task">
+        row += `<div class="${colCls} is-task">
           <input type="checkbox" class="st-chk js-row-check" data-id="${t.id}" ${selectedIds.has(t.id) ? "checked" : ""}>
           ${hasVariants ? `<button type="button" class="st-tree-caret js-expand-parent" data-id="${t.id}" title="Toggle child cuts">${expandedParents[t.id] ? ICONS.chevDown : ICONS.chevRight}</button>` : ""}
           <div class="st-thumb-sm js-open-task" data-id="${t.id}">
             ${tUrl ? `<img src="${esc(tUrl)}" alt="">` : (t.task_kind === "document" ? ICONS.doc : ICONS.film)}
           </div>
-          <div style="min-width:0;flex:1">
-            <button type="button" class="st-task-title-btn js-open-task js-inline-title" data-id="${t.id}" title="Click to review · Double-click to rename">${esc(t.title)}${hasVariants ? ` <span class="st-count-chip" style="margin-left:5px">${t.variants.length} cuts</span>` : ""}</button>
+          <div class="st-flex-1">
+            <button type="button" class="st-task-title-btn js-open-task js-inline-title" data-id="${t.id}" title="Click to review · Double-click to rename">${esc(t.title)}${hasVariants ? ` <span class="st-count-chip">${t.variants.length} cuts</span>` : ""}</button>
             <div class="st-task-sub">${esc(metaBits)}</div>
           </div>
         </div>`;
       } else if (c.key === "chat") {
         const cm = t.comments || { total: 0, mentions: 0 };
         const cls = cm.mentions ? "mention" : (cm.total ? "has-comments" : "");
-        row += `<div class="st-tl-cell">
+        row += `<div class="${colCls}">
           <button type="button" class="st-chat-ico-btn ${cls} js-open-task" data-id="${t.id}" title="Open comments & frame review">
-            ${cm.mentions ? `@ ${cm.mentions}` : `${ICONS.chat}${cm.total ? `<span style="font-size:11px;font-weight:600">${cm.total}</span>` : ""}`}
+            ${cm.mentions ? `@ ${cm.mentions}` : `${ICONS.chat}${cm.total ? `<span>${cm.total}</span>` : ""}`}
           </button>
         </div>`;
       } else if (c.key === "brand") {
-        row += `<div class="st-tl-cell">
+        row += `<div class="${colCls}">
           <span class="st-brand-pill">
-            <span class="st-avatar xs" style="background:${esc(t.brand_color || avatarColor(t.brand_name))}">${esc(initials(t.brand_name))}</span>
+            <span class="st-avatar xs ${avatarClass(t.brand_name)}">${esc(initials(t.brand_name))}</span>
             <span>${esc(t.brand_name)}</span>
           </span>
         </div>`;
       } else if (c.key === "project") {
-        row += `<div class="st-tl-cell"><span style="color:var(--ink-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.project_name)}</span></div>`;
+        row += `<div class="${colCls}"><span class="st-dim st-truncate">${esc(t.project_name)}</span></div>`;
       } else if (c.key === "subfolder") {
-        row += `<div class="st-tl-cell"><span class="st-cell-muted">${esc(t.subfolder_name || "-")}</span></div>`;
+        row += `<div class="${colCls}"><span class="st-cell-muted st-truncate">${esc(t.subfolder_name || "-")}</span></div>`;
       } else if (c.key === "deadline") {
-        if (isVariant && !cutCols.deadline) { row += `<div class="st-tl-cell"><span class="st-cell-muted">-</span></div>`; continue; }
+        if (isVariant && !cutCols.deadline) { row += `<div class="${colCls}"><span class="st-cell-muted">-</span></div>`; continue; }
         const label = fmtDateShort(t.deadline_at);
-        row += `<div class="st-tl-cell">
+        row += `<div class="${colCls}">
           <button type="button" class="st-deadline-pill ${t.overdue ? "overdue" : ""} js-cell-deadline" data-id="${t.id}" title="Set deadline">
             ${label ? `${ICONS.clock}<span>${esc(label)}</span>` : `<span class="st-cell-muted">-</span>`}
           </button>
         </div>`;
       } else if (c.key === "assignees") {
-        if (isVariant && !cutCols.assignees) { row += `<div class="st-tl-cell"><span class="st-cell-muted">-</span></div>`; continue; }
+        if (isVariant && !cutCols.assignees) { row += `<div class="${colCls}"><span class="st-cell-muted">-</span></div>`; continue; }
         const list = t.assignees || [];
-        row += `<div class="st-tl-cell">
+        row += `<div class="${colCls}">
           <button type="button" class="st-cell-btn js-cell-assignees" data-id="${t.id}" title="Assign editors">
             ${list.length
-              ? list.slice(0, 3).map(a => `<span class="st-avatar sm" style="background:${avatarColor(a.name)}" title="${esc(a.name)}">${esc(initials(a.name))}</span>`).join("")
+              ? list.slice(0, 3).map(a => `<span class="st-avatar sm ${avatarClass(a.name)}" title="${esc(a.name)}">${esc(initials(a.name))}</span>`).join("")
               : `<span class="st-cell-muted">-</span>`}
           </button>
         </div>`;
       } else if (c.key === "pricing") {
         const val = fmtMoney(t.price_cents);
-        row += `<div class="st-tl-cell">
+        row += `<div class="${colCls}">
           <button type="button" class="st-cell-btn js-cell-pricing" data-id="${t.id}" title="Edit client price & editor pay">
             <span class="${val === "-" || val === "$0" ? "st-cell-muted" : ""}">${esc(val)}</span>
           </button>
@@ -419,13 +412,14 @@
         const over = t.revision_over_limit;
         const cnt = t.revision_count || 0;
         const lim = t.revision_limit ? `/${t.revision_limit}` : "";
-        row += `<div class="st-tl-cell">
-          <span style="display:inline-flex;align-items:center;gap:4px;font-size:12px;color:${over ? "#f87171" : (cnt ? "var(--ink-dim)" : "var(--ink-muted)")};font-weight:${over ? "700" : "500"}">
+        const rCls = over ? "st-rev-val over" : (cnt ? "st-rev-val has-rev" : "st-rev-val");
+        row += `<div class="${colCls}">
+          <span class="${rCls}">
             ${cnt > 0 ? ICONS.refresh : ""}<span>${cnt}${lim && cnt > 0 ? lim : ""}</span>
           </span>
         </div>`;
       } else if (c.key === "posting") {
-        row += `<div class="st-tl-cell">
+        row += `<div class="${colCls}">
           <button type="button" class="st-cell-btn js-cell-posting" data-id="${t.id}" title="Schedule posting time">
             ${t.posted_url || t.posting_at
               ? `<span class="st-platform-pill">${esc((t.posted_platform || "POST").slice(0, 2).toUpperCase())} ${esc(fmtDateShort(t.posting_at) || "Posted")}</span>`
@@ -434,13 +428,13 @@
         </div>`;
       } else if (c.key === "priority") {
         const p = t.priority || "none";
-        row += `<div class="st-tl-cell">
+        row += `<div class="${colCls}">
           <button type="button" class="st-prio-pill st-prio-${esc(p)} js-cell-priority" data-id="${t.id}" title="Set priority">
             ${p === "none" ? "-" : esc(p)}
           </button>
         </div>`;
       } else if (c.key === "time_est") {
-        row += `<div class="st-tl-cell"><span class="st-cell-muted">${t.time_estimate_min ? `${Math.round(t.time_estimate_min / 60 * 10) / 10}h` : "-"}</span></div>`;
+        row += `<div class="${colCls}"><span class="st-cell-muted">${t.time_estimate_min ? `${Math.round(t.time_estimate_min / 60 * 10) / 10}h` : "-"}</span></div>`;
       }
     }
     row += `</div>`;
@@ -451,7 +445,7 @@
     const current = el.textContent.replace(/\s*\d+\s*cuts\s*$/, "").trim();
     const inp = document.createElement("input");
     inp.value = current;
-    inp.style.cssText = "width:100%;background:var(--bg-input);border:1px solid var(--accent-bright);border-radius:6px;padding:3px 7px;font-weight:600;font-size:13px;outline:none";
+    inp.className = "st-inline-rename";
     el.replaceWith(inp);
     inp.focus();
     inp.select();
@@ -468,7 +462,7 @@
   }
 
   /* --------------------------------------------------------------------
-     2. BOARD (KANBAN) VIEW (9 Status Columns + Drag-and-Drop + Rich Video Cards)
+     2. BOARD (KANBAN) VIEW (9 Color-Coded Status Columns + Drag-and-Drop)
      -------------------------------------------------------------------- */
   function renderBoard(ctx) {
     const { boot, tasks, selectedIds, onOpenTask, onUpdateTask, onToggleSelect, onQuickAdd } = ctx;
@@ -491,17 +485,17 @@
       col.innerHTML = `
         <header class="st-col-hdr">
           <div class="st-col-hdr-left">
-            <button type="button" class="st-icon-btn js-col-add" data-status="${esc(s.key)}" title="Add task in ${esc(s.label)}" style="width:24px;height:24px">${ICONS.plus}</button>
-            <span class="st-dot" style="background:${esc(s.color)}"></span>
+            <button type="button" class="st-icon-btn js-col-add" data-status="${esc(s.key)}" title="Add task in ${esc(s.label)}">${ICONS.plus}</button>
+            <span class="st-dot" data-status="${esc(s.key)}"></span>
             <span>${esc(s.label)}</span>
           </div>
-          <div class="st-row" style="gap:6px">
+          <div class="st-row tight">
             <span class="st-count-chip">${list.length}</span>
-            ${s.locked ? `<span style="color:var(--ink-muted);display:inline-flex" title="Locked on publish">${ICONS.lock}</span>` : ""}
+            ${s.locked ? `<span class="st-lock-ico" title="Locked on publish">${ICONS.lock}</span>` : ""}
           </div>
         </header>
         <div class="st-col-cards" data-drop-status="${esc(s.key)}">
-          ${list.map(t => renderBoardCard(t, selectedIds, showPrice)).join("") || `<div style="padding:20px 8px;text-align:center;color:var(--ink-muted);font-size:12px">Drop a task here</div>`}
+          ${list.map(t => renderBoardCard(t, selectedIds, showPrice)).join("") || `<div class="st-empty-col">Drop a task here</div>`}
         </div>`;
 
       col.addEventListener("dragover", ev => { ev.preventDefault(); col.classList.add("drag-over"); });
@@ -570,39 +564,39 @@
       <div class="st-card-title-row">
         <input type="checkbox" class="st-chk js-card-check" data-id="${t.id}" ${selectedIds.has(t.id) ? "checked" : ""}>
         <span class="st-card-title js-card-title" data-id="${t.id}" title="Click to rename">${esc(t.title)}</span>
-        <button type="button" class="st-icon-btn js-card-open" data-id="${t.id}" title="Open Review Player" style="width:24px;height:24px">${ICONS.external}</button>
+        <button type="button" class="st-icon-btn js-card-open" data-id="${t.id}" title="Open Review Player">${ICONS.external}</button>
       </div>
       <div class="st-card-meta">${esc(meta)}</div>
       <div class="st-card-brand">
-        <span class="st-avatar xs" style="background:${esc(t.brand_color || avatarColor(t.brand_name))}">${esc(initials(t.brand_name))}</span>
+        <span class="st-avatar xs ${avatarClass(t.brand_name)}">${esc(initials(t.brand_name))}</span>
         <span>${esc(t.project_name)}</span>
       </div>
       <div class="st-card-grid">
         <div class="st-card-field">
           <label>Chat</label>
-          <button type="button" class="st-chat-ico-btn ${cm.mentions ? "mention" : ""} js-card-open" data-id="${t.id}" style="width:fit-content">${cm.mentions ? `@ ${cm.mentions}` : `${ICONS.chat} <span>${cm.total || 0}</span>`}</button>
+          <button type="button" class="st-chat-ico-btn ${cm.mentions ? "mention" : ""} js-card-open" data-id="${t.id}">${cm.mentions ? `@ ${cm.mentions}` : `${ICONS.chat} <span>${cm.total || 0}</span>`}</button>
         </div>
         <div class="st-card-field">
           <label>Deadline</label>
-          <span class="st-deadline-pill ${t.overdue ? "overdue" : ""}" style="padding:2px 6px;width:fit-content">${t.deadline_at ? `${ICONS.clock} ${esc(fmtDateShort(t.deadline_at))}` : "-"}</span>
+          <span class="st-deadline-pill ${t.overdue ? "overdue" : ""}">${t.deadline_at ? `${ICONS.clock} ${esc(fmtDateShort(t.deadline_at))}` : "-"}</span>
         </div>
         <div class="st-card-field">
           <label>Assignees</label>
-          <div class="st-row" style="gap:4px">${
+          <div class="st-row tight">${
             (t.assignees || []).length
-              ? t.assignees.map(a => `<span class="st-avatar sm" style="background:${avatarColor(a.name)}" title="${esc(a.name)}">${esc(initials(a.name))}</span>`).join("")
-              : '<span style="color:var(--ink-muted);font-size:11.5px">Unassigned</span>'
+              ? t.assignees.map(a => `<span class="st-avatar sm ${avatarClass(a.name)}" title="${esc(a.name)}">${esc(initials(a.name))}</span>`).join("")
+              : '<span class="st-muted">Unassigned</span>'
           }</div>
         </div>
         <div class="st-card-field">
           <label>${showPrice ? "Pricing" : "Revisions"}</label>
-          <span style="font-size:12px;color:var(--ink-dim)">${showPrice ? esc(fmtMoney(t.price_cents)) : `${t.revision_count || 0}`}</span>
+          <span class="st-dim">${showPrice ? esc(fmtMoney(t.price_cents)) : `${t.revision_count || 0}`}</span>
         </div>
       </div>
       <button type="button" class="st-card-more-btn js-card-more">+3 more fields</button>
       <div class="st-card-grid" hidden>
         <div class="st-card-field"><label>Revisions</label><span>${t.revision_count || 0}${t.revision_limit ? "/" + t.revision_limit : ""}</span></div>
-        <div class="st-card-field"><label>Priority</label><span class="st-prio-pill st-prio-${esc(t.priority || "none")}" style="width:fit-content">${esc(t.priority || "none")}</span></div>
+        <div class="st-card-field"><label>Priority</label><span class="st-prio-pill st-prio-${esc(t.priority || "none")}">${esc(t.priority || "none")}</span></div>
         <div class="st-card-field"><label>Posting</label><span>${esc(fmtDateShort(t.posting_at) || "-")}</span></div>
         <div class="st-card-field"><label>Cuts</label><span>${t.variants?.length ? t.variants.length + " variants" : "Single"}</span></div>
       </div>
@@ -610,7 +604,7 @@
   }
 
   /* --------------------------------------------------------------------
-     3. PROJECT-LEVEL VIEW (4 KPI Cards + 6 Draggable Stage Groups)
+     3. PROJECT-LEVEL VIEW (4 KPI Cards + 6 Color-Coded Stage Groups)
      -------------------------------------------------------------------- */
   function renderProjectLevel(ctx) {
     const { boot, onSelectProject, onUpdateProject } = ctx;
@@ -632,36 +626,36 @@
         <div class="st-kpi-card">
           <h4>${boot.projects.length} projects in the pipeline</h4>
           <div class="st-stage-dots">
-            ${boot.project_stages.map(s => `<div class="st-row" style="gap:6px"><span class="st-dot" style="background:${esc(s.color)}"></span><strong>${(byStage.get(s.key) || []).length}</strong><span style="color:var(--ink-dim)">${esc(s.label)}</span></div>`).join("")}
+            ${boot.project_stages.map(s => `<div class="st-row tight" data-stage="${esc(s.key)}"><span class="st-dot"></span><strong>${(byStage.get(s.key) || []).length}</strong><span class="st-dim">${esc(s.label)}</span></div>`).join("")}
           </div>
         </div>
-        <div class="st-kpi-card"><h4 class="st-row" style="gap:6px">${ICONS.alert} Past-due tasks</h4><div class="st-kpi-num ${pastDue ? "danger" : ""}">${pastDue}</div></div>
-        <div class="st-kpi-card"><h4 class="st-row" style="gap:6px">${ICONS.calendar} Due this week</h4><div class="st-kpi-num">${boot.counts.due_week || 0}</div></div>
-        <div class="st-kpi-card"><h4 class="st-row" style="gap:6px">${ICONS.heart} Behind or at risk</h4><div class="st-kpi-num ${atRisk ? "danger" : ""}">${atRisk}</div></div>
+        <div class="st-kpi-card"><h4 class="st-row tight">${ICONS.alert} Past-due tasks</h4><div class="st-kpi-num ${pastDue ? "danger" : ""}">${pastDue}</div></div>
+        <div class="st-kpi-card"><h4 class="st-row tight">${ICONS.calendar} Due this week</h4><div class="st-kpi-num">${boot.counts.due_week || 0}</div></div>
+        <div class="st-kpi-card"><h4 class="st-row tight">${ICONS.heart} Behind or at risk</h4><div class="st-kpi-num ${atRisk ? "danger" : ""}">${atRisk}</div></div>
       </div>
       ${boot.project_stages.map(s => {
         const list = byStage.get(s.key) || [];
-        return `<section class="st-stage-group">
-          <div class="st-row" style="margin-bottom:7px">
-            <span class="st-dot" style="background:${esc(s.color)}"></span>
-            <strong style="color:${esc(s.color)}">${esc(s.label)}</strong>
+        return `<section class="st-stage-group" data-stage="${esc(s.key)}">
+          <div class="st-row tight st-stage-hdr">
+            <span class="st-dot"></span>
+            <strong class="st-stage-label">${esc(s.label)}</strong>
             <span class="st-count-chip">${list.length} projects</span>
           </div>
-          <div class="st-stage-box" data-drop-stage="${esc(s.key)}" style="--stage-color:${esc(s.color)}">
+          <div class="st-stage-box" data-drop-stage="${esc(s.key)}" data-stage="${esc(s.key)}">
             <div class="st-proj-row hdr"><span>Project</span><span>Brand</span><span>Health</span><span>Timeline</span><span>Tasks</span></div>
             ${list.length ? list.map(p => {
-              const b = brandMap[p.brand_id] || { name: "Brand", avatar_color: "#8b5cf6" };
+              const b = brandMap[p.brand_id] || { name: "Brand" };
               const healthBadge = p.health === "behind" ? "st-prio-urgent" : p.health === "at_risk" ? "st-prio-high" : "st-prio-medium";
               return `<div class="st-proj-row js-proj-row" draggable="true" data-pid="${p.id}">
-                <strong class="js-open-proj" data-pid="${p.id}" style="cursor:pointer">${esc(p.name)}</strong>
-                <span class="st-brand-pill"><span class="st-avatar xs" style="background:${esc(b.avatar_color)}">${esc(initials(b.name))}</span><span>${esc(b.name)}</span></span>
-                <select class="st-prio-pill ${healthBadge} js-proj-health" data-pid="${p.id}" style="border:none;width:fit-content">
+                <strong class="js-open-proj st-link-strong" data-pid="${p.id}">${esc(p.name)}</strong>
+                <span class="st-brand-pill"><span class="st-avatar xs ${avatarClass(b.name)}">${esc(initials(b.name))}</span><span>${esc(b.name)}</span></span>
+                <select class="st-prio-pill ${healthBadge} js-proj-health" data-pid="${p.id}">
                   ${["on_track", "at_risk", "behind", "none"].map(h => `<option value="${h}" ${p.health === h ? "selected" : ""}>${h.replace("_", " ")}</option>`).join("")}
                 </select>
-                <span style="color:var(--ink-dim);font-size:12px">${esc(p.start_date || "-")} → ${esc(p.due_date || "-")}</span>
-                <span>${p.counts?.total || 0} tasks ${p.counts?.overdue ? `<span style="color:#f87171">(${p.counts.overdue} late)</span>` : ""}</span>
+                <span class="st-dim">${esc(p.start_date || "-")} → ${esc(p.due_date || "-")}</span>
+                <span>${p.counts?.total || 0} tasks ${p.counts?.overdue ? `<span class="st-danger-txt">(${p.counts.overdue} late)</span>` : ""}</span>
               </div>`;
-            }).join("") : `<div style="padding:14px;color:var(--ink-muted);font-size:12.5px">No projects here. Drag a project here to move it.</div>`}
+            }).join("") : `<div class="st-empty-col">No projects here. Drag a project here to move it.</div>`}
           </div>
         </section>`;
       }).join("")}`;
@@ -689,7 +683,7 @@
   }
 
   /* --------------------------------------------------------------------
-     4. FILES VIEW (Workspace Assets + Brand Collage Folder Cards + File Table)
+     4. FILES VIEW
      -------------------------------------------------------------------- */
   function renderFiles(ctx, data) {
     const wrap = document.createElement("div");
@@ -698,9 +692,9 @@
     wrap.innerHTML = `
       <div class="st-files-grid">
         <article class="st-folder-card js-files-scope" data-scope="workspace_asset">
-          <div class="st-collage"><div class="st-collage-slot" style="grid-column:span 2">${ICONS.folder}</div></div>
+          <div class="st-collage"><div class="st-collage-slot st-collage-span">${ICONS.folder}</div></div>
           <strong>Workspace assets</strong>
-          <small style="color:var(--ink-muted)">${data.workspace_assets_count || 0} shared agency files</small>
+          <small class="st-muted">${data.workspace_assets_count || 0} shared agency files</small>
         </article>
         ${cards.map(c => `<article class="st-folder-card js-files-brand" data-bid="${c.id}">
           <div class="st-collage">
@@ -709,21 +703,21 @@
               : `<div class="st-collage-slot">${ICONS.film}</div>`
             ).join("")}
           </div>
-          <div class="st-row"><span class="st-avatar xs" style="background:${esc(c.avatar_color)}">${esc(initials(c.name))}</span><strong>${esc(c.name)}</strong></div>
-          <small style="color:var(--ink-muted)">${c.items} items · ${esc(fmtBytes(c.size_bytes) || "0 MB")}</small>
-          <small style="color:var(--ink-dim)">${c.to_be_edited} to be edited · ${c.tasks_total} total · ${c.member_count} members</small>
+          <div class="st-row tight"><span class="st-avatar xs ${avatarClass(c.name)}">${esc(initials(c.name))}</span><strong>${esc(c.name)}</strong></div>
+          <small class="st-muted">${c.items} items · ${esc(fmtBytes(c.size_bytes) || "0 MB")}</small>
+          <small class="st-dim">${c.to_be_edited} to be edited · ${c.tasks_total} total · ${c.member_count} members</small>
         </article>`).join("")}
       </div>
       <div class="st-ana-panel">
-        <div class="st-row" style="justify-content:space-between;margin-bottom:10px">
-          <h3 style="margin:0;font-size:14px">Files & Brand Assets (${files.length})</h3>
+        <div class="st-row between st-panel-hdr">
+          <h3>Files & Brand Assets (${files.length})</h3>
           <button type="button" class="st-pill-btn sm primary js-upload-brand-asset">${ICONS.plus} Upload Asset</button>
         </div>
         ${files.length ? `<table class="st-list-table">
           <thead><tr><th>File</th><th>Scope</th><th>Brand</th><th>Type</th><th>Size</th><th>Uploaded</th><th></th></tr></thead>
           <tbody>
             ${files.map(f => `<tr class="st-list-row">
-              <td><div class="st-row"><div class="st-thumb-sm"><img src="/api/studio/media/${f.id}" alt=""></div><strong>${esc(f.original_name)}</strong></div></td>
+              <td><div class="st-row tight"><div class="st-thumb-sm"><img src="/api/studio/media/${f.id}" alt=""></div><strong>${esc(f.original_name)}</strong></div></td>
               <td><span class="st-count-chip">${esc(f.asset_scope.replace("_", " "))}</span></td>
               <td>${esc(f.brand_name || "Workspace")}</td>
               <td>${esc(f.file_kind)}</td>
@@ -732,7 +726,7 @@
               <td><a class="st-pill-btn sm" href="/api/studio/media/${f.id}?download=1">${ICONS.download} Download</a></td>
             </tr>`).join("")}
           </tbody>
-        </table>` : `<p style="color:var(--ink-muted)">No files uploaded in this scope yet.</p>`}
+        </table>` : `<p class="st-muted">No files uploaded in this scope yet.</p>`}
       </div>`;
 
     wrap.querySelectorAll(".js-files-brand").forEach(el => {
@@ -743,7 +737,7 @@
   }
 
   /* --------------------------------------------------------------------
-     5. WORKLOAD VIEW (Backlog Drag-and-Drop onto Editor Day Capacity Grid)
+     5. WORKLOAD VIEW
      -------------------------------------------------------------------- */
   function renderWorkload(ctx, data) {
     const days = data.days || [];
@@ -763,26 +757,26 @@
     wrap.className = "st-workload-wrap";
     wrap.innerHTML = `
       <aside class="st-backlog-rail">
-        <div class="st-row" style="justify-content:space-between">
+        <div class="st-row between">
           <strong>Backlog <span class="st-count-chip">${backlog.length}</span></strong>
         </div>
-        <small style="color:var(--ink-muted)">Drag any unscheduled task onto an editor's day to book capacity.</small>
+        <small class="st-muted">Drag any unscheduled task onto an editor's day to book capacity.</small>
         ${backlog.length ? backlog.map(t => `<div class="st-backlog-item" draggable="true" data-task-id="${t.id}" data-hours="${Math.max(1, Math.round((t.time_estimate_min || 90) / 60 * 2) / 2)}">
-          <strong style="font-size:12.5px">${esc(t.title)}</strong>
-          <div class="st-row" style="font-size:11px;color:var(--ink-muted);justify-content:space-between">
-            <span>${esc(t.brand_name)}</span>
-            <span>${esc(fmtDateShort(t.deadline_at) || "No due")}</span>
+          <strong>${esc(t.title)}</strong>
+          <div class="st-row between st-muted">
+            <small>${esc(t.brand_name)}</small>
+            <small>${esc(fmtDateShort(t.deadline_at) || "No due")}</small>
           </div>
-        </div>`).join("") : `<p style="color:var(--ink-muted);text-align:center;padding:24px 0">Every open task is scheduled.</p>`}
+        </div>`).join("") : `<p class="st-empty-col">Every open task is scheduled.</p>`}
       </aside>
       <div class="st-wl-grid">
         <table class="st-wl-table">
           <thead>
             <tr>
-              <th style="text-align:left;padding-left:12px">Team</th>
+              <th>Team</th>
               ${days.slice(0, 7).map(d => {
                 const dt = new Date(d + "T12:00:00");
-                return `<th><div>${dt.toLocaleDateString(undefined, { weekday: "short" })}</div><strong style="color:var(--ink)">${dt.getDate()}</strong></th>`;
+                return `<th><div>${dt.toLocaleDateString(undefined, { weekday: "short" })}</div><strong>${dt.getDate()}</strong></th>`;
               }).join("")}
             </tr>
           </thead>
@@ -793,14 +787,14 @@
               const pct = Math.min(100, Math.round((booked / cap) * 100));
               return `<tr>
                 <td class="st-wl-member">
-                  <div class="st-row" style="gap:8px;align-items:flex-start">
-                    <span class="st-avatar" style="background:${avatarColor(m.name)}">${esc(initials(m.name))}</span>
-                    <div style="min-width:0;flex:1">
-                      <strong style="display:block;font-size:13px">${esc(m.name)}</strong>
-                      <span class="st-role-badge st-role-${esc(m.role)}">${esc(m.role)}</span>
-                      <div style="font-size:11px;color:var(--ink-muted);margin-top:4px">${booked}h of ${cap}h this week</div>
-                      <div class="st-cap-bar"><span class="${booked > cap ? "over" : ""}" style="width:${pct}%"></span></div>
-                      <div style="font-size:10.5px;color:var(--ink-muted);margin-top:4px">${esc((m.brands || []).slice(0, 2).join(" · ") || "All brands")}</div>
+                  <div class="st-row tight">
+                    <span class="st-avatar ${avatarClass(m.name)}">${esc(initials(m.name))}</span>
+                    <div class="st-flex-1">
+                      <strong>${esc(m.name)}</strong>
+                      <div><span class="st-role-badge st-role-${esc(m.role)}">${esc(m.role)}</span></div>
+                      <small class="st-muted">${booked}h of ${cap}h this week</small>
+                      <div class="st-cap-bar"><span class="js-pct-bar ${booked > cap ? "over" : ""}" data-pct="${pct}"></span></div>
+                      <small class="st-muted">${esc((m.brands || []).slice(0, 2).join(" · ") || "All brands")}</small>
                     </div>
                   </div>
                 </td>
@@ -808,11 +802,11 @@
                   const list = blockMap.get(`${m.id}:${d}`) || [];
                   return `<td class="st-wl-cell" data-uid="${m.id}" data-date="${d}">
                     ${list.map(b => `<div class="st-wl-block">
-                      <div style="display:flex;justify-content:space-between;gap:4px">
-                        <strong class="js-wl-open" data-tid="${b.task_id}" style="cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(b.task_title || b.notes || "Block")}</strong>
+                      <div class="st-row between tight">
+                        <strong class="js-wl-open st-link-strong st-truncate" data-tid="${b.task_id}">${esc(b.task_title || b.notes || "Block")}</strong>
                         <button type="button" class="js-wl-del" data-bid="${b.id}" title="Remove block">×</button>
                       </div>
-                      <span style="color:var(--ink-dim)">${b.hours}h · ${esc(b.brand_name || "")}</span>
+                      <span class="st-dim">${b.hours}h · ${esc(b.brand_name || "")}</span>
                     </div>`).join("")}
                   </td>`;
                 }).join("")}
@@ -822,6 +816,7 @@
         </table>
       </div>`;
 
+    wrap.querySelectorAll(".js-pct-bar").forEach(el => { el.style.width = `${el.dataset.pct || 0}%`; });
     wrap.querySelectorAll(".st-backlog-item").forEach(el => {
       el.addEventListener("dragstart", ev => {
         ev.dataTransfer.setData("text/wl-task", el.dataset.taskId);
@@ -849,12 +844,11 @@
   }
 
   /* --------------------------------------------------------------------
-     6. CALENDAR VIEW (Deadlines & Posting Schedule Month Grid)
+     6. CALENDAR VIEW
      -------------------------------------------------------------------- */
   function renderCalendar(ctx, data) {
     const mode = data.mode || "deadline";
     const events = data.events || [];
-    const statusMap = Object.fromEntries(ctx.boot.statuses.map(s => [s.key, s]));
     const now = new Date();
     const year = now.getFullYear();
     const month = now.getMonth();
@@ -871,17 +865,17 @@
     }
 
     const wrap = document.createElement("div");
-    wrap.style.paddingTop = "8px";
+    wrap.className = "st-cal-wrap";
     wrap.innerHTML = `
-      <div class="st-row" style="justify-content:space-between;margin-bottom:12px">
-        <strong style="font-size:15px">${first.toLocaleDateString(undefined, { month: "long", year: "numeric" })}</strong>
+      <div class="st-row between st-panel-hdr">
+        <h3>${first.toLocaleDateString(undefined, { month: "long", year: "numeric" })}</h3>
         <div class="st-seg-pills">
           <button type="button" class="${mode === "deadline" ? "active" : ""} js-cal-mode" data-mode="deadline">Deadlines</button>
           <button type="button" class="${mode === "posting" ? "active" : ""} js-cal-mode" data-mode="posting">Posting Schedule</button>
         </div>
       </div>
       <div class="st-cal-grid">
-        ${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(d => `<div style="font-size:11px;font-weight:700;color:var(--ink-muted);padding:0 4px">${d}</div>`).join("")}
+        ${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(d => `<div class="st-cal-dow">${d}</div>`).join("")}
         ${Array.from({ length: startPad }).map(() => `<div></div>`).join("")}
         ${Array.from({ length: daysInMonth }, (_, i) => {
           const dayNum = i + 1;
@@ -890,13 +884,10 @@
           const isToday = dayNum === now.getDate();
           return `<div class="st-cal-day ${isToday ? "today" : ""}">
             <div class="st-cal-day-num">${dayNum}</div>
-            ${list.map(ev => {
-              const st = statusMap[ev.status] || { color: "#8b5cf6" };
-              return `<button type="button" class="st-cal-chip js-cal-open" data-id="${ev.id}" title="${esc(ev.brand_name)} · ${esc(ev.title)}">
-                <span class="st-dot" style="background:${esc(st.color)}"></span>
+            ${list.map(ev => `<button type="button" class="st-cal-chip js-cal-open" data-id="${ev.id}" data-status="${esc(ev.status)}" title="${esc(ev.brand_name)} · ${esc(ev.title)}">
+                <span class="st-dot" data-status="${esc(ev.status)}"></span>
                 <span>${esc(ev.title)}</span>
-              </button>`;
-            }).join("")}
+              </button>`).join("")}
           </div>`;
         }).join("")}
       </div>`;
@@ -911,7 +902,7 @@
   }
 
   /* --------------------------------------------------------------------
-     7. ANALYTICS VIEW (Throughput, Stage Distribution, Editor & Brand Metrics)
+     7. ANALYTICS VIEW
      -------------------------------------------------------------------- */
   function renderAnalytics(ctx, data) {
     const sum = data.summary || {};
@@ -922,7 +913,7 @@
     wrap.innerHTML = `
       <div class="st-ana-grid">
         <div class="st-kpi-card"><h4>Total Deliverables</h4><div class="st-kpi-num">${sum.total_tasks || 0}</div></div>
-        <div class="st-kpi-card"><h4>Approved / Planned / Posted</h4><div class="st-kpi-num" style="color:var(--ok)">${sum.approved_plus || 0}</div></div>
+        <div class="st-kpi-card"><h4>Approved / Planned / Posted</h4><div class="st-kpi-num st-ok-txt">${sum.approved_plus || 0}</div></div>
         <div class="st-kpi-card"><h4>Overdue Bottlenecks</h4><div class="st-kpi-num ${sum.overdue ? "danger" : ""}">${sum.overdue || 0}</div></div>
         <div class="st-kpi-card"><h4>Avg Revision Rounds</h4><div class="st-kpi-num">${Number(sum.avg_revisions || 0).toFixed(2)}</div></div>
       </div>
@@ -931,67 +922,68 @@
         <div class="st-kpi-card"><h4>Total Editor Payouts Logged</h4><div class="st-kpi-num">${esc(fmtMoney(sum.editor_pay_cents))}</div></div>
       </div>` : ""}
       <div class="st-ana-panel">
-        <h3 style="margin:0 0 12px;font-size:14px">Pipeline Stage Distribution</h3>
+        <h3 class="st-panel-hdr">Pipeline Stage Distribution</h3>
         ${ctx.boot.statuses.map(s => {
           const c = countMap[s.key] || 0;
           const pct = Math.round((c / maxCount) * 100);
-          return `<div class="st-bar-row">
-            <div class="st-row" style="gap:7px"><span class="st-dot" style="background:${esc(s.color)}"></span><span>${esc(s.label)}</span></div>
-            <div class="st-bar-track"><span style="width:${pct}%;background:${esc(s.color)}"></span></div>
-            <strong style="text-align:right">${c}</strong>
+          return `<div class="st-bar-row" data-status="${esc(s.key)}">
+            <div class="st-row tight"><span class="st-dot" data-status="${esc(s.key)}"></span><span>${esc(s.label)}</span></div>
+            <div class="st-bar-track"><span class="js-pct-bar" data-pct="${pct}"></span></div>
+            <strong class="st-bar-num">${c}</strong>
           </div>`;
         }).join("")}
       </div>
       <div class="st-ana-panel">
-        <h3 style="margin:0 0 12px;font-size:14px">Editor Throughput & Revision Rate</h3>
+        <h3 class="st-panel-hdr">Editor Throughput & Revision Rate</h3>
         <table class="st-list-table">
           <thead><tr><th>Editor</th><th>Role</th><th>Assigned</th><th>Approved+</th><th>In Revisions</th><th>Avg Revisions</th></tr></thead>
           <tbody>
             ${(data.editors || []).map(e => `<tr class="st-list-row">
-              <td><strong>${esc(e.name)}</strong><div style="font-size:11px;color:var(--ink-muted)">${esc(e.sub_role || "")}</div></td>
+              <td><strong>${esc(e.name)}</strong><div class="st-muted">${esc(e.sub_role || "")}</div></td>
               <td><span class="st-role-badge st-role-${esc(e.role)}">${esc(e.role)}</span></td>
               <td>${e.assigned || 0}</td>
-              <td style="color:var(--ok);font-weight:600">${e.completed || 0}</td>
-              <td style="color:${e.in_revisions ? "#fdba74" : "var(--ink-muted)"}">${e.in_revisions || 0}</td>
+              <td class="st-ok-txt">${e.completed || 0}</td>
+              <td class="${e.in_revisions ? "st-danger-txt" : "st-muted"}">${e.in_revisions || 0}</td>
               <td>${Number(e.avg_revisions || 0).toFixed(2)}</td>
             </tr>`).join("")}
           </tbody>
         </table>
       </div>`;
+    wrap.querySelectorAll(".js-pct-bar").forEach(el => { el.style.width = `${el.dataset.pct || 0}%`; });
     return wrap;
   }
 
   /* --------------------------------------------------------------------
-     8. HQ INTERNAL BOARDS, AUTOMATIONS, CLIENT INTAKE, TRASH
+     8. HQ, AUTOMATIONS, CLIENT INTAKE, TRASH
      -------------------------------------------------------------------- */
   function renderHQ(ctx, data) {
     const boards = data.boards || [];
     const wrap = document.createElement("div");
     wrap.className = "st-section-wrap";
     wrap.innerHTML = `
-      <div class="st-row" style="justify-content:space-between">
+      <div class="st-row between">
         <div>
-          <h2 style="margin:0 0 4px;font-size:18px">HQ · Internal Team Boards</h2>
-          <p style="margin:0;color:var(--ink-muted)">Internal SOPs, editing style guides, and B-roll libraries. Clients never see HQ.</p>
+          <h2 class="st-sec-title">HQ · Internal Team Boards</h2>
+          <p class="st-sec-sub">Internal SOPs, editing style guides, and B-roll libraries. Clients never see HQ.</p>
         </div>
         ${ctx.boot.user.can_manage ? `<button type="button" class="st-pill-btn primary js-new-hq">${ICONS.plus} New board</button>` : ""}
       </div>
       ${boards.map(b => `<article class="st-ana-panel">
-        <div class="st-row" style="justify-content:space-between;margin-bottom:8px">
-          <div class="st-row">
-            <span class="st-dot" style="background:${esc(b.color)}"></span>
-            <strong style="font-size:15px">${esc(b.name)}</strong>
+        <div class="st-row between st-panel-hdr">
+          <div class="st-row tight">
+            <span class="st-dot"></span>
+            <strong>${esc(b.name)}</strong>
             <span class="st-count-chip">${(b.items || []).length} items</span>
           </div>
-          <span style="font-size:11.5px;color:var(--ink-muted)">Roles: ${esc(b.restricted_roles)}</span>
+          <small class="st-muted">Roles: ${esc(b.restricted_roles)}</small>
         </div>
-        <p style="margin:0 0 10px;color:var(--ink-dim)">${esc(b.description)}</p>
-        <pre style="white-space:pre-wrap;font-family:inherit;background:var(--bg-input);padding:12px;border-radius:9px;border:1px solid var(--line);margin:0 0 10px;font-size:12.5px">${esc(b.content_md)}</pre>
-        ${(b.items || []).map(it => `<div style="padding:8px 10px;background:var(--bg-card);border:1px solid var(--line);border-radius:8px;margin-bottom:6px">
+        <p class="st-dim">${esc(b.description)}</p>
+        <pre class="st-hq-pre">${esc(b.content_md)}</pre>
+        ${(b.items || []).map(it => `<div class="st-hq-item">
           <strong>${esc(it.title)}</strong>
-          <div style="font-size:12px;color:var(--ink-dim);margin-top:3px">${esc(it.body_md)}</div>
+          <div class="st-dim">${esc(it.body_md)}</div>
         </div>`).join("")}
-      </article>`).join("") || `<p style="color:var(--ink-muted)">No HQ boards yet.</p>`}`;
+      </article>`).join("") || `<p class="st-muted">No HQ boards yet.</p>`}`;
     wrap.querySelector(".js-new-hq")?.addEventListener("click", () => ctx.onCreateHQBoard());
     return wrap;
   }
@@ -1003,23 +995,23 @@
     wrap.className = "st-section-wrap";
     wrap.innerHTML = `
       <div>
-        <h2 style="margin:0 0 4px;font-size:18px">Pipeline Automations</h2>
-        <p style="margin:0;color:var(--ink-muted)">Built-in workflow rules that automate review handoffs, revision rollups, and client undo windows.</p>
+        <h2 class="st-sec-title">Pipeline Automations</h2>
+        <p class="st-sec-sub">Built-in workflow rules that automate review handoffs, revision rollups, and client undo windows.</p>
       </div>
       ${rules.map(r => `<div class="st-auto-row">
         <div>
-          <div class="st-row" style="gap:8px">
+          <div class="st-row tight">
             <strong>${esc(r.name)}</strong>
-            <span style="font-size:11.5px;color:${r.enabled ? "var(--ok)" : "var(--ink-muted)"}">• ${r.enabled ? "On" : "Off"}</span>
+            <small class="${r.enabled ? "st-ok-txt" : "st-muted"}">• ${r.enabled ? "On" : "Off"}</small>
             ${r.run_count ? `<span class="st-count-chip">${r.run_count} runs</span>` : ""}
           </div>
-          <div style="font-size:12.5px;color:var(--ink-dim);margin-top:3px">${esc(r.description)}</div>
+          <div class="st-dim">${esc(r.description)}</div>
         </div>
         <button type="button" class="st-switch js-auto-toggle" role="switch" aria-checked="${r.enabled ? "true" : "false"}" data-key="${esc(r.key)}" ${ctx.boot.user.can_manage ? "" : "disabled"}></button>
       </div>`).join("")}
       ${history.length ? `<div class="st-ana-panel">
-        <h3 style="margin:0 0 10px;font-size:14px">Recent Automation Timers</h3>
-        ${history.map(h => `<div class="st-row" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line);font-size:12.5px">
+        <h3 class="st-panel-hdr">Recent Automation Timers</h3>
+        ${history.map(h => `<div class="st-row between st-hist-row">
           <span><strong>${esc(h.rule_key)}</strong> · ${esc(h.task_title || "Task #" + h.task_id)}</span>
           <span class="st-count-chip">${esc(h.status)}</span>
         </div>`).join("")}
@@ -1039,20 +1031,20 @@
     wrap.className = "st-section-wrap";
     wrap.innerHTML = `
       <div>
-        <h2 style="margin:0 0 4px;font-size:18px">Client Intake Requests</h2>
-        <p style="margin:0;color:var(--ink-muted)">New deliverable briefs submitted via each brand's zero-login intake link (/intake/&lt;token&gt;).</p>
+        <h2 class="st-sec-title">Client Intake Requests</h2>
+        <p class="st-sec-sub">New deliverable briefs submitted via each brand's zero-login intake link (/intake/&lt;token&gt;).</p>
       </div>
       ${reqs.length ? reqs.map(r => `<div class="st-auto-row">
         <div>
-          <div class="st-row"><strong>${esc(r.title)}</strong><span class="st-count-chip">${esc(r.brand_name)}</span><span class="st-count-chip">${esc(r.status)}</span></div>
-          <div style="font-size:12.5px;color:var(--ink-dim);margin-top:4px">${esc(r.brief_md)}</div>
-          <small style="color:var(--ink-muted)">Requested by ${esc(r.requester_name)} (${esc(r.requester_email || "no email")}) · Desired due: ${esc(r.desired_deadline || "flexible")}</small>
+          <div class="st-row tight"><strong>${esc(r.title)}</strong><span class="st-count-chip">${esc(r.brand_name)}</span><span class="st-count-chip">${esc(r.status)}</span></div>
+          <div class="st-dim">${esc(r.brief_md)}</div>
+          <small class="st-muted">Requested by ${esc(r.requester_name)} (${esc(r.requester_email || "no email")}) · Desired due: ${esc(r.desired_deadline || "flexible")}</small>
         </div>
-        ${r.status === "pending" ? `<div class="st-row">
+        ${r.status === "pending" ? `<div class="st-row tight">
           <button type="button" class="st-pill-btn sm primary js-intake-dec" data-id="${r.id}" data-dec="approve">Approve → Task</button>
           <button type="button" class="st-pill-btn sm danger js-intake-dec" data-id="${r.id}" data-dec="reject">Reject</button>
         </div>` : ""}
-      </div>`).join("") : `<div class="st-ana-panel"><p style="color:var(--ink-muted);margin:0">No client intake submissions yet. Copy a brand's intake link from Settings → Clients & Portal.</p></div>`}`;
+      </div>`).join("") : `<div class="st-ana-panel"><p class="st-muted">No client intake submissions yet. Copy a brand's intake link from Settings → Clients & Portal.</p></div>`}`;
     wrap.querySelectorAll(".js-intake-dec").forEach(btn => {
       btn.addEventListener("click", () => ctx.onDecideIntake(Number(btn.dataset.id), btn.dataset.dec));
     });
@@ -1064,19 +1056,19 @@
     wrap.className = "st-section-wrap";
     wrap.innerHTML = `
       <div>
-        <h2 style="margin:0 0 4px;font-size:18px">Trash</h2>
-        <p style="margin:0;color:var(--ink-muted)">Deleted tasks can be restored back to the pipeline or permanently removed.</p>
+        <h2 class="st-sec-title">Trash</h2>
+        <p class="st-sec-sub">Deleted tasks can be restored back to the pipeline or permanently removed.</p>
       </div>
       ${ctx.tasks.length ? ctx.tasks.map(t => `<div class="st-auto-row">
         <div>
           <strong>${esc(t.title)}</strong>
-          <div style="font-size:12px;color:var(--ink-muted)">${esc(t.brand_name)} · ${esc(t.project_name)}</div>
+          <div class="st-muted">${esc(t.brand_name)} · ${esc(t.project_name)}</div>
         </div>
-        <div class="st-row">
+        <div class="st-row tight">
           <button type="button" class="st-pill-btn sm primary js-restore" data-id="${t.id}">Restore</button>
           ${ctx.boot.user.can_manage ? `<button type="button" class="st-pill-btn sm danger js-purge" data-id="${t.id}">Delete forever</button>` : ""}
         </div>
-      </div>`).join("") : `<div class="st-ana-panel"><p style="color:var(--ink-muted);margin:0">Trash is empty.</p></div>`}`;
+      </div>`).join("") : `<div class="st-ana-panel"><p class="st-muted">Trash is empty.</p></div>`}`;
     wrap.querySelectorAll(".js-restore").forEach(b => b.addEventListener("click", () => ctx.onRestoreTask(Number(b.dataset.id))));
     wrap.querySelectorAll(".js-purge").forEach(b => b.addEventListener("click", () => ctx.onPurgeTask(Number(b.dataset.id))));
     return wrap;
@@ -1085,7 +1077,7 @@
   window.GDStudioViews = {
     ICONS,
     esc,
-    avatarColor,
+    avatarClass,
     fmtBytes,
     fmtDur,
     fmtDateShort,
