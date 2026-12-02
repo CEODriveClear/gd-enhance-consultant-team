@@ -31,9 +31,10 @@
 
 /* Mission Control — Today's Focus Command Strip */
 .mission-today {
-  max-width: 1320px;
+  position: relative;
+  z-index: 2;
   width: 100%;
-  margin: 18px auto 0;
+  margin: 0;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;

@@ -410,6 +410,9 @@ class Desk:
                 db.execute(f"CREATE INDEX IF NOT EXISTS prospect_profiles_{column} ON prospect_profiles({column},prospect_id)")
             db.execute("CREATE INDEX IF NOT EXISTS message_review_contact ON messages(contact_id) WHERE status='review'")
             db.execute("CREATE INDEX IF NOT EXISTS message_bulk_run ON messages(bulk_run_id, contact_id, id)")
+            db.execute("CREATE INDEX IF NOT EXISTS prospects_deals ON prospects(stage, deal_value_cents, deal_probability) WHERE deal_value_cents > 0")
+            db.execute("CREATE INDEX IF NOT EXISTS contacts_lead_status ON contacts(lead_status) WHERE lead_status != 'lead' AND suppressed = 0")
+            db.execute("CREATE INDEX IF NOT EXISTS messages_inbound_kind ON messages(kind, status, contact_id, id) WHERE kind = 'inbound'")
             if set(segments.DERIVED_FIELDS) - profiles:
                 segments.backfill(db, True)
             # Auto-migrate legacy single mailbox_config row into multi-inbox mailboxes table if empty.
@@ -1864,15 +1867,14 @@ class Desk:
         stamp = now()
         day_end = stamp + 86400
         import users as _users
+        tasks = self.list_tasks(include_done=False, limit=30)
         with self.db() as db:
-            tasks = self.list_tasks(include_done=False, limit=30)
             hot_replies = [dict(r) for r in db.execute(
                 """SELECT c.id, c.name, c.address, c.channel, c.lead_status, c.lead_status_reason,
                           m.subject, substr(m.body, 1, 180) AS body, m.created
-                   FROM contacts c
-                   JOIN (SELECT contact_id, MAX(id) AS id FROM messages WHERE kind='inbound' GROUP BY contact_id) latest
-                     ON latest.contact_id=c.id
+                   FROM (SELECT contact_id, MAX(id) AS id FROM messages WHERE kind='inbound' GROUP BY contact_id) latest
                    JOIN messages m ON m.id=latest.id
+                   JOIN contacts c ON c.id=latest.contact_id
                    WHERE c.suppressed=0 AND (c.lead_status IN ('interested','meeting_booked') OR m.status='review')
                    ORDER BY m.created DESC LIMIT 12"""
             ).fetchall()]
@@ -1934,8 +1936,9 @@ class Desk:
                       COALESCE(SUM(CASE WHEN COALESCE(stage,'') NOT IN ('won','lost')
                                         THEN (deal_value_cents * CASE WHEN deal_probability>0 THEN deal_probability ELSE 25 END) / 100
                                         ELSE 0 END), 0) AS pipeline_weighted_cents,
-                      SUM(CASE WHEN deal_value_cents>0 AND COALESCE(stage,'') NOT IN ('won','lost') THEN 1 ELSE 0 END) AS active_deals_count
-               FROM prospects"""
+                      SUM(CASE WHEN COALESCE(stage,'') NOT IN ('won','lost') THEN 1 ELSE 0 END) AS active_deals_count
+               FROM prospects
+               WHERE deal_value_cents > 0"""
         ).fetchone()
         won_deals_cents = int(deal_stats["won_deals_cents"] or 0)
         today = local_today(self.s.timezone)

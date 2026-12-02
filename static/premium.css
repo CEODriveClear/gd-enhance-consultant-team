@@ -16,8 +16,10 @@ body.mission-mode .sidebar,
 body.mission-mode .workspace-shell { display: none; }
 
 .mission {
-  position: fixed; inset: 0; z-index: 20; display: grid; grid-template-rows: auto minmax(580px, 1fr) auto;
-  gap: clamp(12px, 1.35vw, 22px); padding: clamp(14px, 1.75vw, 30px); overflow: auto; color: var(--sn-ink, #f8f7ff);
+  position: fixed; inset: 0; z-index: 20; display: grid; grid-template-rows: auto auto auto auto;
+  align-content: start;
+  gap: clamp(12px, 1.35vw, 20px); padding: clamp(14px, 1.5vw, 24px); padding-bottom: 24px;
+  overflow: auto; color: var(--sn-ink, #f8f7ff);
   background: #07060d;
 }
 .mission-bg {
@@ -58,7 +60,8 @@ body.mission-mode .workspace-shell { display: none; }
   opacity: 0.7;
 }
 .mission-copy {
-  padding: clamp(20px, 2.1vw, 34px); display: flex; flex-direction: column;
+  padding: clamp(18px, 1.8vw, 28px); display: flex; flex-direction: column;
+  overflow: visible;
   background:
     radial-gradient(ellipse at 14% -8%, rgba(168, 85, 247, 0.28), transparent 58%),
     radial-gradient(ellipse at 92% 108%, rgba(251, 146, 60, 0.14), transparent 52%),
@@ -207,12 +210,13 @@ html:not(.booting) body.mission-mode .mission-hero { animation: mission-rise .46
 
 /* Floating Superneon Pill Dock */
 .mission-dock {
+  position: sticky; bottom: 10px; z-index: 30;
   justify-self: center; display: flex; gap: 4px; max-width: 100%; padding: 6px;
-  overflow: auto; border-radius: 999px;
-  background: rgba(11, 10, 20, 0.84);
-  border: 1px solid rgba(255, 255, 255, 0.11);
+  overflow-x: auto; overflow-y: hidden; border-radius: 999px;
+  background: rgba(11, 10, 20, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.13);
   backdrop-filter: blur(22px);
-  box-shadow: inset 0 1px rgba(255, 255, 255, 0.1), 0 18px 46px rgba(0, 0, 0, 0.56);
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.12), 0 18px 46px rgba(0, 0, 0, 0.68);
 }
 .mission-dock a {
   display: inline-flex; align-items: center; gap: 7px; min-height: 38px; padding: 6px 13px;
