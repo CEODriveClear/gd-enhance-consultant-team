@@ -508,6 +508,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.output(200, self.server.bulk_campaigns.assistant_catalog())
                 elif path == "/api/campaigns/bulk/domains":
                     self.output(200, self.server.bulk_campaigns.domains())
+                elif path == "/api/campaigns/bulk/attachments":
+                    self.output(200, self.server.bulk_campaigns.attachments())
                 elif (bulk_path := re.fullmatch(r"/api/campaigns/bulk/([0-9]{1,16})", path)):
                     batch = parse_qs(urlsplit(self.path).query, max_num_fields=5).get("batch", ["1"])[0]
                     if not re.fullmatch(r"[1-9][0-9]{0,8}", batch):
@@ -822,7 +824,12 @@ class Handler(BaseHTTPRequestHandler):
                     result = bulk.assist(data) if action == "assistant" else bulk.suggest(data)
                 finally:
                     self.server.campaign_ai_limit.release()
-            elif action in {"preview", "schedule", "control", "audience", "domains/save", "domains/verify", "domains/delete"}:
+            elif action in {
+                "preview", "schedule", "control", "audience",
+                "domains/save", "domains/verify", "domains/delete",
+                "attachments/google-doc", "attachments/upload",
+                "attachments/toggle", "attachments/refresh", "attachments/delete",
+            }:
                 result = {
                     "preview": bulk.preview,
                     "schedule": bulk.schedule,
@@ -831,6 +838,11 @@ class Handler(BaseHTTPRequestHandler):
                     "domains/save": bulk.save_domain,
                     "domains/verify": bulk.verify_domain,
                     "domains/delete": bulk.delete_domain,
+                    "attachments/google-doc": bulk.attach_google_doc,
+                    "attachments/upload": bulk.attach_upload,
+                    "attachments/toggle": bulk.toggle_attachment,
+                    "attachments/refresh": bulk.refresh_attachment,
+                    "attachments/delete": bulk.delete_attachment,
                 }[action](data)
             else:
                 raise Rejected(404, "Bulk campaign action not found.")

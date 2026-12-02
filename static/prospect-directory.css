@@ -188,6 +188,19 @@
 }
 .prospect-sort:hover, .prospect-open:hover { transform: none; box-shadow: none; background: transparent; color: #e9d5ff; }
 .prospect-sort { display: inline-flex; align-items: center; gap: 6px; text-transform: uppercase; letter-spacing: .05em; font-size: .7rem; color: #9a94b4; }
+.prospect-name-head { display: inline-flex; align-items: center; gap: 8px; }
+.prospect-select-all { margin: 0; width: 15px; height: 15px; accent-color: #a855f7; cursor: pointer; flex: none; }
+.prospect-check-all-btn {
+  display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 5px 12px;
+  cursor: pointer; user-select: none; font-size: .76rem; font-weight: 600;
+}
+.prospect-check-all-btn input { margin: 0; width: 14px; height: 14px; accent-color: #a855f7; cursor: pointer; }
+.prospect-check-all-btn.is-active {
+  border-color: rgba(196, 168, 255, 0.48);
+  background: rgba(124, 58, 237, 0.24);
+  color: #ffffff;
+}
+.prospect-table tbody input[data-prospect-checkbox] { accent-color: #a855f7; cursor: pointer; vertical-align: middle; }
 .prospect-sort span:last-child { color: #9a94b4; }
 .prospect-table th[aria-sort] .prospect-sort, .prospect-table th[aria-sort] .prospect-sort span:last-child { color: #cfb6ff; }
 .prospect-open { white-space: normal; overflow-wrap: anywhere; font-weight: 600; }

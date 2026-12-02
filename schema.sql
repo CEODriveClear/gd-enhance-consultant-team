@@ -453,6 +453,18 @@ CREATE TABLE IF NOT EXISTS bulk_domains (
     created INTEGER NOT NULL,
     updated INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS bulk_attachments (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    source_type TEXT NOT NULL CHECK (source_type IN ('google_doc', 'file', 'paste')),
+    source_url TEXT NOT NULL DEFAULT '',
+    mime_type TEXT NOT NULL DEFAULT 'text/plain',
+    extracted_text TEXT NOT NULL DEFAULT '',
+    templates_json TEXT NOT NULL DEFAULT '[]',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created INTEGER NOT NULL,
+    updated INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS mailbox_config (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     email TEXT NOT NULL DEFAULT '',

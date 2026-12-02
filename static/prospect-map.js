@@ -43,6 +43,8 @@
   const boardView = $("#prospect-board-view");
   const selectedIds = new Set();
   let lastRecords = [];
+  let lastMatchedTotal = 0;
+  let selectAllMatching = false;
   let atlas;
   let camera;
   let selectedProspect;
@@ -284,6 +286,8 @@
     clearTimeout(timer);
     pageCursors = [{offset:0}];
     next = null;
+    selectedIds.clear();
+    selectAllMatching = false;
     abortGroups();
     filterMenus.render({}, filters);
     const selected = Object.values(filters).reduce((total, values) => total + values.length, 0);
@@ -405,6 +409,32 @@
     return tag;
   }
 
+  function hasActiveFilter() {
+    const c = prospectCriteria();
+    return Boolean(c.list_id || c.q || c.stage || c.called || Object.values(c.filters || {}).some(v => v.length));
+  }
+
+  function buildSelectionLabel() {
+    const c = prospectCriteria();
+    const parts = [];
+    if (c.list_id && listNames[c.list_id]) parts.push(listNames[c.list_id]);
+    for (const vals of Object.values(c.filters || {})) {
+      if (vals.length) parts.push(vals.slice(0, 2).join(", "));
+    }
+    if (c.stage) parts.push(stageLabels[c.stage] || c.stage);
+    if (c.called) parts.push(c.called === "uncalled" ? "Uncalled" : "Called");
+    if (c.q) parts.push(`“${c.q}”`);
+    if (selectAllMatching) {
+      return parts.length
+        ? `${parts.join(" · ")} (${count(lastMatchedTotal)})`
+        : `All ${count(lastMatchedTotal)} prospects`;
+    }
+    const n = selectedIds.size;
+    return parts.length
+      ? `${count(n)} selected from ${parts.join(" · ")}`
+      : `${count(n)} selected prospect${n === 1 ? "" : "s"}`;
+  }
+
   function directoryTable(records) {
     const frame = node("div", undefined, "prospect-table-scroll");
     frame.tabIndex = 0;
@@ -428,7 +458,28 @@
         sorting = {sort:key, direction:sorting.sort === key && sorting.direction === "asc" ? "desc" : "asc"};
         resetPages();
       });
-      heading.append(button);
+      if (key === "name") {
+        const wrap = node("div", undefined, "prospect-name-head");
+        const master = document.createElement("input");
+        master.type = "checkbox";
+        master.className = "prospect-select-all";
+        master.setAttribute("aria-label", "Check all shown prospects");
+        master.title = "Check all on this page";
+        master.addEventListener("click", ev => ev.stopPropagation());
+        master.addEventListener("change", () => {
+          if (master.checked) {
+            for (const r of records) selectedIds.add(r.id);
+          } else {
+            selectAllMatching = false;
+            for (const r of records) selectedIds.delete(r.id);
+          }
+          syncBulkBar();
+        });
+        wrap.append(master, button);
+        heading.append(wrap);
+      } else {
+        heading.append(button);
+      }
       headings.append(heading);
     }
     const head = node("thead");
@@ -441,10 +492,58 @@
   }
 
   function syncBulkBar() {
+    const rowChecks = $$("#prospect-results input[data-prospect-checkbox]");
+    for (const el of rowChecks) {
+      const pid = Number(el.dataset.prospectCheckbox || 0);
+      el.checked = selectAllMatching || selectedIds.has(pid);
+    }
+    const visibleCount = rowChecks.length;
+    const checkedVisibleCount = rowChecks.filter(el => el.checked).length;
+    const allVisibleChecked = visibleCount > 0 && checkedVisibleCount === visibleCount;
+    const someVisibleChecked = checkedVisibleCount > 0;
+
+    for (const master of $$("#prospect-results input.prospect-select-all")) {
+      const tbody = master.closest("table")?.querySelector("tbody");
+      const tableChecks = tbody ? $$("input[data-prospect-checkbox]", tbody) : rowChecks;
+      const tChecked = tableChecks.filter(el => el.checked).length;
+      master.checked = tableChecks.length > 0 && tChecked === tableChecks.length;
+      master.indeterminate = tChecked > 0 && tChecked < tableChecks.length;
+    }
+
+    const topWrap = $("#prospect-check-all-wrap");
+    const topChk = $("#prospect-check-all");
+    const topLbl = $("#prospect-check-all-label");
+    if (topWrap && topChk && topLbl) {
+      topWrap.hidden = lastMatchedTotal === 0 || grouped.checked;
+      topChk.checked = selectAllMatching || allVisibleChecked;
+      topChk.indeterminate = !topChk.checked && (selectedIds.size > 0 || someVisibleChecked);
+      if (selectAllMatching) {
+        topLbl.textContent = `All ${count(lastMatchedTotal)} checked`;
+      } else if (hasActiveFilter() && lastMatchedTotal > 0) {
+        topLbl.textContent = `Check all (${count(lastMatchedTotal)})`;
+      } else {
+        topLbl.textContent = "Check all";
+      }
+      topWrap.classList.toggle("is-active", topChk.checked || topChk.indeterminate);
+    }
+
     const bar = $("#prospect-bulk-bar");
     if (!bar) return;
-    bar.hidden = selectedIds.size === 0;
-    $("#prospect-bulk-count").textContent = `${selectedIds.size} selected`;
+    const activeCount = selectAllMatching ? lastMatchedTotal : selectedIds.size;
+    bar.hidden = activeCount === 0;
+    $("#prospect-bulk-count").textContent = selectAllMatching
+      ? `All ${count(lastMatchedTotal)} matching selected`
+      : `${count(selectedIds.size)} selected`;
+
+    const selAllBtn = $("#prospect-bulk-select-all");
+    if (selAllBtn) {
+      const canExpandAll = !selectAllMatching && allVisibleChecked && lastMatchedTotal > selectedIds.size && !grouped.checked;
+      selAllBtn.hidden = !canExpandAll;
+      if (canExpandAll) {
+        selAllBtn.textContent = `Select all ${count(lastMatchedTotal)} matching`;
+      }
+    }
+
     const listSel = $("#prospect-bulk-list");
     if (listSel && state?.lists) {
       const prev = listSel.value;
@@ -457,13 +556,23 @@
     const row = node("tr", undefined, "prospect-table-row");
     const chk = document.createElement("input");
     chk.type = "checkbox";
-    chk.checked = selectedIds.has(record.id);
+    chk.dataset.prospectCheckbox = String(record.id);
+    chk.checked = selectAllMatching || selectedIds.has(record.id);
     chk.setAttribute("aria-label", "Select " + (record.display_name || "prospect"));
     chk.style.marginRight = "8px";
     chk.addEventListener("click", ev => {
       ev.stopPropagation();
-      if (chk.checked) selectedIds.add(record.id);
-      else selectedIds.delete(record.id);
+      if (selectAllMatching && !chk.checked) {
+        selectAllMatching = false;
+        selectedIds.clear();
+        for (const r of lastRecords) {
+          if (r.id !== record.id) selectedIds.add(r.id);
+        }
+      } else if (chk.checked) {
+        selectedIds.add(record.id);
+      } else {
+        selectedIds.delete(record.id);
+      }
       syncBulkBar();
     });
     const name = node("button", record.display_name, "prospect-open");
@@ -607,16 +716,19 @@
     for (const [key, value] of [["total", result.total], ["called", result.called], ["engaged", engaged], ["booked", booked]]) {
       $("#prospect-pipeline-" + key).textContent = count(value);
     }
+    lastMatchedTotal = Number(result.matched || 0);
     const matched = count(result.matched) + (result.matched === 1 ? " prospect" : " prospects");
     summary.textContent = grouped.checked || result.matched <= result.records.length ?
       matched : count(result.records.length) + " shown · " + matched;
     results.classList.toggle("is-grouped", result.groups.length > 0);
-    if (result.groups.length) directoryGroups(result.groups);
-    else if (result.records.length) {
+    if (result.groups.length) {
+      lastRecords = [];
+      directoryGroups(result.groups);
+    } else if (result.records.length) {
       lastRecords = result.records;
       results.replaceChildren(directoryTable(result.records));
-    }
-    else {
+    } else {
+      lastRecords = [];
       const empty = node("div", undefined, "prospect-empty");
       const filtered = stage || search.value || list.value !== "0" || calls.value || Object.keys(filters).length;
       empty.append(node("strong", filtered ? "No matching prospects" : "No prospects yet"),
@@ -628,6 +740,7 @@
       }
       results.replaceChildren(empty);
     }
+    syncBulkBar();
     results.scrollTop = 0;
     next = pageAfter(result);
     pager.hidden = grouped.checked || (!next && pageCursors.length === 1);
@@ -1008,19 +1121,71 @@
     window.GDPowerDialer?.startFromCriteria("Filtered Prospects", prospectCriteria());
   });
 
-  // Bulk Action Bar Controls
+  // Top "Check all" control & Bulk Action Bar Controls
+  function bulkTargetPayload() {
+    return selectAllMatching ? {criteria: prospectCriteria()} : {ids: [...selectedIds]};
+  }
+
+  $("#prospect-check-all")?.addEventListener("change", ev => {
+    const checked = ev.currentTarget.checked;
+    if (checked) {
+      for (const r of lastRecords) selectedIds.add(r.id);
+      if (hasActiveFilter() && lastMatchedTotal > lastRecords.length) {
+        selectAllMatching = true;
+      }
+    } else {
+      selectedIds.clear();
+      selectAllMatching = false;
+    }
+    syncBulkBar();
+  });
+
+  $("#prospect-bulk-select-all")?.addEventListener("click", () => {
+    if (!lastMatchedTotal) return;
+    selectAllMatching = true;
+    for (const r of lastRecords) selectedIds.add(r.id);
+    syncBulkBar();
+  });
+
+  $("#prospect-bulk-campaign")?.addEventListener("click", () => {
+    const activeCount = selectAllMatching ? lastMatchedTotal : selectedIds.size;
+    if (!activeCount) return;
+    const handoff = selectAllMatching
+      ? {
+          mode: "criteria",
+          criteria: prospectCriteria(),
+          label: buildSelectionLabel(),
+          total: lastMatchedTotal,
+          autoDraft: true,
+        }
+      : {
+          mode: "prospect_ids",
+          prospectIds: [...selectedIds],
+          label: buildSelectionLabel(),
+          total: selectedIds.size,
+          autoDraft: true,
+        };
+    window.__gdPendingStudioAudience = handoff;
+    location.hash = "campaigns/assistant";
+    window.setTimeout(() => {
+      document.dispatchEvent(new CustomEvent("gd:studio-prospects", {detail: handoff}));
+    }, 60);
+  });
+
   $("#prospect-bulk-clear")?.addEventListener("click", () => {
     selectedIds.clear();
-    for (const c of $$("#prospect-results input[type='checkbox']")) c.checked = false;
+    selectAllMatching = false;
     syncBulkBar();
   });
   $("#prospect-bulk-stage")?.addEventListener("change", ev => {
     const val = ev.target.value;
-    if (!val || !selectedIds.size) return;
+    const activeCount = selectAllMatching ? lastMatchedTotal : selectedIds.size;
+    if (!val || !activeCount) return;
     void run(ev.target, async () => {
-      await api("/api/prospects/bulk", {ids: [...selectedIds], action: "set_stage", stage: val});
+      await api("/api/prospects/bulk", {...bulkTargetPayload(), action: "set_stage", stage: val});
       ev.target.value = "";
       selectedIds.clear();
+      selectAllMatching = false;
       syncBulkBar();
       await refresh();
       flash("Updated pipeline stage for selected prospects.");
@@ -1028,37 +1193,47 @@
   });
   $("#prospect-bulk-apply-owner")?.addEventListener("click", ev => run(ev.currentTarget, async () => {
     const owner = $("#prospect-bulk-owner").value.trim();
-    if (!selectedIds.size) return;
-    await api("/api/prospects/bulk", {ids: [...selectedIds], action: "set_owner", owner});
+    const activeCount = selectAllMatching ? lastMatchedTotal : selectedIds.size;
+    if (!activeCount) return;
+    await api("/api/prospects/bulk", {...bulkTargetPayload(), action: "set_owner", owner});
     $("#prospect-bulk-owner").value = "";
     selectedIds.clear();
+    selectAllMatching = false;
     syncBulkBar();
     await refresh();
     flash(`Assigned selected prospects to ${owner || "Unassigned"}.`);
   }));
   $("#prospect-bulk-list")?.addEventListener("change", ev => {
     const lid = Number(ev.target.value || 0);
-    if (!lid || !selectedIds.size) return;
+    const activeCount = selectAllMatching ? lastMatchedTotal : selectedIds.size;
+    if (!lid || !activeCount) return;
     void run(ev.target, async () => {
-      await api("/api/prospects/bulk", {ids: [...selectedIds], action: "add_to_list", list_id: lid});
+      await api("/api/prospects/bulk", {...bulkTargetPayload(), action: "add_to_list", list_id: lid});
       ev.target.value = "";
       selectedIds.clear();
+      selectAllMatching = false;
       syncBulkBar();
       await refresh();
       flash("Added selected prospects to list.");
     });
   });
   $("#prospect-bulk-dial")?.addEventListener("click", () => {
+    if (selectAllMatching) {
+      window.GDPowerDialer?.startFromCriteria(buildSelectionLabel(), prospectCriteria());
+      return;
+    }
     const leads = lastRecords.filter(r => selectedIds.has(r.id)).map(r => ({
       ...r, phone: r.methods?.sms?.address || r.phone || "",
     }));
     if (leads.length) window.GDPowerDialer?.startWithLeads(`Selected (${leads.length})`, leads);
   });
   $("#prospect-bulk-delete")?.addEventListener("click", ev => run(ev.currentTarget, async () => {
-    if (!selectedIds.size) return;
-    if (!confirm(`Permanently delete ${selectedIds.size} selected prospect(s)?`)) return;
-    await api("/api/prospects/bulk", {ids: [...selectedIds], action: "delete"});
+    const activeCount = selectAllMatching ? lastMatchedTotal : selectedIds.size;
+    if (!activeCount) return;
+    if (!confirm(`Permanently delete ${count(activeCount)} selected prospect(s)?`)) return;
+    await api("/api/prospects/bulk", {...bulkTargetPayload(), action: "delete"});
     selectedIds.clear();
+    selectAllMatching = false;
     syncBulkBar();
     await refresh();
     flash("Deleted selected prospects.");

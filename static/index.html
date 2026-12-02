@@ -278,6 +278,10 @@
               <header class="prospect-panel-head">
                 <div class="prospect-scope"><h2 id="prospect-heading">All prospects</h2><p id="prospect-summary" role="status">Loading prospects…</p></div>
                 <div class="prospect-quick-controls">
+                  <label class="button secondary prospect-check-all-btn" id="prospect-check-all-wrap" title="Check all prospects">
+                    <input type="checkbox" id="prospect-check-all">
+                    <span id="prospect-check-all-label">Check all</span>
+                  </label>
                   <button class="secondary" type="button" id="prospect-filters-toggle" aria-expanded="false" aria-controls="prospect-filter-panel">Filters<span id="prospect-filter-count" hidden></span></button>
                   <button class="secondary" type="button" id="prospect-columns" aria-pressed="false" title="Show all columns">All columns</button>
                 </div>
@@ -294,6 +298,8 @@
               </div>
               <div id="prospect-bulk-bar" class="bulk-action-bar" hidden>
                 <strong id="prospect-bulk-count">0 selected</strong>
+                <button type="button" id="prospect-bulk-select-all" class="secondary unibox-btn-xs" hidden>Select all matching</button>
+                <button type="button" id="prospect-bulk-campaign" class="primary unibox-btn-xs">✦ AI Email Campaign</button>
                 <select id="prospect-bulk-stage" aria-label="Bulk change stage">
                   <option value="">Set stage…</option>
                   <option value="new">New</option><option value="attempted">Attempted</option><option value="engaged">Engaged</option>
@@ -424,6 +430,7 @@
           </div>
           <div class="assistant-top-actions">
             <span id="assistant-connection" class="studio-pill" role="status">Connecting Claude…</span>
+            <button type="button" id="assistant-templates-open" class="studio-ghost-btn">Templates <span id="assistant-top-attach-count" class="studio-count-pill" hidden>0</span></button>
             <button type="button" id="assistant-signature-open" class="studio-ghost-btn">Signature &amp; banner</button>
             <button type="button" id="assistant-domains-open" class="studio-ghost-btn">Sending domains</button>
             <a class="button studio-ghost-btn" href="#campaigns/setup">Sender setup</a>
@@ -447,9 +454,17 @@
             <form id="assistant-prompt" class="assistant-composer">
               <div class="studio-composer-glow" aria-hidden="true"></div>
               <label for="assistant-request" class="sr-only">Describe the prospects and campaign you want to build</label>
-              <textarea id="assistant-request" rows="2" maxlength="2200" required placeholder="From the list GD Enhanced Prospect, pull all emails in Oklahoma and build an A/B tested campaign around that…"></textarea>
+              <textarea id="assistant-request" rows="2" maxlength="2200" required placeholder="From the list GD Enhanced Prospect, pull all dentists in Oklahoma and populate our Dental email template…"></textarea>
+              <div id="assistant-attachments-bar" class="studio-attach-bar" aria-label="Attached template documents" hidden></div>
               <div class="assistant-composer-actions">
-                <div id="assistant-examples" class="assistant-examples" aria-label="Example prompts"></div>
+                <div class="assistant-composer-left">
+                  <button type="button" id="assistant-attach-btn" class="studio-attach-trigger" title="Attach a Google Doc or template file so AI classifies leads and auto-populates each niche's email template">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+                    <span>Attach</span>
+                    <span id="assistant-attach-count" class="studio-count-pill" hidden>0</span>
+                  </button>
+                  <div id="assistant-examples" class="assistant-examples" aria-label="Example prompts"></div>
+                </div>
                 <div class="assistant-composer-buttons">
                   <button type="button" id="assistant-manual" class="studio-ghost-btn">Build manually</button>
                   <button type="submit" id="assistant-plan" class="assistant-primary">Pull &amp; build <span aria-hidden="true">↑</span></button>
@@ -497,8 +512,20 @@
               <p id="assistant-match-note" class="studio-muted">Pull from any customer list, saved segment, or combine any CRM attributes across your entire database.</p>
 
               <div class="studio-mode-bar" role="group" aria-label="Audience mode">
+                <button type="button" class="studio-mode-btn" data-aud-mode="selected" id="assistant-mode-selected" aria-pressed="false" hidden>Selected prospects</button>
                 <button type="button" class="studio-mode-btn" data-aud-mode="criteria" aria-pressed="true">Dynamic prospect filter</button>
                 <button type="button" class="studio-mode-btn" data-aud-mode="segment" aria-pressed="false">Saved segment</button>
+              </div>
+
+              <div id="assistant-selected-picker" class="studio-selected-picker" hidden>
+                <div class="studio-selected-copy">
+                  <strong id="assistant-selected-summary">Selected prospects from Prospect List</strong>
+                  <small class="studio-muted">Targeted directly to the exact leads you checked. You can still refine the email with Claude or switch to CRM filters anytime.</small>
+                </div>
+                <div class="studio-selected-actions">
+                  <a class="button studio-ghost-btn" href="#overview/list">← Edit selection</a>
+                  <button type="button" id="assistant-selected-clear" class="studio-ghost-btn">Switch to filters</button>
+                </div>
               </div>
 
               <div id="assistant-segment-picker" class="studio-segment-picker" hidden>
@@ -614,6 +641,21 @@
                 <div id="assistant-ai-field-cards" class="studio-ai-field-grid"></div>
                 <div id="assistant-ai-rewrite-preview" class="studio-ai-rewrite"></div>
                 <ul id="assistant-ai-tips" class="studio-ai-tips"></ul>
+              </div>
+
+              <div id="assistant-template-banner" class="studio-tpl-banner" hidden>
+                <div class="studio-tpl-banner-head">
+                  <div class="studio-tpl-banner-copy">
+                    <span class="assistant-spark" aria-hidden="true">✦</span>
+                    <strong id="assistant-tpl-banner-title"></strong>
+                    <small id="assistant-tpl-banner-sub"></small>
+                  </div>
+                  <div class="studio-head-actions">
+                    <button type="button" id="assistant-save-as-template" class="studio-ghost-btn studio-btn-sm" hidden>Save to template library</button>
+                    <button type="button" id="assistant-manage-templates-inline" class="studio-ghost-btn studio-btn-sm">Manage docs</button>
+                  </div>
+                </div>
+                <div id="assistant-tpl-switcher" class="studio-tpl-switcher" hidden></div>
               </div>
 
               <form id="assistant-draft" class="assistant-draft" novalidate>
@@ -842,6 +884,68 @@
             </div>
           </form>
           <div id="domain-manager-list" class="stack compact"></div>
+        </div>
+      </dialog>
+      <dialog id="assistant-attach-dialog" class="campaign-dialog studio-domain-dialog studio-attach-dialog" aria-labelledby="attach-dialog-title">
+        <div class="campaign-dialog-head">
+          <div>
+            <h2 id="attach-dialog-title">Email template docs &amp; attachments</h2>
+            <p>Attach a Google Doc or upload your niche email templates. AI Campaign Studio automatically reads them, classifies the leads you type in, and populates each niche's email template (or writes a fresh one if a niche isn't covered).</p>
+          </div>
+          <form method="dialog"><button type="submit" class="secondary">Close</button></form>
+        </div>
+        <div class="campaign-dialog-body stack">
+          <div class="studio-mode-bar" role="tablist" aria-label="Attachment source">
+            <button type="button" class="studio-mode-btn" data-attach-tab="gdoc" aria-pressed="true">Google Doc link</button>
+            <button type="button" class="studio-mode-btn" data-attach-tab="file" aria-pressed="false">Upload file (.docx / .txt / .pdf)</button>
+            <button type="button" class="studio-mode-btn" data-attach-tab="paste" aria-pressed="false">Paste templates</button>
+          </div>
+
+          <p id="attach-dialog-notice" class="studio-dialog-notice" role="status" hidden></p>
+
+          <form id="attach-gdoc-form" class="studio-domain-form">
+            <div class="studio-attach-grid">
+              <label>Google Docs URL
+                <input name="url" type="url" maxlength="1000" placeholder="https://docs.google.com/document/d/..." required>
+              </label>
+              <label>Label <small>(optional)</small>
+                <input name="name" maxlength="120" placeholder="e.g. Niche Cold Email Playbook">
+              </label>
+            </div>
+            <p class="studio-attach-hint">In Google Docs, set <strong>Share → General access → Anyone with the link (Viewer)</strong> so Campaign Studio can read and sync your niche templates automatically. Organize each niche with a heading (e.g. <code>## Dentists</code>) followed by <code>Subject:</code> and body copy.</p>
+            <div class="assistant-actions assistant-edit-actions">
+              <button type="submit" id="attach-gdoc-submit" class="assistant-primary">Read &amp; attach Google Doc</button>
+            </div>
+          </form>
+
+          <form id="attach-file-form" class="studio-domain-form" hidden>
+            <label class="studio-file-drop">
+              <input id="attach-file-input" name="file" type="file" accept=".docx,.txt,.md,.markdown,.html,.htm,.csv,.pdf">
+              <strong>Choose a template document (.docx, .txt, .md, .html, .pdf)</strong>
+              <small id="attach-file-chosen">Google Docs downloaded as Word (.docx) or plain text (.txt) work immediately.</small>
+            </label>
+            <div class="assistant-actions assistant-edit-actions">
+              <button type="submit" id="attach-file-submit" class="assistant-primary">Upload &amp; parse templates</button>
+            </div>
+          </form>
+
+          <form id="attach-paste-form" class="studio-domain-form" hidden>
+            <label>Template doc name
+              <input name="name" maxlength="120" placeholder="e.g. Agency Niche Templates" required>
+            </label>
+            <label>Email templates (one section per niche)
+              <textarea name="text" rows="7" maxlength="120000" placeholder="## Dentists&#10;Subject: Quick video idea for {company} in {city}&#10;Hi {first_name},&#10;...&#10;&#10;## Law Firms&#10;Subject: Growing {company}'s inbound cases&#10;Hi {first_name},&#10;..." required></textarea>
+            </label>
+            <div class="assistant-actions assistant-edit-actions">
+              <button type="submit" id="attach-paste-submit" class="assistant-primary">Save template doc</button>
+            </div>
+          </form>
+
+          <div class="studio-attach-lib-head">
+            <strong>Attached template docs</strong>
+            <small>Active docs are automatically read whenever you run Pull &amp; build.</small>
+          </div>
+          <div id="assistant-attach-list" class="stack compact"></div>
         </div>
       </dialog>
       <div id="campaign-setup" hidden>

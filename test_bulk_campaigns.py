@@ -389,6 +389,52 @@ class BulkCampaignTest(unittest.TestCase):
         self.assertEqual(subj, "For Practice Owner at Sooner Dental in Tulsa, Oklahoma")
         self.assertIn("Hi Ava, love what you do in Dentists & Dental Practices at https://soonerdental.test (Tulsa, Oklahoma).", body)
 
+    def test_selected_prospect_ids_campaign_preview_assist_and_dispatch(self):
+        self.desk.import_csv({
+            "list_name": "Prospect Selection Test",
+            "confirm_consent": True,
+            "csv": (
+                "first_name,company,email,city,state,country,niche,email_opt_in,consent_source,consent_at\n"
+                "Alice,Tulsa Dental,alice@tulsa.test,Tulsa,Oklahoma,United States,Dentists & Dental Practices,yes,form,2025-01-01T00:00:00Z\n"
+                "Bob,Austin Legal,bob@austin.test,Austin,Texas,United States,Law Firms & Attorneys,yes,form,2025-01-01T00:00:00Z\n"
+                "Cara,Norman Smiles,cara@norman.test,Norman,Oklahoma,United States,Dentists & Dental Practices,yes,form,2025-01-01T00:00:00Z\n"
+            ),
+        })
+        with self.desk.db() as db:
+            rows = db.execute("SELECT id, name FROM prospects ORDER BY id").fetchall()
+        picked = [r["id"] for r in rows if r["name"] in ("Alice", "Cara")]
+        self.assertEqual(len(picked), 2)
+
+        preview = self.bulk.audience_preview({"prospect_ids": picked, "audience_label": "2 selected Oklahoma dentists"})
+        self.assertEqual(preview["total"], 2)
+        self.assertEqual(preview["eligible"], 2)
+        self.assertEqual(preview["label"], "2 selected Oklahoma dentists")
+        self.assertEqual({s["email"] for s in preview["samples"]}, {"alice@tulsa.test", "cara@norman.test"})
+
+        assisted = self.bulk.assist({
+            "prompt": "Build an email outreach campaign for these selected leads",
+            "prospect_ids": picked,
+            "audience_label": "2 selected Oklahoma dentists",
+        })
+        self.assertEqual(assisted["prospect_ids"], sorted(picked))
+        self.assertEqual(assisted["preview"]["eligible"], 2)
+        self.assertTrue(assisted["draft"]["subject"])
+        self.assertTrue(assisted["draft"]["body"])
+
+        data = self.prepare(
+            {"prospect_ids": picked, "audience_label": "2 selected Oklahoma dentists"},
+            subject=assisted["draft"]["subject"],
+            body=assisted["draft"]["body"],
+            request_id="selected-prospects-run",
+        )
+        run = self.bulk.schedule(data)
+        self.assertGreater(run["id"], 0)
+        for _ in range(2):
+            self.assertTrue(self.bulk.dispatch())
+            self.stamp += 1
+        self.assertFalse(self.bulk.dispatch())
+        self.assertEqual({item[0] for item in self.sender.sent}, {"alice@tulsa.test", "cara@norman.test"})
+
 
 class SesTransportTest(unittest.TestCase):
     def test_send_passes_one_recipient_configuration_set_and_unsubscribe_headers(self):

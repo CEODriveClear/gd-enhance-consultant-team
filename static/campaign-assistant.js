@@ -14,6 +14,10 @@
   const abToggle = $("#assistant-ab-toggle");
   const domainDialog = $("#domain-setup-dialog");
   const domainForm = $("#domain-setup-form");
+  const attachDialog = $("#assistant-attach-dialog");
+  const attachGdocForm = $("#attach-gdoc-form");
+  const attachFileForm = $("#attach-file-form");
+  const attachPasteForm = $("#attach-paste-form");
 
   const DEFAULT_FIELDS = [
     {token: "first_name", label: "First name", category: "contact", fallback: "there"},
@@ -35,12 +39,17 @@
   let catalog = null;
   let domains = [];
   let selectedDomainId = 0;
+  let attachments = [];
+  let templateMatch = null;
+  let activeAttachTab = "gdoc";
 
   let workspaceOpen = false;
   let activeStage = "audience"; // "audience" | "message" | "followups" | "delivery"
-  let audienceMode = "criteria"; // "criteria" | "segment"
+  let audienceMode = "criteria"; // "criteria" | "segment" | "selected"
   let segmentId = 0;
   let criteria = emptyCriteria();
+  let selectedProspectIds = [];
+  let selectedAudienceLabel = "";
   let audiencePreview = null;
   let previewIndex = 0;
   let activeVariantTab = "A";
@@ -89,6 +98,11 @@
   }
 
   function audiencePayload() {
+    if (audienceMode === "selected") {
+      return selectedProspectIds.length
+        ? {prospect_ids: [...selectedProspectIds], audience_label: selectedAudienceLabel}
+        : null;
+    }
     if (audienceMode === "segment") return segmentId ? {segment_id: segmentId} : null;
     return hasCriteria(criteria) ? {criteria: cloneCriteria(criteria)} : null;
   }
@@ -104,6 +118,286 @@
     el.textContent = text;
     el.dataset.error = String(isError);
     el.hidden = !text;
+  }
+
+  function showAttachNotice(text = "", isError = false) {
+    const el = $("#attach-dialog-notice");
+    if (!el) return;
+    el.textContent = text;
+    el.dataset.error = String(isError);
+    el.hidden = !text;
+  }
+
+  function allActiveTemplates() {
+    const list = [];
+    for (const att of attachments) {
+      if (!att.enabled) continue;
+      for (const tpl of (att.templates || [])) {
+        list.push({...tpl, attachment_id: att.id, attachment_name: att.name});
+      }
+    }
+    return list;
+  }
+
+  function applyParsedTemplate(tpl, {openStudio = false} = {}) {
+    if (!tpl) return;
+    const label = audiencePreview?.label || tpl.niche || "Outreach";
+    const draft = {
+      name: (message.elements.name.value.trim() || `${label} — ${tpl.niche}`).slice(0, 100),
+      subject: tpl.subject || "",
+      body: tpl.body || "",
+      steps: tpl.followups || [],
+    };
+    if (tpl.subject_b || tpl.body_b) {
+      draft.variant_b = {subject: tpl.subject_b || tpl.subject, body: tpl.body_b || tpl.body};
+    } else {
+      abToggle.checked = false;
+      message.elements.subject_b.value = "";
+      message.elements.body_b.value = "";
+    }
+    fillDraft(draft);
+    templateMatch = {
+      ...(templateMatch || {}),
+      matched: true,
+      fallback_created: false,
+      attachment_id: tpl.attachment_id,
+      attachment_name: tpl.attachment_name,
+      niche: tpl.niche,
+      detected_niche: tpl.niche,
+      available_templates: allActiveTemplates(),
+    };
+    renderTemplateBanner();
+    invalidateDelivery();
+    if (openStudio) setStage("message", {scroll: true});
+  }
+
+  function renderAttachmentBar() {
+    const bar = $("#assistant-attachments-bar");
+    const activeCount = attachments.filter(a => a.enabled).length;
+    for (const badge of [$("#assistant-attach-count"), $("#assistant-top-attach-count")]) {
+      if (!badge) continue;
+      badge.textContent = String(activeCount);
+      badge.hidden = activeCount === 0;
+    }
+    if (!bar) return;
+    bar.hidden = attachments.length === 0;
+    if (!attachments.length) {
+      bar.replaceChildren();
+      return;
+    }
+    bar.replaceChildren(...attachments.map(att => {
+      const chip = node("div", undefined, "studio-attach-chip" + (att.enabled ? "" : " is-off"));
+      const toggleBtn = node("button", undefined, "studio-attach-chip-toggle");
+      toggleBtn.type = "button";
+      toggleBtn.title = att.enabled
+        ? `Active for AI · ${att.detected_niches?.length ? "Niches: " + att.detected_niches.join(", ") : "Click to pause"}`
+        : "Paused · Click to include in AI Campaign Studio";
+      const kindTag = att.source_type === "google_doc" ? "GDoc" : (att.source_type === "paste" ? "Templates" : "File");
+      toggleBtn.append(
+        node("span", kindTag, "studio-attach-chip-meta"),
+        node("span", att.name, "studio-attach-chip-name"),
+      );
+      if (att.template_count > 0) {
+        toggleBtn.append(node("span", `${att.template_count} niche${att.template_count === 1 ? "" : "s"}`, "studio-attach-chip-meta"));
+      }
+      toggleBtn.addEventListener("click", () => {
+        void api(base + "/attachments/toggle", {id: att.id, enabled: !att.enabled}).then(res => {
+          attachments = res.attachments || [];
+          renderAttachmentBar();
+          renderAttachLibrary();
+          renderTemplateBanner();
+        }).catch(err => showError(err.message));
+      });
+      chip.append(toggleBtn);
+
+      if (att.source_type === "google_doc") {
+        const syncBtn = node("button", "↻", "studio-attach-chip-act");
+        syncBtn.type = "button";
+        syncBtn.title = "Re-read latest Google Doc";
+        syncBtn.setAttribute("aria-label", `Refresh ${att.name}`);
+        syncBtn.addEventListener("click", () => {
+          syncBtn.disabled = true;
+          void api(base + "/attachments/refresh", {id: att.id}).then(res => {
+            attachments = res.attachments || [];
+            renderAttachmentBar();
+            renderAttachLibrary();
+            renderTemplateBanner();
+          }).catch(err => showError(err.message)).finally(() => { syncBtn.disabled = false; });
+        });
+        chip.append(syncBtn);
+      }
+
+      const delBtn = node("button", "×", "studio-attach-chip-act");
+      delBtn.type = "button";
+      delBtn.title = "Remove attachment";
+      delBtn.setAttribute("aria-label", `Remove ${att.name}`);
+      delBtn.addEventListener("click", () => {
+        void api(base + "/attachments/delete", {id: att.id}).then(res => {
+          attachments = res.attachments || [];
+          renderAttachmentBar();
+          renderAttachLibrary();
+          renderTemplateBanner();
+        }).catch(err => showError(err.message));
+      });
+      chip.append(delBtn);
+      return chip;
+    }));
+  }
+
+  function renderTemplateBanner() {
+    const banner = $("#assistant-template-banner");
+    const titleEl = $("#assistant-tpl-banner-title");
+    const subEl = $("#assistant-tpl-banner-sub");
+    const saveBtn = $("#assistant-save-as-template");
+    const switcher = $("#assistant-tpl-switcher");
+    if (!banner) return;
+
+    const available = allActiveTemplates();
+    const hasBanner = Boolean(templateMatch?.matched || templateMatch?.fallback_created || available.length);
+    banner.hidden = !hasBanner;
+    if (!hasBanner) return;
+
+    banner.classList.toggle("is-fallback", Boolean(templateMatch?.fallback_created && !templateMatch?.matched));
+    if (templateMatch?.matched) {
+      titleEl.textContent = `Auto-populated from “${templateMatch.attachment_name}” · ${templateMatch.niche}`;
+      subEl.textContent = "Matched your leads' niche automatically. Edit freely or switch niche templates below.";
+      saveBtn.hidden = true;
+    } else if (templateMatch?.fallback_created) {
+      const targetNiche = templateMatch.detected_niche || "this niche";
+      titleEl.textContent = `No template matched “${targetNiche}” — AI created a fresh template`;
+      subEl.textContent = "Review or edit below, or save it to your template library for next time.";
+      saveBtn.hidden = false;
+    } else {
+      titleEl.textContent = `${available.length} niche template${available.length === 1 ? "" : "s"} attached`;
+      subEl.textContent = "Click any niche pill below to populate your email immediately.";
+      saveBtn.hidden = true;
+    }
+
+    switcher.hidden = available.length === 0;
+    if (available.length) {
+      const lbl = node("span", "Switch template:", "studio-tpl-switcher-lbl");
+      const pills = available.map(tpl => {
+        const isCur = Boolean(
+          templateMatch?.matched
+          && templateMatch.attachment_id === tpl.attachment_id
+          && (templateMatch.niche || "").toLowerCase() === (tpl.niche || "").toLowerCase()
+        );
+        const btn = node("button", tpl.niche, "studio-tpl-pill" + (isCur ? " is-active" : ""));
+        btn.type = "button";
+        btn.title = `Load “${tpl.niche}” from ${tpl.attachment_name}`;
+        btn.addEventListener("click", () => applyParsedTemplate(tpl));
+        return btn;
+      });
+      switcher.replaceChildren(lbl, ...pills);
+    } else {
+      switcher.replaceChildren();
+    }
+  }
+
+  function renderAttachLibrary() {
+    const list = $("#assistant-attach-list");
+    if (!list) return;
+    if (!attachments.length) {
+      list.replaceChildren(node("p", "No template docs attached yet. Paste a Google Doc link or upload a .docx / .txt file above.", "studio-muted"));
+      return;
+    }
+    list.replaceChildren(...attachments.map(att => {
+      const card = node("div", undefined, "studio-attach-card" + (att.enabled ? "" : " is-off"));
+      const top = node("div", undefined, "studio-attach-card-top");
+      const info = node("div", undefined, "studio-attach-card-info");
+      const badge = att.source_type === "google_doc" ? "Google Doc" : (att.source_type === "paste" ? "Pasted" : "File");
+      info.append(
+        node("strong", att.name),
+        node("span", badge, "studio-attach-chip-meta"),
+        node("small", `${count(att.char_count)} chars · ${att.template_count} niche template${att.template_count === 1 ? "" : "s"}`),
+      );
+      const actions = node("div", undefined, "studio-attach-card-actions");
+
+      const tog = node("button", att.enabled ? "Active" : "Paused", "studio-ghost-btn studio-btn-sm");
+      tog.type = "button";
+      tog.addEventListener("click", () => {
+        void api(base + "/attachments/toggle", {id: att.id, enabled: !att.enabled}).then(res => {
+          attachments = res.attachments || [];
+          renderAttachmentBar();
+          renderAttachLibrary();
+          renderTemplateBanner();
+        }).catch(err => showAttachNotice(err.message, true));
+      });
+      actions.append(tog);
+
+      if (att.source_type === "google_doc") {
+        const ref = node("button", "Sync doc", "studio-ghost-btn studio-btn-sm");
+        ref.type = "button";
+        ref.addEventListener("click", () => {
+          ref.disabled = true;
+          ref.textContent = "Syncing…";
+          void api(base + "/attachments/refresh", {id: att.id}).then(res => {
+            attachments = res.attachments || [];
+            renderAttachmentBar();
+            renderAttachLibrary();
+            renderTemplateBanner();
+            const n = res.attachment?.template_count || 0;
+            showAttachNotice(`Synced “${res.attachment?.name || att.name}” — ${n} niche template${n === 1 ? "" : "s"} detected.`);
+          }).catch(err => showAttachNotice(err.message, true)).finally(() => {
+            ref.disabled = false;
+            ref.textContent = "Sync doc";
+          });
+        });
+        actions.append(ref);
+      }
+
+      const del = node("button", "Remove", "studio-ghost-btn studio-btn-sm");
+      del.type = "button";
+      del.addEventListener("click", () => {
+        void api(base + "/attachments/delete", {id: att.id}).then(res => {
+          attachments = res.attachments || [];
+          renderAttachmentBar();
+          renderAttachLibrary();
+          renderTemplateBanner();
+        }).catch(err => showAttachNotice(err.message, true));
+      });
+      actions.append(del);
+
+      top.append(info, actions);
+      card.append(top);
+
+      if (att.templates?.length) {
+        const row = node("div", undefined, "studio-attach-niches");
+        for (const tpl of att.templates) {
+          const pill = node("button", tpl.niche, "studio-tpl-pill");
+          pill.type = "button";
+          pill.title = `Load “${tpl.niche}” template into Email Studio`;
+          pill.addEventListener("click", () => {
+            applyParsedTemplate({...tpl, attachment_id: att.id, attachment_name: att.name}, {openStudio: true});
+            attachDialog.close();
+          });
+          row.append(pill);
+        }
+        card.append(row);
+      } else {
+        card.append(node("small", "No structured Subject:/Body: sections detected yet — Claude will still read the full doc text automatically.", "studio-muted"));
+      }
+      return card;
+    }));
+  }
+
+  function setAttachTab(tab) {
+    activeAttachTab = tab;
+    for (const btn of $$("[data-attach-tab]")) {
+      btn.setAttribute("aria-pressed", String(btn.dataset.attachTab === tab));
+    }
+    attachGdocForm.hidden = tab !== "gdoc";
+    attachFileForm.hidden = tab !== "file";
+    attachPasteForm.hidden = tab !== "paste";
+    showAttachNotice();
+  }
+
+  function openAttachModal(tab = "gdoc") {
+    void ensureCatalog().then(() => {
+      renderAttachLibrary();
+      setAttachTab(tab);
+      if (!attachDialog.open) attachDialog.showModal();
+    });
   }
 
   function selectedDomain() {
@@ -686,13 +980,30 @@
     sync();
   }
 
+  function syncAudienceModePanels() {
+    const modeSelBtn = $("#assistant-mode-selected");
+    if (modeSelBtn) {
+      modeSelBtn.hidden = !selectedProspectIds.length;
+      if (selectedProspectIds.length) {
+        modeSelBtn.textContent = `Selected (${count(selectedProspectIds.length)})`;
+      }
+    }
+    for (const btn of $$("[data-aud-mode]")) {
+      btn.setAttribute("aria-pressed", String(btn.dataset.audMode === audienceMode));
+    }
+    const selPicker = $("#assistant-selected-picker");
+    if (selPicker) selPicker.hidden = audienceMode !== "selected";
+    const selSummary = $("#assistant-selected-summary");
+    if (selSummary && selectedProspectIds.length) {
+      selSummary.textContent = selectedAudienceLabel || `${count(selectedProspectIds.length)} selected prospects from Prospect List`;
+    }
+    $("#assistant-segment-picker").hidden = audienceMode !== "segment";
+    $("#assistant-filter-panel").hidden = audienceMode !== "criteria";
+  }
+
   function setAudienceMode(mode) {
     audienceMode = mode;
-    for (const btn of $$("[data-aud-mode]")) {
-      btn.setAttribute("aria-pressed", String(btn.dataset.audMode === mode));
-    }
-    $("#assistant-segment-picker").hidden = mode !== "segment";
-    $("#assistant-filter-panel").hidden = mode !== "criteria";
+    syncAudienceModePanels();
     onAudienceChanged(true);
   }
 
@@ -944,6 +1255,7 @@
   function updateCatalog(data) {
     catalog = data;
     domains = data.domains || [];
+    attachments = data.attachments || [];
     if (!selectedDomainId && domains.length) {
       selectedDomainId = (domains.find(d => d.is_default) || domains[0]).id;
     }
@@ -951,6 +1263,9 @@
     renderFilterChips();
     renderDomainCards();
     renderTokenBar();
+    renderAttachmentBar();
+    renderAttachLibrary();
+    renderTemplateBanner();
 
     const conn = $("#assistant-connection");
     conn.textContent = data.demo ? "Demo · Simulated sends" :
@@ -1002,14 +1317,20 @@
     clearQuote();
 
     let audienceChanged = false;
-    if (result.criteria) {
+    if (Array.isArray(result.prospect_ids) && result.prospect_ids.length) {
+      audienceMode = "selected";
+      selectedProspectIds = [...result.prospect_ids];
+      selectedAudienceLabel = result.audience_label || result.preview?.label || selectedAudienceLabel;
+      segmentId = 0;
+      syncAudienceModePanels();
+      audienceConfirmed = true;
+      audienceChanged = true;
+    } else if (result.criteria) {
       audienceMode = "criteria";
       criteria = cloneCriteria(result.criteria);
       segmentId = 0;
       populateFilterControls();
-      for (const btn of $$("[data-aud-mode]")) btn.setAttribute("aria-pressed", String(btn.dataset.audMode === "criteria"));
-      $("#assistant-segment-picker").hidden = true;
-      $("#assistant-filter-panel").hidden = false;
+      syncAudienceModePanels();
       renderFilterChips();
       audienceConfirmed = true;
       audienceChanged = true;
@@ -1020,17 +1341,13 @@
         segmentId = Number(rawId);
         criteria = emptyCriteria();
         populateFilterControls();
-        for (const btn of $$("[data-aud-mode]")) btn.setAttribute("aria-pressed", String(btn.dataset.audMode === "segment"));
-        $("#assistant-segment-picker").hidden = false;
-        $("#assistant-filter-panel").hidden = true;
+        syncAudienceModePanels();
       } else {
         audienceMode = "criteria";
         criteria = {...emptyCriteria(), list_id: Number(rawId)};
         segmentId = 0;
         populateFilterControls();
-        for (const btn of $$("[data-aud-mode]")) btn.setAttribute("aria-pressed", String(btn.dataset.audMode === "criteria"));
-        $("#assistant-segment-picker").hidden = true;
-        $("#assistant-filter-panel").hidden = false;
+        syncAudienceModePanels();
         renderFilterChips();
       }
       audienceConfirmed = true;
@@ -1041,8 +1358,11 @@
     else if (audienceChanged) refreshAudiencePreview(true);
 
     if (result.draft) fillDraft(result.draft);
+    templateMatch = result.template_match || null;
+    renderTemplateBanner();
 
     if (!hadWorkspace || audienceChanged) activeStage = "audience";
+    else if (result.template_match?.matched || result.template_match?.fallback_created) activeStage = "message";
 
     $("#assistant-last-request").textContent = `“${prompt}”`;
     $("#assistant-reply").textContent = result.question || result.summary || (
@@ -1118,9 +1438,20 @@
     if (!prompt || scheduled) return;
     void runStep("plan", async () => {
       await ensureCatalog();
-      const payload = {prompt, context: prompts.join("\n").slice(-4400)};
-      if (audienceMode === "segment" && segmentId) payload.audience = "segment:" + segmentId;
-      else if (criteria.list_id && !Object.keys(criteria.filters).length) payload.audience = "list:" + criteria.list_id;
+      const payload = {
+        prompt,
+        context: prompts.join("\n").slice(-4400),
+        attachment_ids: attachments.filter(a => a.enabled).map(a => a.id),
+      };
+      if (audienceMode === "selected" && selectedProspectIds.length) {
+        payload.prospect_ids = [...selectedProspectIds];
+        payload.audience_label = selectedAudienceLabel;
+      } else if (audienceMode === "segment" && segmentId) {
+        payload.audience = "segment:" + segmentId;
+      } else if (audienceMode === "criteria" && hasCriteria(criteria)) {
+        payload.criteria = cloneCriteria(criteria);
+        if (criteria.list_id && !Object.keys(criteria.filters).length) payload.audience = "list:" + criteria.list_id;
+      }
       if (message.elements.name.value.trim() && message.elements.subject.value.trim() && message.elements.body.value.trim()) {
         payload.draft = draftPayload();
       }
@@ -1157,6 +1488,11 @@
   for (const btn of $$("[data-aud-mode]")) {
     btn.addEventListener("click", () => setAudienceMode(btn.dataset.audMode));
   }
+  $("#assistant-selected-clear")?.addEventListener("click", () => {
+    selectedProspectIds = [];
+    selectedAudienceLabel = "";
+    setAudienceMode("criteria");
+  });
   $("#assistant-segment-select").addEventListener("change", e => {
     segmentId = Number(e.target.value || 0);
     onAudienceChanged(true);
@@ -1341,6 +1677,165 @@
     setStage("delivery", {scroll: true, autoPreview: true});
   });
 
+  // Template Docs & Google Docs Attachments
+  $("#assistant-attach-btn")?.addEventListener("click", () => openAttachModal("gdoc"));
+  $("#assistant-templates-open")?.addEventListener("click", () => openAttachModal("gdoc"));
+  $("#assistant-manage-templates-inline")?.addEventListener("click", () => openAttachModal("gdoc"));
+  for (const btn of $$("[data-attach-tab]")) {
+    btn.addEventListener("click", () => setAttachTab(btn.dataset.attachTab));
+  }
+
+  $("#attach-file-input")?.addEventListener("change", e => {
+    const file = e.target.files?.[0];
+    const lbl = $("#attach-file-chosen");
+    if (lbl) lbl.textContent = file ? `Selected: ${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB)` : "Google Docs downloaded as Word (.docx) or plain text (.txt) work immediately.";
+  });
+
+  attachGdocForm?.addEventListener("submit", async event => {
+    event.preventDefault();
+    const btn = $("#attach-gdoc-submit");
+    btn.disabled = true;
+    btn.textContent = "Reading Google Doc…";
+    showAttachNotice();
+    try {
+      const res = await api(base + "/attachments/google-doc", {
+        url: attachGdocForm.elements.url.value.trim(),
+        name: attachGdocForm.elements.name.value.trim(),
+      });
+      attachments = res.attachments || [];
+      attachGdocForm.reset();
+      renderAttachmentBar();
+      renderAttachLibrary();
+      renderTemplateBanner();
+      const att = res.attachment;
+      const niches = att?.detected_niches?.length ? ` Detected niches: ${att.detected_niches.join(", ")}.` : " Claude will read the full document text when classifying leads.";
+      showAttachNotice(`Attached “${att?.name || "Google Doc"}”.${niches}`);
+    } catch (err) {
+      showAttachNotice(err.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Read & attach Google Doc";
+    }
+  });
+
+  attachFileForm?.addEventListener("submit", async event => {
+    event.preventDefault();
+    const fileInput = $("#attach-file-input");
+    const file = fileInput?.files?.[0];
+    if (!file) {
+      showAttachNotice("Choose a .docx, .txt, .md, .html, or .pdf file first.", true);
+      return;
+    }
+    const btn = $("#attach-file-submit");
+    btn.disabled = true;
+    btn.textContent = "Uploading & parsing…";
+    showAttachNotice();
+    try {
+      const b64 = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = String(reader.result || "");
+          const idx = dataUrl.indexOf(",");
+          resolve(idx >= 0 ? dataUrl.slice(idx + 1) : dataUrl);
+        };
+        reader.onerror = () => reject(new Error("Could not read that file."));
+        reader.readAsDataURL(file);
+      });
+      const res = await api(base + "/attachments/upload", {
+        source_type: "file",
+        name: file.name,
+        mime_type: file.type || "application/octet-stream",
+        content_base64: b64,
+      });
+      attachments = res.attachments || [];
+      attachFileForm.reset();
+      const lbl = $("#attach-file-chosen");
+      if (lbl) lbl.textContent = "Google Docs downloaded as Word (.docx) or plain text (.txt) work immediately.";
+      renderAttachmentBar();
+      renderAttachLibrary();
+      renderTemplateBanner();
+      const att = res.attachment;
+      const niches = att?.detected_niches?.length ? ` Detected niches: ${att.detected_niches.join(", ")}.` : " Claude will read the full document text when classifying leads.";
+      showAttachNotice(`Attached “${att?.name || file.name}”.${niches}`);
+    } catch (err) {
+      showAttachNotice(err.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Upload & parse templates";
+    }
+  });
+
+  attachPasteForm?.addEventListener("submit", async event => {
+    event.preventDefault();
+    const btn = $("#attach-paste-submit");
+    btn.disabled = true;
+    btn.textContent = "Saving…";
+    showAttachNotice();
+    try {
+      const res = await api(base + "/attachments/upload", {
+        source_type: "paste",
+        name: attachPasteForm.elements.name.value.trim(),
+        text: attachPasteForm.elements.text.value,
+      });
+      attachments = res.attachments || [];
+      attachPasteForm.reset();
+      renderAttachmentBar();
+      renderAttachLibrary();
+      renderTemplateBanner();
+      const att = res.attachment;
+      const niches = att?.detected_niches?.length ? ` Detected niches: ${att.detected_niches.join(", ")}.` : "";
+      showAttachNotice(`Saved “${att?.name || "Template doc"}”.${niches}`);
+    } catch (err) {
+      showAttachNotice(err.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Save template doc";
+    }
+  });
+
+  $("#assistant-save-as-template")?.addEventListener("click", async () => {
+    const subj = message.elements.subject.value.trim();
+    const body = message.elements.body.value.trim();
+    if (!subj || !body) {
+      showError("Add a subject and body before saving to your template library.");
+      return;
+    }
+    const defaultNiche = templateMatch?.detected_niche || audiencePreview?.label || "Custom Niche";
+    const nicheName = window.prompt("Save this email as a reusable niche template under what niche name?", defaultNiche);
+    if (!nicheName || !nicheName.trim()) return;
+    const cleanNiche = nicheName.trim();
+    const parts = [`## ${cleanNiche}`, `Subject: ${subj}`, body];
+    if (abToggle.checked && (message.elements.subject_b.value.trim() || message.elements.body_b.value.trim())) {
+      parts.push("", "Variant B", `Subject: ${message.elements.subject_b.value.trim() || subj}`, message.elements.body_b.value.trim() || body);
+    }
+    [...steps.children].forEach((item, idx) => {
+      const fSub = $("[data-step-subject]", item).value.trim();
+      const fBody = $("[data-step-body]", item).value.trim();
+      if (fBody) parts.push("", `Follow-up ${idx + 1}`, `Subject: ${fSub || "Re: " + subj}`, fBody);
+    });
+    try {
+      const res = await api(base + "/attachments/upload", {
+        source_type: "paste",
+        name: `${cleanNiche} Template`,
+        text: parts.join("\n"),
+      });
+      attachments = res.attachments || [];
+      templateMatch = {
+        ...(templateMatch || {}),
+        matched: true,
+        fallback_created: false,
+        attachment_id: res.attachment?.id,
+        attachment_name: res.attachment?.name || `${cleanNiche} Template`,
+        niche: cleanNiche,
+      };
+      renderAttachmentBar();
+      renderAttachLibrary();
+      renderTemplateBanner();
+    } catch (err) {
+      showError(err.message);
+    }
+  });
+
   // Domain Setup & Launch
   $("#assistant-domains-open").addEventListener("click", openDomainModal);
   $("#assistant-add-domain-inline").addEventListener("click", openDomainModal);
@@ -1428,6 +1923,8 @@
     audienceMode = "criteria";
     segmentId = 0;
     criteria = emptyCriteria();
+    selectedProspectIds = [];
+    selectedAudienceLabel = "";
     audiencePreview = null;
     aiFieldSuggestion = null;
     audienceConfirmed = messageConfirmed = followupsConfirmed = false;
@@ -1438,6 +1935,7 @@
     steps.replaceChildren();
     clearQuote();
     populateFilterControls();
+    syncAudienceModePanels();
     renderFilterChips();
     renderAiFieldSuggestion();
     renderTokenBar();
@@ -1448,24 +1946,113 @@
     request.focus();
   });
 
+  async function applyProspectHandoff(detail) {
+    if (!detail) return;
+    window.__gdPendingStudioAudience = null;
+    scheduled = requestId = null;
+    prompts.length = 0;
+    clearQuote();
+    showError();
+    await ensureCatalog(true);
+    workspaceOpen = true;
+    audienceConfirmed = true;
+    messageConfirmed = false;
+    followupsConfirmed = false;
+    aiFieldSuggestion = null;
+    templateMatch = null;
+    abToggle.checked = false;
+    activeVariantTab = previewVariant = "A";
+    message.reset();
+    steps.replaceChildren();
+
+    const label = detail.label || `${count(detail.total || 0)} selected prospects`;
+    if (detail.mode === "prospect_ids" && Array.isArray(detail.prospectIds) && detail.prospectIds.length) {
+      audienceMode = "selected";
+      selectedProspectIds = [...detail.prospectIds];
+      selectedAudienceLabel = label;
+      segmentId = 0;
+      criteria = emptyCriteria();
+    } else if (detail.mode === "criteria" && detail.criteria) {
+      audienceMode = "criteria";
+      selectedProspectIds = [];
+      selectedAudienceLabel = "";
+      segmentId = 0;
+      criteria = cloneCriteria(detail.criteria);
+      populateFilterControls();
+      renderFilterChips();
+    } else {
+      return;
+    }
+
+    activeStage = "audience";
+    syncAudienceModePanels();
+    sync();
+
+    if (detail.autoDraft && aiReady()) {
+      const autoPrompt = `Build an email outreach campaign for these ${label} from my prospect list.`;
+      void runStep("plan", async () => {
+        const payload = {
+          prompt: autoPrompt,
+          context: "",
+          attachment_ids: attachments.filter(a => a.enabled).map(a => a.id),
+        };
+        if (audienceMode === "selected") {
+          payload.prospect_ids = [...selectedProspectIds];
+          payload.audience_label = selectedAudienceLabel;
+        } else if (hasCriteria(criteria)) {
+          payload.criteria = cloneCriteria(criteria);
+          payload.audience_label = label;
+        }
+        const result = await api(endpoint, payload);
+        applyPlan(result, autoPrompt);
+      });
+    } else {
+      onAudienceChanged(true);
+    }
+  }
+
+  function consumePendingHandoff() {
+    if (location.hash === "#campaigns/assistant" && window.__gdPendingStudioAudience) {
+      const pending = window.__gdPendingStudioAudience;
+      window.__gdPendingStudioAudience = null;
+      void applyProspectHandoff(pending);
+    }
+  }
+
   renderTokenBar();
+  syncAudienceModePanels();
   sync();
-  if (location.hash === "#campaigns/assistant") void ensureCatalog(true);
+  if (location.hash === "#campaigns/assistant") {
+    void ensureCatalog(true);
+    consumePendingHandoff();
+  }
   window.addEventListener("hashchange", () => {
-    if (location.hash === "#campaigns/assistant") void ensureCatalog(true);
+    if (location.hash === "#campaigns/assistant") {
+      void ensureCatalog(true);
+      consumePendingHandoff();
+    }
   });
-  document.addEventListener("gd:navigate", event => loadCatalog(event.detail));
+  document.addEventListener("gd:navigate", event => {
+    loadCatalog(event.detail);
+    consumePendingHandoff();
+  });
   document.addEventListener("gd:segments-updated", () => loadCatalog("campaigns"));
+  document.addEventListener("gd:studio-prospects", () => {
+    consumePendingHandoff();
+  });
   document.addEventListener("gd:studio-region", async event => {
     const d = event.detail || {};
     await ensureCatalog();
     workspaceOpen = true;
     audienceMode = "criteria";
+    selectedProspectIds = [];
+    selectedAudienceLabel = "";
     criteria = emptyCriteria();
     if (d.region) criteria.filters.region = [d.region];
     if (d.city) criteria.q = d.city;
     activeStage = "audience";
     populateFilterControls();
+    syncAudienceModePanels();
     renderFilterChips();
     sync();
     onAudienceChanged(true);

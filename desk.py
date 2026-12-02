@@ -1662,67 +1662,94 @@ class Desk:
         return self.prospect(pid)
 
     def delete_prospects(self, ids):
-        clean_ids = sorted({int(x) for x in (ids or []) if isinstance(x, int) and x > 0})[:500]
+        clean_ids = sorted({int(x) for x in (ids or []) if type(x) is int and x > 0})[:10000]
         if not clean_ids:
             raise Invalid("Choose at least one prospect to delete.")
-        placeholders_sql = ",".join("?" for _ in clean_ids)
+        deleted = 0
         with self.db(True) as db:
-            db.execute(f"DELETE FROM tasks WHERE prospect_id IN ({placeholders_sql})", clean_ids)
-            db.execute(f"DELETE FROM prospect_events WHERE prospect_id IN ({placeholders_sql})", clean_ids)
-            db.execute(f"DELETE FROM prospect_lists WHERE prospect_id IN ({placeholders_sql})", clean_ids)
-            db.execute(f"DELETE FROM prospect_channels WHERE prospect_id IN ({placeholders_sql})", clean_ids)
-            db.execute(f"DELETE FROM prospect_profiles WHERE prospect_id IN ({placeholders_sql})", clean_ids)
-            db.execute(f"DELETE FROM prospect_business_keys WHERE prospect_id IN ({placeholders_sql})", clean_ids)
-            db.execute(f"DELETE FROM leadfinder_owned WHERE prospect_id IN ({placeholders_sql})", clean_ids)
-            deleted = db.execute(f"DELETE FROM prospects WHERE id IN ({placeholders_sql})", clean_ids).rowcount
+            for start in range(0, len(clean_ids), 500):
+                batch = clean_ids[start:start + 500]
+                placeholders_sql = ",".join("?" for _ in batch)
+                db.execute(f"DELETE FROM tasks WHERE prospect_id IN ({placeholders_sql})", batch)
+                db.execute(f"DELETE FROM prospect_events WHERE prospect_id IN ({placeholders_sql})", batch)
+                db.execute(f"DELETE FROM prospect_lists WHERE prospect_id IN ({placeholders_sql})", batch)
+                db.execute(f"DELETE FROM prospect_channels WHERE prospect_id IN ({placeholders_sql})", batch)
+                db.execute(f"DELETE FROM prospect_profiles WHERE prospect_id IN ({placeholders_sql})", batch)
+                db.execute(f"DELETE FROM prospect_business_keys WHERE prospect_id IN ({placeholders_sql})", batch)
+                db.execute(f"DELETE FROM leadfinder_owned WHERE prospect_id IN ({placeholders_sql})", batch)
+                deleted += db.execute(f"DELETE FROM prospects WHERE id IN ({placeholders_sql})", batch).rowcount
         self.bump_event("prospect")
         return {"deleted": deleted}
 
     def bulk_prospect_action(self, data):
+        action = field(data, "action", 30)
         ids = data.get("ids")
-        if not isinstance(ids, list) or not ids:
-            raise Invalid("Select at least one prospect.")
-        clean_ids = sorted({int(x) for x in ids if type(x) is int and x > 0})[:500]
+        if data.get("criteria") is not None and not ids:
+            criteria = self.prospect_criteria(data["criteria"])
+            active = bool(criteria["list_id"] or criteria["q"] or criteria["stage"] or criteria["called"] or criteria["filters"])
+            if not active:
+                raise Invalid("Apply a filter or choose a list before running a bulk action on all matching prospects.")
+            with self.db() as db:
+                clauses, params = prospects.criteria_scope(criteria, include_stage=True)
+                filter_where, filter_params = segments.predicates(criteria["filters"])
+                all_clauses = clauses + filter_where
+                all_params = params + filter_params
+                where_sql = (" WHERE " + " AND ".join(all_clauses)) if all_clauses else ""
+                rows = db.execute(
+                    f"SELECT p.id {segments.PROSPECT_SOURCE}{where_sql} ORDER BY p.id LIMIT 10000",
+                    all_params,
+                ).fetchall()
+                clean_ids = [int(r["id"]) for r in rows]
+        else:
+            if not isinstance(ids, list) or not ids:
+                raise Invalid("Select at least one prospect.")
+            clean_ids = sorted({int(x) for x in ids if type(x) is int and x > 0})[:5000]
         if not clean_ids:
             raise Invalid("Select valid prospects.")
-        action = field(data, "action", 30)
         if action == "delete":
             return self.delete_prospects(clean_ids)
-        placeholders_sql = ",".join("?" for _ in clean_ids)
         stamp = now()
         with self.db(True) as db:
             if action == "set_stage":
                 stage = field(data, "stage", 20, False)
                 if stage and stage not in prospects.STAGES:
                     raise Invalid("Choose a valid pipeline stage.")
-                db.execute(f"UPDATE prospects SET stage=? WHERE id IN ({placeholders_sql})", [stage or None, *clean_ids])
-                db.executemany(
-                    "INSERT INTO prospect_events(prospect_id,kind,value,created) VALUES (?,'stage',?,?)",
-                    [(pid, stage or "auto", stamp) for pid in clean_ids],
-                )
+                for start in range(0, len(clean_ids), 500):
+                    batch = clean_ids[start:start + 500]
+                    placeholders_sql = ",".join("?" for _ in batch)
+                    db.execute(f"UPDATE prospects SET stage=? WHERE id IN ({placeholders_sql})", [stage or None, *batch])
+                    db.executemany(
+                        "INSERT INTO prospect_events(prospect_id,kind,value,created) VALUES (?,'stage',?,?)",
+                        [(pid, stage or "auto", stamp) for pid in batch],
+                    )
+                self.bump_event("prospect")
                 return {"updated": len(clean_ids), "action": action}
             if action == "set_owner":
                 owner = field(data, "owner", 100, False)
-                for pid in clean_ids:
-                    db.execute(
-                        """INSERT INTO prospect_profiles(prospect_id, owner) VALUES (?,?)
-                           ON CONFLICT(prospect_id) DO UPDATE SET owner=excluded.owner""",
-                        (pid, owner),
-                    )
+                db.executemany(
+                    """INSERT INTO prospect_profiles(prospect_id, owner) VALUES (?,?)
+                       ON CONFLICT(prospect_id) DO UPDATE SET owner=excluded.owner""",
+                    [(pid, owner) for pid in clean_ids],
+                )
+                self.bump_event("prospect")
                 return {"updated": len(clean_ids), "action": action}
             if action == "add_to_list":
                 list_id = number(data, "list_id")
                 if not db.execute("SELECT 1 FROM lists WHERE id=?", (list_id,)).fetchone():
                     raise Invalid("Choose an existing customer list.")
-                db.executemany(
-                    "INSERT OR IGNORE INTO prospect_lists(prospect_id, list_id) VALUES (?,?)",
-                    [(pid, list_id) for pid in clean_ids],
-                )
-                db.execute(
-                    f"""INSERT OR IGNORE INTO list_members(list_id, contact_id)
-                        SELECT ?, contact_id FROM prospect_channels WHERE prospect_id IN ({placeholders_sql})""",
-                    [list_id, *clean_ids],
-                )
+                for start in range(0, len(clean_ids), 500):
+                    batch = clean_ids[start:start + 500]
+                    placeholders_sql = ",".join("?" for _ in batch)
+                    db.executemany(
+                        "INSERT OR IGNORE INTO prospect_lists(prospect_id, list_id) VALUES (?,?)",
+                        [(pid, list_id) for pid in batch],
+                    )
+                    db.execute(
+                        f"""INSERT OR IGNORE INTO list_members(list_id, contact_id)
+                            SELECT ?, contact_id FROM prospect_channels WHERE prospect_id IN ({placeholders_sql})""",
+                        [list_id, *batch],
+                    )
+                self.bump_event("prospect")
                 return {"updated": len(clean_ids), "action": action}
         raise Invalid("Choose a valid bulk action.")
 

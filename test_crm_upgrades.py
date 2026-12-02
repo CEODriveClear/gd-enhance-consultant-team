@@ -334,6 +334,34 @@ class CRMUpgradesTest(unittest.TestCase):
         self.assertIn("contacts_lead_status", plan)
         self.assertNotIn("SCAN contacts", plan)
 
+    def test_bulk_prospect_action_supports_filtered_criteria_select_all(self):
+        self.desk.import_csv({
+            "list_name": "Bulk Filter Test",
+            "confirm_consent": True,
+            "csv": (
+                "first_name,company,email,city,state,country,niche,email_opt_in,consent_source,consent_at\n"
+                "One,Okla Co,one@ok.test,Tulsa,Oklahoma,United States,Dentists & Dental Practices,yes,form,2025-01-01T00:00:00Z\n"
+                "Two,Okla Co 2,two@ok.test,Norman,Oklahoma,United States,Dentists & Dental Practices,yes,form,2025-01-01T00:00:00Z\n"
+                "Three,Texas Co,three@tx.test,Austin,Texas,United States,Law Firms & Attorneys,yes,form,2025-01-01T00:00:00Z\n"
+            ),
+        })
+        # Reject unfiltered criteria for safety
+        with self.assertRaises(Invalid):
+            self.desk.bulk_prospect_action({"criteria": {}, "action": "set_stage", "stage": "qualified"})
+
+        # Filtered criteria updates ONLY the 2 Oklahoma prospects
+        res = self.desk.bulk_prospect_action({
+            "criteria": {"filters": {"region": ["US-OK"]}},
+            "action": "set_stage",
+            "stage": "qualified",
+        })
+        self.assertEqual(res["updated"], 2)
+        with self.desk.db() as db:
+            rows = {r["name"]: r["stage"] for r in db.execute("SELECT name, stage FROM prospects").fetchall()}
+        self.assertEqual(rows["One"], "qualified")
+        self.assertEqual(rows["Two"], "qualified")
+        self.assertNotEqual(rows["Three"], "qualified")
+
 
 if __name__ == "__main__":
     unittest.main()

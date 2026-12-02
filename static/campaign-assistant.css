@@ -168,7 +168,8 @@
 }
 
 #campaign-assistant .studio-ghost-btn,
-#domain-setup-dialog .studio-ghost-btn {
+#domain-setup-dialog .studio-ghost-btn,
+#assistant-attach-dialog .studio-ghost-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -187,7 +188,8 @@
   transition: border-color .18s var(--studio-ease), background-color .18s, box-shadow .18s, transform .15s;
 }
 #campaign-assistant .studio-ghost-btn:hover:not(:disabled),
-#domain-setup-dialog .studio-ghost-btn:hover:not(:disabled) {
+#domain-setup-dialog .studio-ghost-btn:hover:not(:disabled),
+#assistant-attach-dialog .studio-ghost-btn:hover:not(:disabled) {
   border-color: rgba(207, 182, 255, 0.46);
   background: rgba(29, 25, 49, 0.96);
   box-shadow: 0 0 18px rgba(168, 85, 247, 0.22), inset 0 1px rgba(255, 255, 255, 0.14);
@@ -222,7 +224,8 @@
 #campaign-assistant .studio-ai-btn:disabled { opacity: .48; cursor: default; }
 
 #campaign-assistant button.assistant-primary,
-#domain-setup-dialog button.assistant-primary {
+#domain-setup-dialog button.assistant-primary,
+#assistant-attach-dialog button.assistant-primary {
   position: relative;
   display: inline-flex;
   justify-content: center;
@@ -245,13 +248,15 @@
   transition: filter .16s, transform .16s var(--studio-ease), box-shadow .2s;
 }
 #campaign-assistant button.assistant-primary:not(:disabled):hover,
-#domain-setup-dialog button.assistant-primary:not(:disabled):hover {
+#domain-setup-dialog button.assistant-primary:not(:disabled):hover,
+#assistant-attach-dialog button.assistant-primary:not(:disabled):hover {
   filter: brightness(1.1);
   transform: translateY(-1px);
   box-shadow: 0 0 34px rgba(217, 70, 239, 0.56), inset 0 1px rgba(255, 255, 255, 0.45);
 }
 #campaign-assistant button.assistant-primary:disabled,
-#domain-setup-dialog button.assistant-primary:disabled {
+#domain-setup-dialog button.assistant-primary:disabled,
+#assistant-attach-dialog button.assistant-primary:disabled {
   opacity: .48;
   cursor: default;
   box-shadow: none;
@@ -736,6 +741,21 @@
 .studio-filter-chip button:hover { color: #fff; }
 .studio-chip-clear { border: 0; background: transparent; color: var(--studio-muted); font-size: .76rem; text-decoration: underline; cursor: pointer; padding: 4px 6px; }
 
+.studio-selected-picker {
+  margin-top: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(196, 168, 255, 0.32);
+  background: linear-gradient(135deg, rgba(124, 58, 237, 0.16), rgba(16, 14, 28, 0.9));
+}
+.studio-selected-copy { display: grid; gap: 3px; min-width: 0; }
+.studio-selected-copy strong { color: #f8f7ff; font-size: .92rem; }
+.studio-selected-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .studio-filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
 .studio-filter-grid label, .studio-segment-picker label, .assistant-draft label {
   display: grid;
@@ -1175,11 +1195,265 @@
   background: radial-gradient(ellipse at 90% 10%, rgba(94, 234, 212, 0.16), transparent 55%), rgba(12, 18, 26, 0.94);
 }
 
+/* Template Docs & Google Docs Attachments */
+.assistant-composer-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.studio-count-pill {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(168, 85, 247, 0.34);
+  border: 1px solid rgba(216, 180, 254, 0.45);
+  color: #f5ecff;
+  font-size: .7rem;
+  font-weight: 700;
+}
+#campaign-assistant .studio-attach-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 31px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(207, 182, 255, 0.34);
+  background: rgba(124, 58, 237, 0.18);
+  color: #efe7ff;
+  font-size: .78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color .16s, background-color .16s, box-shadow .16s;
+}
+#campaign-assistant .studio-attach-trigger:hover {
+  border-color: rgba(232, 121, 249, 0.62);
+  background: rgba(147, 51, 234, 0.3);
+  box-shadow: 0 0 18px rgba(168, 85, 247, 0.25);
+}
+.studio-attach-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.055);
+  background: rgba(13, 11, 23, 0.62);
+}
+.studio-attach-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 8px 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(168, 85, 247, 0.42);
+  background: rgba(124, 58, 237, 0.16);
+  color: #f3ecff;
+  font-size: .76rem;
+}
+.studio-attach-chip.is-off {
+  opacity: .52;
+  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(24, 21, 38, 0.72);
+}
+.studio-attach-chip-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  max-width: 240px;
+}
+.studio-attach-chip-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.studio-attach-chip-meta {
+  font-size: .69rem;
+  color: #c4b5fd;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(147, 51, 234, 0.22);
+  white-space: nowrap;
+}
+.studio-attach-chip-act {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: #c8bfe2;
+  font-size: .82rem;
+  cursor: pointer;
+}
+.studio-attach-chip-act:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+
+/* Template Match Banner in Email Studio (Step 02) */
+.studio-tpl-banner {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(94, 234, 212, 0.36);
+  background: linear-gradient(125deg, rgba(16, 185, 129, 0.12), rgba(20, 18, 36, 0.92));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.studio-tpl-banner.is-fallback {
+  border-color: rgba(216, 180, 254, 0.36);
+  background: linear-gradient(125deg, rgba(147, 51, 234, 0.14), rgba(20, 18, 36, 0.92));
+}
+.studio-tpl-banner-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.studio-tpl-banner-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  font-size: .83rem;
+}
+.studio-tpl-banner-copy strong { color: #f6f2ff; }
+.studio-tpl-banner-copy small { color: var(--studio-muted); font-size: .78rem; }
+.studio-tpl-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.studio-tpl-switcher-lbl {
+  font-size: .72rem;
+  color: var(--studio-muted);
+  margin-right: 2px;
+}
+#campaign-assistant .studio-tpl-pill,
+#assistant-attach-dialog .studio-tpl-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(18, 16, 32, 0.88);
+  color: #e6defc;
+  font-size: .74rem;
+  font-weight: 560;
+  cursor: pointer;
+  transition: border-color .15s, background-color .15s;
+}
+#campaign-assistant .studio-tpl-pill:hover,
+#assistant-attach-dialog .studio-tpl-pill:hover {
+  border-color: rgba(216, 180, 254, 0.56);
+  background: rgba(124, 58, 237, 0.24);
+}
+#campaign-assistant .studio-tpl-pill.is-active {
+  border-color: rgba(94, 234, 212, 0.65);
+  background: rgba(16, 185, 129, 0.2);
+  color: #ccfbf1;
+}
+
+/* Attach Dialog */
+.studio-attach-dialog { max-width: min(740px, calc(100vw - 32px)); }
+.studio-attach-grid {
+  display: grid;
+  grid-template-columns: 1.6fr 1fr;
+  gap: 10px;
+}
+.studio-attach-hint {
+  margin: 0;
+  font-size: .78rem;
+  color: var(--studio-muted);
+  line-height: 1.45;
+}
+.studio-file-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 22px 16px;
+  border-radius: 14px;
+  border: 1.5px dashed rgba(207, 182, 255, 0.36);
+  background: rgba(124, 58, 237, 0.08);
+  text-align: center;
+  cursor: pointer;
+}
+.studio-file-drop:hover {
+  border-color: rgba(232, 121, 249, 0.6);
+  background: rgba(124, 58, 237, 0.14);
+}
+.studio-file-drop input[type="file"] { font-size: .8rem; max-width: 100%; }
+.studio-file-drop small { color: var(--studio-muted); font-size: .76rem; }
+.studio-attach-lib-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.studio-attach-lib-head small { color: var(--studio-muted); font-size: .76rem; }
+.studio-attach-card {
+  padding: 12px 14px;
+  border-radius: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(15, 13, 27, 0.9);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.studio-attach-card.is-off { opacity: .6; }
+.studio-attach-card-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.studio-attach-card-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.studio-attach-card-info strong { color: #fff; font-size: .88rem; }
+.studio-attach-card-info small { color: var(--studio-muted); font-size: .75rem; }
+.studio-attach-card-actions { display: flex; align-items: center; gap: 6px; }
+.studio-attach-niches { display: flex; flex-wrap: wrap; gap: 6px; }
+
 #campaign-assistant button:focus-visible,
 #campaign-assistant a:focus-visible,
-#domain-setup-dialog button:focus-visible {
+#domain-setup-dialog button:focus-visible,
+#assistant-attach-dialog button:focus-visible {
   outline: 2px solid var(--studio-mint);
   outline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+  .studio-attach-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 1080px) {
