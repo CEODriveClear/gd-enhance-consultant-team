@@ -251,6 +251,44 @@ def classify_pending_contacts(desk, limit=5):
     return True
 
 
+def _cloudtalk_request(method, path, key_id, key_secret, payload=None):
+    url = "https://my.cloudtalk.io/api" + path
+    headers = {
+        "Authorization": basic(key_id, key_secret),
+        "Accept": "application/json",
+    }
+    data = None
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(payload).encode("utf-8")
+    request = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(request, timeout=18) as resp:
+            return json.load(resp)
+    except urllib.error.HTTPError as exc:
+        detail = ""
+        try:
+            body = json.loads(exc.read().decode("utf-8", errors="replace"))
+            rd = body.get("responseData") if isinstance(body, dict) else None
+            detail = (rd.get("message") if isinstance(rd, dict) else "") or (body.get("message") if isinstance(body, dict) else "")
+        except Exception:
+            pass
+        raise ProviderError(detail or f"CloudTalk returned HTTP {exc.code}") from exc
+    except (OSError, ValueError) as exc:
+        raise ProviderError("Could not reach CloudTalk right now. Try again shortly.") from exc
+
+
+def _parse_iso_ts(raw):
+    if not raw:
+        return int(time.time())
+    try:
+        from datetime import datetime
+        dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+        return int(dt.timestamp())
+    except Exception:
+        return int(time.time())
+
+
 def _twilio_get(url, sid, token):
     request = urllib.request.Request(url, headers={"Authorization": basic(sid, token)})
     try:
@@ -292,33 +330,51 @@ class VoiceManager:
         except Exception:
             row = None
         s = self.s
-        if row and row["enabled"] and row["account_sid"] and row["auth_token"]:
-            creds = {
-                "source": "workspace",
-                "account_sid": row["account_sid"].strip(),
-                "auth_token": row["auth_token"].strip(),
-                "from_number": row["from_number"].strip(),
-                "agent_phone": row["agent_phone"].strip(),
-                "record_calls": bool(row["record_calls"]),
-                "enabled": True,
-            }
+        provider = (row["provider"].strip().lower() if row and row["provider"] else "cloudtalk")
+        ct_key_id = (row["ct_key_id"].strip() if row and row["ct_key_id"] else "")
+        ct_key_secret = (row["ct_key_secret"].strip() if row and row["ct_key_secret"] else "")
+        ct_agent_id = (row["ct_agent_id"].strip() if row and row["ct_agent_id"] else "")
+        ct_agent_name = (row["ct_agent_name"].strip() if row and row["ct_agent_name"] else "")
+        sid = (row["account_sid"].strip() if row and row["account_sid"] else "") or s.twilio_sid
+        token = (row["auth_token"].strip() if row and row["auth_token"] else "") or s.twilio_token
+        from_num = (row["from_number"].strip() if row and row["from_number"] else "") or getattr(s, "twilio_voice_number", "")
+        agent_phone = (row["agent_phone"].strip() if row and row["agent_phone"] else "") or getattr(s, "agent_phone", "") or "+19187798971"
+
+        ct_connected = bool(ct_key_id and ct_key_secret)
+        tw_connected = bool(re.fullmatch(r"AC[0-9a-fA-F]{32}", sid or "") and token)
+        if ct_connected and provider == "cloudtalk":
+            active_provider = "cloudtalk"
+        elif tw_connected and provider == "twilio":
+            active_provider = "twilio"
+        elif ct_connected:
+            active_provider = "cloudtalk"
+        elif tw_connected:
+            active_provider = "twilio"
         else:
-            sid = (row["account_sid"].strip() if row and row["account_sid"] else "") or s.twilio_sid
-            token = (row["auth_token"].strip() if row and row["auth_token"] else "") or s.twilio_token
-            from_num = (row["from_number"].strip() if row and row["from_number"] else "") or getattr(s, "twilio_voice_number", "")
-            agent_phone = (row["agent_phone"].strip() if row and row["agent_phone"] else "") or getattr(s, "agent_phone", "") or "+19187798971"
-            creds = {
-                "source": "env" if (sid and token) else "none",
-                "account_sid": sid,
-                "auth_token": token,
-                "from_number": from_num,
-                "agent_phone": agent_phone,
-                "record_calls": bool(row["record_calls"]) if row else False,
-                "enabled": bool(re.fullmatch(r"AC[0-9a-fA-F]{32}", sid or "") and token),
-            }
+            active_provider = "cloudtalk"
+
+        creds = {
+            "provider": active_provider,
+            "source": "workspace" if (row and row["enabled"]) else ("env" if tw_connected else "none"),
+            "ct_key_id": ct_key_id,
+            "ct_key_secret": ct_key_secret,
+            "ct_agent_id": ct_agent_id,
+            "ct_agent_name": ct_agent_name,
+            "ct_connected": ct_connected,
+            "account_sid": sid,
+            "auth_token": token,
+            "from_number": from_num,
+            "agent_phone": agent_phone,
+            "record_calls": bool(row["record_calls"]) if row else False,
+            "enabled": tw_connected,
+        }
         with self._lock:
             self._cache = dict(creds)
         return creds
+
+    @property
+    def cloudtalk_connected(self):
+        return self._creds()["ct_connected"]
 
     @property
     def twilio_connected(self):
@@ -327,6 +383,8 @@ class VoiceManager:
     @property
     def ready_to_dial(self):
         c = self._creds()
+        if c["provider"] == "cloudtalk":
+            return bool(c["ct_connected"] and c["ct_agent_id"])
         return bool(c["enabled"] and c["from_number"] and c["agent_phone"])
 
     def status(self):
@@ -337,9 +395,17 @@ class VoiceManager:
                 count = db.execute("SELECT COUNT(*) FROM calls").fetchone()[0]
         except Exception:
             pass
+        ct_ready = bool(c["ct_connected"] and c["ct_agent_id"])
+        tw_ready = bool(c["enabled"] and c["from_number"] and c["agent_phone"])
         return {
+            "provider": c["provider"],
+            "cloudtalk_connected": c["ct_connected"],
+            "cloudtalk_ready": ct_ready,
+            "cloudtalk_agent_id": c["ct_agent_id"],
+            "cloudtalk_agent_name": c["ct_agent_name"],
+            "cloudtalk_key_hint": (c["ct_key_id"][:4] + "…" + c["ct_key_id"][-4:]) if len(c["ct_key_id"]) >= 8 else "",
             "twilio_connected": c["enabled"],
-            "ready_to_dial": bool(c["enabled"] and c["from_number"] and c["agent_phone"]),
+            "ready_to_dial": ct_ready if c["provider"] == "cloudtalk" else tw_ready,
             "source": c["source"],
             "account_sid_hint": (c["account_sid"][:6] + "…" + c["account_sid"][-4:]) if len(c["account_sid"]) >= 12 else "",
             "has_auth_token": bool(c["auth_token"]),
@@ -349,6 +415,135 @@ class VoiceManager:
             "total_calls": count,
             "demo": not self.s.live,
         }
+
+    def list_cloudtalk_agents(self, invalid_cls, creds=None):
+        c = creds or self._creds()
+        if not self.s.live:
+            return [{"id": "101", "name": "Mark Saffa (Demo)", "email": "mark@gdenhance.agency", "phone_number": "+19187798971", "status": "online"}]
+        if not (c.get("ct_key_id") and c.get("ct_key_secret")):
+            raise invalid_cls("Enter your CloudTalk Access Key ID and Access Key Secret first.")
+        data = _cloudtalk_request("GET", "/agents/index.json?limit=50", c["ct_key_id"], c["ct_key_secret"])
+        items = (data.get("responseData") or {}).get("data") or []
+        agents = []
+        for entry in items:
+            agent = entry.get("Agent", entry) if isinstance(entry, dict) else {}
+            if not isinstance(agent, dict) or not agent.get("id"):
+                continue
+            full_name = (
+                agent.get("name")
+                or f"{agent.get('firstname', '')} {agent.get('lastname', '')}".strip()
+                or agent.get("email")
+                or f"Agent {agent['id']}"
+            )
+            agents.append({
+                "id": str(agent["id"]),
+                "name": full_name,
+                "email": str(agent.get("email") or ""),
+                "phone_number": str(agent.get("phone_number") or agent.get("associated_number") or ""),
+                "status": str(agent.get("availability_status") or agent.get("status") or ""),
+            })
+        return agents
+
+    def save_cloudtalk_config(self, data, field_validator, invalid_cls):
+        existing = self._creds()
+        key_id = field_validator({"ct_key_id": existing["ct_key_id"], **data}, "ct_key_id", 120, False).strip()
+        raw_secret = data.get("ct_key_secret")
+        key_secret = raw_secret.strip() if isinstance(raw_secret, str) and raw_secret.strip() else existing["ct_key_secret"]
+        wanted_agent = field_validator({"ct_agent_id": existing["ct_agent_id"], **data}, "ct_agent_id", 40, False).strip()
+        if not key_id or not key_secret:
+            raise invalid_cls("Enter both your CloudTalk Access Key ID and Access Key Secret.")
+
+        agents = self.list_cloudtalk_agents(invalid_cls, {"ct_key_id": key_id, "ct_key_secret": key_secret})
+        selected = None
+        if wanted_agent:
+            selected = next((a for a in agents if a["id"] == wanted_agent), None)
+        if not selected and agents:
+            selected = agents[0]
+        agent_id = selected["id"] if selected else wanted_agent
+        agent_name = selected["name"] if selected else ""
+        from_num = (selected.get("phone_number") if selected else "") or existing["from_number"]
+
+        stamp = int(time.time())
+        with self.desk.db(True) as db:
+            db.execute(
+                """INSERT INTO voice_config(id, provider, ct_key_id, ct_key_secret, ct_agent_id, ct_agent_name, from_number, enabled, updated)
+                   VALUES (1,'cloudtalk',?,?,?,?,?,1,?)
+                   ON CONFLICT(id) DO UPDATE SET
+                     provider='cloudtalk', ct_key_id=excluded.ct_key_id, ct_key_secret=excluded.ct_key_secret,
+                     ct_agent_id=excluded.ct_agent_id, ct_agent_name=excluded.ct_agent_name,
+                     from_number=CASE WHEN excluded.from_number!='' THEN excluded.from_number ELSE voice_config.from_number END,
+                     enabled=1, updated=excluded.updated""",
+                (key_id, key_secret, agent_id, agent_name, from_num, stamp),
+            )
+        self.invalidate()
+        sync_res = {"synced": 0, "error": ""}
+        if self.s.live:
+            sync_res = self.sync_cloudtalk_calls(limit=40)
+        return {"status": self.status(), "agents": agents, "sync": sync_res}
+
+    def sync_cloudtalk_calls(self, limit=40):
+        c = self._creds()
+        if not self.s.live:
+            return {"synced": 0, "error": "", "demo": True}
+        if not c["ct_connected"]:
+            return {"synced": 0, "error": "CloudTalk API keys are not connected yet."}
+        try:
+            data = _cloudtalk_request("GET", f"/calls/index.json?limit={min(max(1, int(limit)), 100)}",
+                                      c["ct_key_id"], c["ct_key_secret"])
+        except ProviderError as exc:
+            return {"synced": 0, "error": str(exc)}
+        records = (data.get("responseData") or {}).get("data") or []
+        synced = 0
+        with self.desk.db(True) as db:
+            for item in records:
+                if not isinstance(item, dict):
+                    continue
+                cdr = item.get("Cdr") or {}
+                contact_obj = item.get("Contact") or {}
+                notes_list = item.get("Notes") or []
+                call_uid = str(cdr.get("call_id") or cdr.get("id") or "").strip()
+                if not call_uid:
+                    continue
+                sid = "ct:" + call_uid[:75]
+                raw_type = str(cdr.get("type") or "outbound").lower()
+                direction = "inbound" if "in" in raw_type else "outbound"
+                ct_status = str(cdr.get("status") or "completed").lower()[:30]
+                duration = int(cdr.get("talking_time") or cdr.get("billsec") or 0)
+                started_ts = _parse_iso_ts(cdr.get("started_at"))
+                raw_phone = str(contact_obj.get("phone") or cdr.get("public_external") or "").strip()
+                contact_name = str(contact_obj.get("name") or "").strip()[:120]
+                note_text = "\n".join(str(n.get("note") or n) for n in notes_list if n)[:2000]
+                norm_phone = raw_phone
+                try:
+                    if raw_phone:
+                        norm_phone = normalize_phone(raw_phone, ValueError)
+                except Exception:
+                    pass
+                matched = db.execute(
+                    "SELECT id, name FROM contacts WHERE phone=? OR (channel='sms' AND address=?) LIMIT 1",
+                    (norm_phone, norm_phone),
+                ).fetchone() if norm_phone else None
+                cid = matched["id"] if matched else None
+                if matched and not contact_name:
+                    contact_name = matched["name"] or ""
+                from_num = norm_phone if direction == "inbound" else (c["from_number"] or str(cdr.get("public_internal") or ""))
+                to_num = (c["from_number"] or str(cdr.get("public_internal") or "")) if direction == "inbound" else norm_phone
+                cur = db.execute(
+                    """INSERT INTO calls(contact_id, direction, from_number, to_number, contact_name,
+                                         provider_sid, mode, status, outcome, duration_sec, notes, created, updated)
+                       VALUES (?,?,?,?,?,?,'cloudtalk',?,?,?,?,?,?)
+                       ON CONFLICT(provider_sid) DO UPDATE SET
+                         status=excluded.status,
+                         duration_sec=MAX(calls.duration_sec, excluded.duration_sec),
+                         notes=CASE WHEN calls.notes='' THEN excluded.notes ELSE calls.notes END,
+                         updated=excluded.updated""",
+                    (cid, direction, from_num[:40], to_num[:40], contact_name,
+                     sid, ct_status, "connected" if ct_status == "answered" else ("no_answer" if ct_status == "missed" else ""),
+                     duration, note_text, started_ts, int(time.time())),
+                )
+                if cur.rowcount:
+                    synced += 1
+        return {"synced": synced, "error": ""}
 
     def save_config(self, data, field_validator, invalid_cls):
         existing = self._creds()
@@ -376,10 +571,10 @@ class VoiceManager:
         stamp = int(time.time())
         with self.desk.db(True) as db:
             db.execute(
-                """INSERT INTO voice_config(id, account_sid, auth_token, from_number, agent_phone, record_calls, enabled, updated)
-                   VALUES (1,?,?,?,?,?,?,?)
+                """INSERT INTO voice_config(id, provider, account_sid, auth_token, from_number, agent_phone, record_calls, enabled, updated)
+                   VALUES (1,'twilio',?,?,?,?,?,?,?)
                    ON CONFLICT(id) DO UPDATE SET
-                     account_sid=excluded.account_sid, auth_token=excluded.auth_token,
+                     provider='twilio', account_sid=excluded.account_sid, auth_token=excluded.auth_token,
                      from_number=excluded.from_number, agent_phone=excluded.agent_phone,
                      record_calls=excluded.record_calls, enabled=excluded.enabled, updated=excluded.updated""",
                 (sid, token, from_number, agent_phone, int(record_calls), enabled, stamp),
@@ -401,7 +596,10 @@ class VoiceManager:
     def disconnect(self):
         stamp = int(time.time())
         with self.desk.db(True) as db:
-            db.execute("UPDATE voice_config SET auth_token='', enabled=0, updated=? WHERE id=1", (stamp,))
+            db.execute(
+                "UPDATE voice_config SET auth_token='', ct_key_secret='', enabled=0, updated=? WHERE id=1",
+                (stamp,),
+            )
         self.invalidate()
         return {"status": self.status()}
 
@@ -528,13 +726,26 @@ class VoiceManager:
                     if not contact_name:
                         contact_name = found["name"] or ""
 
-        use_twilio = self.s.live and not prefer_device and c["enabled"] and c["from_number"] and c["agent_phone"]
+        use_cloudtalk = self.s.live and not prefer_device and c["provider"] == "cloudtalk" and c["ct_connected"] and c["ct_agent_id"]
+        use_twilio = self.s.live and not prefer_device and not use_cloudtalk and c["enabled"] and c["from_number"] and c["agent_phone"]
         provider_sid = None
-        call_mode = "twilio" if use_twilio else ("demo" if not self.s.live else "device")
-        call_status = "ringing" if use_twilio else "in-progress"
-        from_num = c["from_number"] if use_twilio else (c["agent_phone"] or "")
+        call_mode = "cloudtalk" if use_cloudtalk else ("twilio" if use_twilio else ("demo" if not self.s.live else "device"))
+        call_status = "ringing" if (use_cloudtalk or use_twilio) else "in-progress"
+        from_num = c["from_number"] if (use_cloudtalk or use_twilio) else (c["agent_phone"] or "")
 
-        if use_twilio:
+        if use_cloudtalk:
+            agent_val = int(c["ct_agent_id"]) if str(c["ct_agent_id"]).isdigit() else c["ct_agent_id"]
+            try:
+                _cloudtalk_request(
+                    "POST",
+                    "/calls/create.json",
+                    c["ct_key_id"],
+                    c["ct_key_secret"],
+                    {"agent_id": agent_val, "callee_number": to_number},
+                )
+            except ProviderError as exc:
+                raise invalid_cls(f"Could not start CloudTalk call: {exc}") from exc
+        elif use_twilio:
             safe_name = html.escape((contact_name or to_number)[:60])
             record_attr = ' record="record-from-answer-dual"' if c["record_calls"] else ""
             twiml = (
@@ -574,6 +785,8 @@ class VoiceManager:
             "call": call_row,
             "tel_uri": f"tel:{to_number}" if call_mode == "device" else "",
             "detail": (
+                f"CloudTalk is ringing your softphone ({c['ct_agent_name'] or 'Agent ' + c['ct_agent_id']}) — answer to connect to {contact_name or to_number}."
+                if use_cloudtalk else
                 f"Ringing your phone ({c['agent_phone']}) to bridge you to {contact_name or to_number} from {c['from_number']}."
                 if use_twilio else
                 f"Call started for {contact_name or to_number}. Log the outcome and notes below when finished."

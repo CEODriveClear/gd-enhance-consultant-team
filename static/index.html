@@ -1417,25 +1417,56 @@
             </form>
           </div>
 
-          <!-- Integrated Calling & Phone Number Provisioning View -->
+          <!-- Integrated Calling & CloudTalk Softphone View -->
           <div id="unibox-dialer-view" class="unibox-dialer-view" hidden>
             <div class="unibox-dialer-head">
               <div>
-                <p class="eyebrow">Direct Calling</p>
-                <h2 id="dialer-title">Call Dialer &amp; Business Phone</h2>
-                <p id="dialer-subtitle" class="hint">Dial any prospect directly from Unibox, log outcomes to your CRM, or buy a local business number.</p>
+                <p class="eyebrow">CloudTalk &amp; Direct Calling</p>
+                <h2 id="dialer-title">CloudTalk Phone &amp; Call Logger</h2>
+                <p id="dialer-subtitle" class="hint">Sign in to your CloudTalk softphone below to make &amp; receive calls right inside Unibox, or connect your CloudTalk API key for 1-click calling &amp; automatic call sync.</p>
               </div>
-              <button type="button" id="dialer-back-btn" class="secondary unibox-btn-sm">← Back to email</button>
+              <div class="actions">
+                <button type="button" id="cloudtalk-sync-btn" class="secondary unibox-btn-sm" hidden>Sync CloudTalk calls</button>
+                <button type="button" id="dialer-back-btn" class="secondary unibox-btn-sm">← Back to email</button>
+              </div>
             </div>
 
-            <div class="unibox-dialer-grid">
-              <!-- Card 1: Keypad Dialer & Live Call Logger -->
+            <!-- Selected Lead Quick-Dial Bar (appears when calling a lead from Inbox) -->
+            <div id="dialer-lead-strip" class="dialer-lead-strip" hidden>
+              <div>
+                <strong id="dialer-lead-name">—</strong>
+                <span id="dialer-lead-phone" class="dialer-lead-phone">—</span>
+              </div>
+              <div class="actions">
+                <button type="button" id="dialer-lead-trigger" class="unibox-dial-start-btn unibox-btn-sm">☎ Call via CloudTalk</button>
+                <button type="button" id="dialer-lead-copy" class="secondary unibox-btn-sm">Copy number</button>
+              </div>
+            </div>
+
+            <div class="unibox-dialer-grid cloudtalk-grid">
+              <!-- Card 1: Embedded CloudTalk Softphone OR Keypad Switcher -->
               <section class="panel unibox-dialer-card stack compact">
                 <div class="section-head">
-                  <h3>Dialer</h3>
-                  <span id="dialer-mode-badge" class="pill">Device / CRM mode</span>
+                  <div class="dialer-mode-tabs">
+                    <button type="button" class="unibox-tab is-active" data-phone-panel="cloudtalk">CloudTalk Phone</button>
+                    <button type="button" class="unibox-tab" data-phone-panel="keypad">Click-to-Call Keypad</button>
+                  </div>
+                  <span id="dialer-mode-badge" class="pill">CloudTalk Softphone</span>
                 </div>
-                <form id="dialer-form" class="stack compact">
+
+                <!-- Live Embedded CloudTalk Web Softphone -->
+                <div id="cloudtalk-widget-panel" class="cloudtalk-widget-wrap">
+                  <iframe
+                    id="cloudtalk-phone-frame"
+                    class="cloudtalk-phone-frame"
+                    src="https://phone.cloudtalk.io?partner=gdenhance"
+                    allow="microphone *; autoplay *; clipboard-write"
+                    title="CloudTalk Phone">
+                  </iframe>
+                </div>
+
+                <!-- Quick Click-to-Call Keypad -->
+                <form id="dialer-form" class="stack compact" hidden>
                   <div class="dialer-target-row">
                     <label>Phone number<input name="to_number" id="dialer-number" type="tel" maxlength="40" placeholder="+1 (918) 555-0199" required></label>
                     <label>Contact name (optional)<input name="contact_name" id="dialer-name" maxlength="120" placeholder="Alex Rivera"></label>
@@ -1460,12 +1491,15 @@
                     <button type="button" id="dialer-clear" class="secondary">Clear</button>
                   </div>
                 </form>
+              </section>
 
-                <!-- Active / Post-Call Logger -->
+              <!-- Card 2: Call Outcome Logger + CloudTalk API Connection -->
+              <section class="panel unibox-voice-setup stack compact">
+                <!-- Active / Post-Call CRM Logger -->
                 <form id="active-call-form" class="active-call-box stack compact" hidden>
                   <div class="active-call-head">
                     <div>
-                      <strong id="active-call-target">Calling…</strong>
+                      <strong id="active-call-target">Active call</strong>
                       <small id="active-call-detail"></small>
                     </div>
                     <span class="active-call-timer" id="active-call-timer">00:00</span>
@@ -1485,47 +1519,60 @@
                     <button type="button" id="active-call-dismiss" class="secondary">Done</button>
                   </div>
                 </form>
-              </section>
 
-              <!-- Card 2: Buy or Connect a Business Phone Number (Twilio Voice) -->
-              <section class="panel unibox-voice-setup stack compact">
+                <!-- CloudTalk API Connect (for 1-click calling + call history sync) -->
                 <div class="section-head">
                   <div>
-                    <h3>Business Phone Number</h3>
-                    <p class="hint">Connect Twilio once to call with a dedicated GD Enhance number and auto-forward incoming calls to your phone.</p>
+                    <h3>Connect CloudTalk API</h3>
+                    <p class="hint">Optional for 1-click dialing from any email &amp; automatic call history sync. Get your keys in CloudTalk → <strong>Account → Settings → API Keys</strong>.</p>
                   </div>
-                  <span id="voice-status-badge" class="pill">Not connected</span>
+                  <span id="voice-status-badge" class="pill">Softphone ready</span>
                 </div>
 
-                <form id="voice-config-form" class="stack compact">
+                <form id="cloudtalk-config-form" class="stack compact">
                   <div class="mailbox-grid">
-                    <label>Twilio Account SID<input name="account_sid" maxlength="60" placeholder="ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"></label>
-                    <label>Twilio Auth Token<input name="auth_token" type="password" autocomplete="off" placeholder="Enter Auth Token"></label>
+                    <label>Access Key ID<input name="ct_key_id" maxlength="120" placeholder="Paste CloudTalk Access Key ID"></label>
+                    <label>Access Key Secret<input name="ct_key_secret" type="password" autocomplete="off" placeholder="Paste CloudTalk Access Key Secret"></label>
                   </div>
-                  <div class="mailbox-grid">
-                    <label>Your phone (rings you to connect calls)<input name="agent_phone" type="tel" maxlength="40" placeholder="+19187798971"></label>
-                    <label>GD Enhance business number<input name="from_number" type="tel" maxlength="40" placeholder="Pick or buy below"></label>
-                  </div>
-                  <label class="check"><input type="checkbox" name="record_calls"> Record calls automatically</label>
+                  <label id="cloudtalk-agent-wrap" hidden>CloudTalk Agent
+                    <select name="ct_agent_id" id="cloudtalk-agent-select"></select>
+                  </label>
                   <div class="actions">
-                    <button type="submit" id="voice-save-btn" class="primary">Save &amp; Connect Twilio</button>
+                    <button type="submit" id="cloudtalk-save-btn" class="primary">Connect CloudTalk API</button>
                     <button type="button" id="voice-disconnect-btn" class="secondary" hidden>Disconnect</button>
                   </div>
                 </form>
 
-                <!-- Pick existing OR Search & Buy a new local number -->
-                <div id="voice-numbers-section" class="voice-numbers-box stack compact">
-                  <div class="section-head">
-                    <h4>Buy or pick a phone number</h4>
-                    <button type="button" id="voice-load-owned-btn" class="secondary unibox-btn-xs">Load my Twilio numbers</button>
-                  </div>
-                  <div id="voice-owned-list" class="voice-number-list" hidden></div>
-                  <form id="voice-search-form" class="voice-search-row">
-                    <input name="area_code" maxlength="3" inputmode="numeric" placeholder="Area code (e.g. 918)">
-                    <button type="submit" id="voice-search-btn" class="secondary">Search available numbers</button>
+                <!-- Optional Twilio fallback tucked cleanly away -->
+                <details class="mailbox-advanced">
+                  <summary>Alternative: Connect Twilio Voice instead</summary>
+                  <form id="voice-config-form" class="stack compact">
+                    <div class="mailbox-grid">
+                      <label>Twilio Account SID<input name="account_sid" maxlength="60" placeholder="ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"></label>
+                      <label>Twilio Auth Token<input name="auth_token" type="password" autocomplete="off" placeholder="Enter Auth Token"></label>
+                    </div>
+                    <div class="mailbox-grid">
+                      <label>Your phone<input name="agent_phone" type="tel" maxlength="40" placeholder="+19187798971"></label>
+                      <label>Business number<input name="from_number" type="tel" maxlength="40" placeholder="Pick or buy below"></label>
+                    </div>
+                    <label class="check"><input type="checkbox" name="record_calls"> Record calls automatically</label>
+                    <div class="actions">
+                      <button type="submit" id="voice-save-btn" class="secondary">Save Twilio</button>
+                    </div>
                   </form>
-                  <div id="voice-search-results" class="voice-number-list"></div>
-                </div>
+                  <div id="voice-numbers-section" class="voice-numbers-box stack compact">
+                    <div class="section-head">
+                      <h4>Twilio numbers</h4>
+                      <button type="button" id="voice-load-owned-btn" class="secondary unibox-btn-xs">Load owned</button>
+                    </div>
+                    <div id="voice-owned-list" class="voice-number-list" hidden></div>
+                    <form id="voice-search-form" class="voice-search-row">
+                      <input name="area_code" maxlength="3" inputmode="numeric" placeholder="Area code (e.g. 918)">
+                      <button type="submit" id="voice-search-btn" class="secondary">Search numbers</button>
+                    </form>
+                    <div id="voice-search-results" class="voice-number-list"></div>
+                  </div>
+                </details>
               </section>
             </div>
           </div>

@@ -160,6 +160,55 @@ class UniboxTest(unittest.TestCase):
         self.assertIn("<Dial>+19187798971</Dial>", twiml)
         self.assertEqual(len(self.desk.voice.list_calls()), 2)
 
+    def test_cloudtalk_config_click_to_call_and_cdr_sync(self):
+        self.desk.receive(
+            "email", "chef@taco.example",
+            "Give me a ring!",
+            "imap:taco-1", subject="Videos", sender_name="Chef Leo",
+        )
+        cid = self.desk.dashboard()["inbox"][0]["id"]
+        self.desk.set_contact_phone({"contact_id": cid, "phone": "918-555-0177"})
+
+        agents_resp = {"responseData": {"data": [{"Agent": {
+            "id": 777, "name": "Mark Saffa", "email": "mark@gdenhance.agency", "phone_number": "+19187798971", "status": "online",
+        }}]}}
+        calls_resp = {"responseData": {"data": [{
+            "Cdr": {"id": 9001, "call_id": "ct-uuid-1", "type": "outbound", "status": "answered",
+                    "started_at": "2026-12-01T18:00:00Z", "talking_time": 95},
+            "Contact": {"name": "Chef Leo", "phone": "+19185550177"},
+            "Notes": [{"note": "Interested in 3 menu reels"}],
+        }]}}
+
+        with patch("unibox._cloudtalk_request", side_effect=[agents_resp, calls_resp]):
+            res = self.desk.voice.save_cloudtalk_config({
+                "ct_key_id": "KEY12345678",
+                "ct_key_secret": "SECRET987654",
+            }, field, Invalid)
+
+        self.assertTrue(res["status"]["cloudtalk_ready"])
+        self.assertEqual(res["status"]["cloudtalk_agent_id"], "777")
+        self.assertEqual(res["status"]["cloudtalk_agent_name"], "Mark Saffa")
+        self.assertEqual(res["sync"]["synced"], 1)
+
+        # Verify synced CloudTalk call matched Chef Leo's contact thread.
+        thread = self.desk.thread(cid)
+        self.assertEqual(len(thread["calls"]), 1)
+        self.assertEqual(thread["calls"][0]["duration_sec"], 95)
+        self.assertIn("3 menu reels", thread["calls"][0]["notes"])
+
+        # Click-to-call triggers CloudTalk /calls/create.json with agent_id and callee_number.
+        with patch("unibox._cloudtalk_request", return_value={"responseData": {"status": 200}}) as mock_ct:
+            started = self.desk.voice.start_call({
+                "to_number": "+19185550177",
+                "contact_name": "Chef Leo",
+                "contact_id": cid,
+            }, field, number, Invalid)
+        self.assertEqual(started["call"]["mode"], "cloudtalk")
+        mock_ct.assert_called_once_with(
+            "POST", "/calls/create.json", "KEY12345678", "SECRET987654",
+            {"agent_id": 777, "callee_number": "+19185550177"},
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

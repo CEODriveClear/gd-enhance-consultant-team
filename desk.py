@@ -297,6 +297,11 @@ class Desk:
                               "reply_to": "TEXT NOT NULL DEFAULT ''"},
                 "bulk_members": {"variant": "TEXT NOT NULL DEFAULT 'A'"},
                 "bulk_attempts": {"variant": "TEXT NOT NULL DEFAULT 'A'"},
+                "voice_config": {"provider": "TEXT NOT NULL DEFAULT 'cloudtalk'",
+                                 "ct_key_id": "TEXT NOT NULL DEFAULT ''",
+                                 "ct_key_secret": "TEXT NOT NULL DEFAULT ''",
+                                 "ct_agent_id": "TEXT NOT NULL DEFAULT ''",
+                                 "ct_agent_name": "TEXT NOT NULL DEFAULT ''"},
             }.items():
                 existing = {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
                 for column, definition in columns.items():

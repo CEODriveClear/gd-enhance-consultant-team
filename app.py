@@ -185,8 +185,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Content-Security-Policy",
                              "default-src 'self'; script-src 'self'; style-src 'self'; "
-                             "img-src 'self' data: https:; frame-src 'self'; form-action 'self'; "
-                             "frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
+                             "img-src 'self' data: https:; frame-src 'self' https://phone.cloudtalk.io https://*.cloudtalk.io; "
+                             "form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
 
     def output(self, status, payload, mime="application/json", extra=None, *,
                cache_control="no-store", compress=True, email_frame=False):
@@ -421,6 +421,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.output(200, self.desk.voice.status())
                 elif path == "/api/voice/numbers":
                     self.output(200, {"numbers": self.desk.voice.list_owned_numbers(Invalid)})
+                elif path == "/api/voice/cloudtalk/agents":
+                    self.output(200, {"agents": self.desk.voice.list_cloudtalk_agents(Invalid)})
                 elif path == "/api/calls":
                     q = parse_qs(urlsplit(self.path).query, max_num_fields=5)
                     cid_raw = q.get("contact_id", [""])[0]
@@ -651,6 +653,10 @@ class Handler(BaseHTTPRequestHandler):
             result = desk.classify_inbox({"force": data.get("force") is True})
         elif path == "/api/voice/config":
             result = desk.voice.save_config(data, field, Invalid)
+        elif path == "/api/voice/cloudtalk/config":
+            result = desk.voice.save_cloudtalk_config(data, field, Invalid)
+        elif path == "/api/voice/cloudtalk/sync":
+            result = desk.voice.sync_cloudtalk_calls(limit=40)
         elif path == "/api/voice/disconnect":
             result = desk.voice.disconnect()
         elif path == "/api/voice/numbers/search":

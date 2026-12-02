@@ -487,10 +487,15 @@ CREATE TABLE IF NOT EXISTS signature_config (
 );
 CREATE TABLE IF NOT EXISTS voice_config (
     id INTEGER PRIMARY KEY CHECK (id = 1),
+    provider TEXT NOT NULL DEFAULT 'cloudtalk',
     account_sid TEXT NOT NULL DEFAULT '',
     auth_token TEXT NOT NULL DEFAULT '',
     from_number TEXT NOT NULL DEFAULT '',
     agent_phone TEXT NOT NULL DEFAULT '',
+    ct_key_id TEXT NOT NULL DEFAULT '',
+    ct_key_secret TEXT NOT NULL DEFAULT '',
+    ct_agent_id TEXT NOT NULL DEFAULT '',
+    ct_agent_name TEXT NOT NULL DEFAULT '',
     record_calls INTEGER NOT NULL DEFAULT 0,
     enabled INTEGER NOT NULL DEFAULT 0,
     updated INTEGER NOT NULL DEFAULT 0

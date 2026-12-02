@@ -167,29 +167,33 @@
     const badge = $("#voice-status-badge");
     const modeBadge = $("#dialer-mode-badge");
     const discBtn = $("#voice-disconnect-btn");
+    const syncBtn = $("#cloudtalk-sync-btn");
     const form = $("#voice-config-form");
 
-    if (voice.ready_to_dial) {
+    if (voice.cloudtalk_ready) {
+      dot?.classList.add("is-ready");
+      if (lbl) lbl.textContent = "CloudTalk · " + (voice.cloudtalk_agent_name || voice.from_number || "Connected");
+      if (copy) copy.textContent = "1-click calling & call history sync active.";
+      if (badge) { badge.textContent = "CloudTalk API Connected"; badge.dataset.state = "ok"; }
+      if (modeBadge) modeBadge.textContent = "CloudTalk Ready";
+      if (discBtn) discBtn.hidden = false;
+      if (syncBtn) syncBtn.hidden = false;
+    } else if (voice.ready_to_dial) {
       dot?.classList.add("is-ready");
       if (lbl) lbl.textContent = voice.from_number;
       if (copy) copy.textContent = `Twilio Voice active · Rings ${voice.agent_phone}`;
-      if (badge) { badge.textContent = "Ready · " + voice.from_number; badge.dataset.state = "ok"; }
+      if (badge) { badge.textContent = "Twilio · " + voice.from_number; badge.dataset.state = "ok"; }
       if (modeBadge) modeBadge.textContent = `Twilio · ${voice.from_number}`;
       if (discBtn) discBtn.hidden = false;
-    } else if (voice.twilio_connected) {
-      dot?.classList.remove("is-ready");
-      if (lbl) lbl.textContent = "Pick or buy a number";
-      if (copy) copy.textContent = "Twilio connected — search an area code below to activate a number.";
-      if (badge) { badge.textContent = "Choose number"; badge.dataset.state = "warn"; }
-      if (modeBadge) modeBadge.textContent = "Pick a Twilio number";
-      if (discBtn) discBtn.hidden = false;
+      if (syncBtn) syncBtn.hidden = true;
     } else {
-      dot?.classList.remove("is-ready");
-      if (lbl) lbl.textContent = "Phone line";
-      if (copy) copy.textContent = "Call from your device now, or connect Twilio to buy a business number.";
-      if (badge) { badge.textContent = "Not connected"; badge.dataset.state = "warn"; }
-      if (modeBadge) modeBadge.textContent = "Device call + CRM logger";
-      if (discBtn) discBtn.hidden = true;
+      dot?.classList.add("is-ready");
+      if (lbl) lbl.textContent = "CloudTalk Phone";
+      if (copy) copy.textContent = "Sign in to CloudTalk Phone inside Calls, or connect API keys for 1-click dial.";
+      if (badge) { badge.textContent = "Softphone ready"; badge.dataset.state = "ok"; }
+      if (modeBadge) modeBadge.textContent = "CloudTalk Softphone";
+      if (discBtn) discBtn.hidden = !voice.cloudtalk_connected && !voice.twilio_connected;
+      if (syncBtn) syncBtn.hidden = !voice.cloudtalk_connected;
     }
 
     if (form && !voicePrefilled) {
@@ -501,10 +505,128 @@
     const nameInput = $("#dialer-name");
     if (numInput) numInput.value = phone || numInput.value;
     if (nameInput) nameInput.value = name || "";
-    $("#dialer-title").textContent = name ? `Call ${name}` : "Call Dialer & Business Phone";
+    $("#dialer-title").textContent = name ? `Call ${name}` : "CloudTalk Phone & Call Logger";
+    const strip = $("#dialer-lead-strip");
+    if (strip) {
+      strip.hidden = !phone;
+      if (phone) {
+        $("#dialer-lead-name").textContent = name || "Selected contact";
+        $("#dialer-lead-phone").textContent = phone;
+        const trig = $("#dialer-lead-trigger");
+        if (trig) {
+          trig.textContent = state?.voice?.cloudtalk_ready ? "☎ Call via CloudTalk" : "☎ Start & log call";
+        }
+      }
+    }
     renderVoiceStatus();
-    if (numInput && !phone) numInput.focus();
   }
+
+  // Switch between Embedded CloudTalk Phone & Quick Keypad
+  for (const btn of $$("[data-phone-panel]")) {
+    btn.addEventListener("click", () => {
+      const target = btn.dataset.phonePanel;
+      for (const b of $$("[data-phone-panel]")) b.classList.toggle("is-active", b === btn);
+      $("#cloudtalk-widget-panel").hidden = target !== "cloudtalk";
+      $("#dialer-form").hidden = target !== "keypad";
+    });
+  }
+
+  $("#dialer-lead-copy")?.addEventListener("click", async () => {
+    const num = $("#dialer-lead-phone")?.textContent?.trim();
+    if (!num) return;
+    try {
+      await navigator.clipboard.writeText(num);
+      flash(`Copied ${num} — paste into CloudTalk Phone to dial.`);
+    } catch {
+      flash(`Number: ${num}`);
+    }
+  });
+
+  $("#dialer-lead-trigger")?.addEventListener("click", event => run(event.currentTarget, async () => {
+    const phone = $("#dialer-lead-phone")?.textContent?.trim();
+    const name = $("#dialer-lead-name")?.textContent?.trim();
+    if (!phone) return;
+    const res = await api("/api/calls/start", {
+      to_number: phone,
+      contact_name: name,
+      contact_id: dialerContactId || 0,
+    });
+    activeCallId = res.call.id;
+    activeCallOutcome = "";
+    for (const b of $$("#call-outcome-pills button")) b.classList.remove("is-selected");
+    const box = $("#active-call-form");
+    box.reset();
+    box.hidden = false;
+    $("#active-call-target").textContent = res.call.contact_name || res.call.to_number;
+    $("#active-call-detail").textContent = res.detail || "";
+    startCallTimer();
+    if (res.tel_uri && !state?.voice?.cloudtalk_ready) {
+      // Let them dial in the CloudTalk Softphone right on screen without hijacking the page.
+      try { await navigator.clipboard.writeText(phone); } catch {}
+    }
+    await refresh();
+    flash(state?.voice?.cloudtalk_ready
+      ? res.detail
+      : `Copied ${phone} — dial inside CloudTalk Phone on the left, then log notes on the right.`);
+  }));
+
+  // Listen for live CloudTalk Embedded Softphone events
+  window.addEventListener("message", event => {
+    if (!String(event.origin || "").includes("cloudtalk.io")) return;
+    const payload = event.data && typeof event.data === "object" ? event.data : {};
+    const ev = String(payload.event || payload.type || "").toLowerCase();
+    if (ev === "dialing" || ev === "ringing" || ev === "answered") {
+      if (!activeCallStarted) startCallTimer();
+      const box = $("#active-call-form");
+      if (box && box.hidden && activeCallId) box.hidden = false;
+    } else if (ev === "hangup" || ev === "ended") {
+      stopCallTimer();
+      if (state?.voice?.cloudtalk_connected) {
+        window.setTimeout(() => void api("/api/voice/cloudtalk/sync", {}).then(() => refresh()).catch(() => {}), 2500);
+      }
+    }
+  });
+
+  listen($("#cloudtalk-config-form"), async e => {
+    const btn = $("#cloudtalk-save-btn");
+    const prev = btn.textContent;
+    btn.textContent = "Connecting CloudTalk…";
+    try {
+      const res = await api("/api/voice/cloudtalk/config", {
+        ct_key_id: e.ct_key_id.value,
+        ct_key_secret: e.ct_key_secret.value,
+        ct_agent_id: e.ct_agent_id.value,
+      });
+      e.ct_key_secret.value = "";
+      const agents = res.agents || [];
+      const wrap = $("#cloudtalk-agent-wrap");
+      const sel = $("#cloudtalk-agent-select");
+      if (agents.length > 1 && wrap && sel) {
+        sel.replaceChildren(...agents.map(a => new Option(`${a.name}${a.phone_number ? " (" + a.phone_number + ")" : ""}`, a.id)));
+        sel.value = res.status.cloudtalk_agent_id || agents[0].id;
+        wrap.hidden = false;
+      }
+      await refresh();
+      const synced = res.sync && res.sync.synced ? ` Synced ${res.sync.synced} recent call(s).` : "";
+      flash(`CloudTalk API connected (${res.status.cloudtalk_agent_name || "Ready"})!` + synced);
+    } finally {
+      btn.textContent = prev;
+    }
+  });
+
+  $("#cloudtalk-sync-btn")?.addEventListener("click", event => run(event.currentTarget, async () => {
+    const btn = $("#cloudtalk-sync-btn");
+    const prev = btn.textContent;
+    btn.textContent = "Syncing…";
+    try {
+      const res = await api("/api/voice/cloudtalk/sync", {});
+      await refresh();
+      if (res.error) flash(res.error, true);
+      else flash(res.synced ? `Synced ${res.synced} call(s) from CloudTalk.` : "CloudTalk call log is up to date.");
+    } finally {
+      btn.textContent = prev;
+    }
+  }));
 
   for (const btn of $$("[data-unibox-tab]")) {
     btn.addEventListener("click", () => setChannel(btn.dataset.uniboxTab));
