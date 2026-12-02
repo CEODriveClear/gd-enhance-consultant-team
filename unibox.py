@@ -256,6 +256,7 @@ def _cloudtalk_request(method, path, key_id, key_secret, payload=None):
     headers = {
         "Authorization": basic(key_id, key_secret),
         "Accept": "application/json",
+        "User-Agent": "Mozilla/5.0 (compatible; GDEnhanceCRM/1.0)",
     }
     data = None
     if payload is not None:
@@ -290,7 +291,13 @@ def _parse_iso_ts(raw):
 
 
 def _twilio_get(url, sid, token):
-    request = urllib.request.Request(url, headers={"Authorization": basic(sid, token)})
+    request = urllib.request.Request(
+        url,
+        headers={
+            "Authorization": basic(sid, token),
+            "User-Agent": "Mozilla/5.0 (compatible; GDEnhanceCRM/1.0)",
+        },
+    )
     try:
         with urllib.request.urlopen(request, timeout=18) as resp:
             return json.load(resp)
@@ -422,7 +429,10 @@ class VoiceManager:
             return [{"id": "101", "name": "Mark Saffa (Demo)", "email": "mark@gdenhance.agency", "phone_number": "+19187798971", "status": "online"}]
         if not (c.get("ct_key_id") and c.get("ct_key_secret")):
             raise invalid_cls("Enter your CloudTalk Access Key ID and Access Key Secret first.")
-        data = _cloudtalk_request("GET", "/agents/index.json?limit=50", c["ct_key_id"], c["ct_key_secret"])
+        try:
+            data = _cloudtalk_request("GET", "/agents/index.json?limit=50", c["ct_key_id"], c["ct_key_secret"])
+        except ProviderError as exc:
+            raise invalid_cls(f"CloudTalk connection failed: {exc}") from exc
         items = (data.get("responseData") or {}).get("data") or []
         agents = []
         for entry in items:
