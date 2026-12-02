@@ -875,6 +875,8 @@ class Handler(BaseHTTPRequestHandler):
             desk.manual(data)
         elif path == "/api/inbox/compose":
             result = desk.compose_email(data)
+        elif path == "/api/inbox/lookup":
+            result = desk.lookup_email_recipient(data.get("email") or data.get("to") or "")
         elif path == "/api/inbox/config":
             result = desk.mailbox.save_config(data, address_for, field, number, Invalid)
         elif path == "/api/inbox/disconnect":

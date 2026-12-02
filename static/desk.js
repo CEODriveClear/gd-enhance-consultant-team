@@ -658,18 +658,124 @@ listen($("#compose-email-form"), async e => {
   const res = await api("/api/inbox/compose", {
     to: e.to.value,
     name: e.name.value,
+    company: e.company ? e.company.value : "",
     subject: e.subject.value,
     body: e.body.value,
     request_id: composeId,
   });
   composeId = crypto.randomUUID();
   $("#compose-email-form").reset();
+  if (e.name) delete e.name.dataset.autofilled;
+  if (e.company) delete e.company.dataset.autofilled;
+  const hint = $("#compose-recipient-hint");
+  if (hint) { hint.textContent = ""; hint.hidden = true; }
   $("#compose-email-panel").hidden = true;
   await refresh();
   if (res && res.contact_id) await openThread(res.contact_id);
   flash("Email queued and sending from your PrivateEmail address.");
   window.setTimeout(() => { if (res && res.contact_id) void openThread(res.contact_id); }, 2000);
 });
+
+(() => {
+  const form = $("#compose-email-form");
+  if (!form) return;
+  const toInput = form.elements.to;
+  const nameInput = form.elements.name;
+  const companyInput = form.elements.company;
+  const hint = $("#compose-recipient-hint");
+  let lookupTimer = 0;
+  let lookupSeq = 0;
+  let lastComposeTarget = form.elements.body;
+
+  for (const fieldEl of [form.elements.subject, form.elements.body]) {
+    fieldEl?.addEventListener("focus", () => { lastComposeTarget = fieldEl; });
+  }
+  nameInput?.addEventListener("input", () => { delete nameInput.dataset.autofilled; });
+  companyInput?.addEventListener("input", () => { delete companyInput.dataset.autofilled; });
+
+  async function lookupComposeRecipient() {
+    const email = (toInput?.value || "").trim();
+    if (!email || !email.includes("@")) {
+      if (hint) { hint.textContent = ""; hint.hidden = true; }
+      return;
+    }
+    const seq = ++lookupSeq;
+    try {
+      const info = await api("/api/inbox/lookup", {email});
+      if (seq !== lookupSeq) return;
+      if (info.found) {
+        if (nameInput && (!nameInput.value.trim() || nameInput.dataset.autofilled === "1")) {
+          nameInput.value = info.name || "";
+          nameInput.dataset.autofilled = "1";
+        }
+        if (companyInput && (!companyInput.value.trim() || companyInput.dataset.autofilled === "1")) {
+          companyInput.value = info.company || "";
+          companyInput.dataset.autofilled = "1";
+        }
+        const parts = [info.name || info.first_name, info.company].filter(Boolean);
+        if (hint) {
+          hint.textContent = info.suppressed
+            ? "⚠ This contact has opted out and cannot be emailed."
+            : parts.length
+              ? `✓ Detected in CRM: ${parts.join(" · ")} — {first_name} & {company} will autofill automatically.`
+              : "✓ Contact found in CRM — add a name or company above to personalize {first_name} & {company}.";
+          hint.hidden = false;
+        }
+      } else {
+        if (nameInput && nameInput.dataset.autofilled === "1") {
+          nameInput.value = "";
+          delete nameInput.dataset.autofilled;
+        }
+        if (companyInput && companyInput.dataset.autofilled === "1") {
+          companyInput.value = "";
+          delete companyInput.dataset.autofilled;
+        }
+        if (hint) {
+          hint.textContent = info.inferred_first_name
+            ? `New contact — detected first name “${info.inferred_first_name}”. Edit Name or Company above anytime.`
+            : "";
+          hint.hidden = !info.inferred_first_name;
+        }
+      }
+    } catch {
+      // Non-fatal lookup
+    }
+  }
+
+  toInput?.addEventListener("input", () => {
+    clearTimeout(lookupTimer);
+    lookupTimer = window.setTimeout(lookupComposeRecipient, 260);
+  });
+  toInput?.addEventListener("blur", () => {
+    clearTimeout(lookupTimer);
+    void lookupComposeRecipient();
+  });
+
+  function insertAtCursor(el, token) {
+    if (!el) return;
+    const start = el.selectionStart ?? el.value.length;
+    const end = el.selectionEnd ?? el.value.length;
+    el.value = el.value.slice(0, start) + token + el.value.slice(end);
+    el.focus();
+    el.setSelectionRange(start + token.length, start + token.length);
+  }
+
+  for (const btn of $$("[data-compose-token]")) {
+    btn.addEventListener("click", () => {
+      insertAtCursor(lastComposeTarget || form.elements.body, btn.dataset.composeToken);
+    });
+  }
+  const replyForm = $("#reply");
+  let lastReplyTarget = replyForm?.elements?.body;
+  for (const fieldEl of [replyForm?.elements?.subject, replyForm?.elements?.body]) {
+    fieldEl?.addEventListener("focus", () => { lastReplyTarget = fieldEl; });
+  }
+  for (const btn of $$("[data-reply-token]")) {
+    btn.addEventListener("click", () => {
+      insertAtCursor(lastReplyTarget || replyForm?.elements?.body, btn.dataset.replyToken);
+    });
+  }
+})();
 
 $("#inbox-compose-toggle")?.addEventListener("click", () => {
   const panel = $("#compose-email-panel");

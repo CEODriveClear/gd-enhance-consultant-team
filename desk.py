@@ -131,6 +131,76 @@ def placeholders(template):
     return names
 
 
+ROLE_EMAIL_LOCAL_PARTS = {
+    "info", "sales", "support", "admin", "contact", "hello", "hi", "hey", "team", "office",
+    "billing", "help", "marketing", "press", "media", "hr", "jobs", "careers", "noreply",
+    "no-reply", "service", "services", "inquiries", "inquiry", "frontdesk", "reception",
+    "general", "accounts", "mail", "email", "webmaster", "postmaster", "ops", "legal",
+    "privacy", "booking", "bookings", "appointments", "schedule", "orders", "dispatch",
+}
+
+PERSONAL_MERGE_ALIASES = {
+    "first_name": "first_name", "firstname": "first_name", "first name": "first_name",
+    "fname": "first_name", "name": "first_name", "contact_name": "first_name",
+    "contact name": "first_name", "lead_name": "first_name", "lead name": "first_name",
+    "prospect_name": "first_name", "prospect name": "first_name", "recipient": "first_name",
+    "recipient_name": "first_name", "recipient name": "first_name",
+    "full_name": "full_name", "fullname": "full_name", "full name": "full_name",
+    "company": "company", "company_name": "company", "company name": "company",
+    "business_name": "company", "business name": "company", "practice": "company",
+    "practice_name": "company", "practice name": "company", "firm": "company",
+    "firm_name": "company", "firm name": "company", "law_firm": "company", "law firm": "company",
+    "clinic": "company", "clinic_name": "company", "clinic name": "company",
+    "organization": "company", "org": "company",
+    "city": "city", "state": "state", "region": "state", "location": "location",
+    "city_state": "location", "city, state": "location",
+    "niche": "niche", "industry": "niche", "specialty": "niche", "vertical": "niche",
+    "sub_niche": "sub_niche", "subniche": "sub_niche", "sub niche": "sub_niche",
+    "sub-niche": "sub_niche", "sub_industry": "sub_niche", "sub industry": "sub_niche",
+    "title": "title", "job_title": "title", "job title": "title", "role": "title",
+    "website": "website", "url": "website", "domain": "website",
+    "headcount": "headcount", "team_size": "headcount", "team size": "headcount",
+    "business": "business", "sender": "business", "sender_name": "business", "sender name": "business",
+    "owner": "owner", "account_owner": "owner", "account owner": "owner",
+}
+
+
+def infer_first_name_from_email(address):
+    addr = (address or "").strip().lower()
+    if "@" not in addr:
+        return ""
+    local = addr.split("@", 1)[0].split("+", 1)[0]
+    if not local or local in ROLE_EMAIL_LOCAL_PARTS:
+        return ""
+    if re.search(r"[._-]", local):
+        first = re.split(r"[._-]+", local)[0]
+        if 2 <= len(first) <= 20 and first.isalpha() and first not in ROLE_EMAIL_LOCAL_PARTS:
+            return first.capitalize()
+    return ""
+
+
+def normalize_inline_merge_tags(text):
+    """Normalize [First Name], {{company}}, <First Name>, and {First Name} into canonical {tokens}."""
+    if not text:
+        return ""
+
+    def _map(match):
+        raw = match.group(1)
+        key = re.sub(r"\s+", " ", raw.strip().lower())
+        if "|" in key:
+            return match.group(0)
+        mapped = PERSONAL_MERGE_ALIASES.get(key) or PERSONAL_MERGE_ALIASES.get(key.replace("-", "_").replace(" ", "_"))
+        if mapped:
+            return "{" + mapped + "}"
+        return match.group(0)
+
+    out = re.sub(r"\{\{\s*([^{}\n]{1,48})\s*\}\}", _map, text)
+    out = re.sub(r"\[\s*([^\[\]\n]{2,40})\s*\]", _map, out)
+    out = re.sub(r"<\s*([A-Za-z][A-Za-z0-9 _-]{1,36})\s*>", _map, out)
+    out = re.sub(r"\{\s*([A-Za-z][A-Za-z0-9 _-]{1,36})\s*\}", _map, out)
+    return out
+
+
 def resolve_spintax(text, seed_key=""):
     """Deterministically resolve {option1|option2|...} spintax per recipient without touching merge tokens."""
     if not text or "|" not in text:
@@ -360,13 +430,17 @@ class Desk:
     def email_is_ready(self):
         return bool(self.s.postmark_ready or self.s.smtp_ready or self.mailbox.ready)
 
-    def unsubscribe_url(self, contact_id):
+    def unsubscribe_url(self, contact_id, db=None):
         if not contact_id:
             return ""
         import hmac as _hmac
-        with self.db(True) as db:
+        if db is not None:
             db.execute("INSERT OR IGNORE INTO bulk_state(id,unsubscribe_key) VALUES (1,?)", (secrets.token_hex(32),))
             key_hex = db.execute("SELECT unsubscribe_key FROM bulk_state WHERE id=1").fetchone()[0]
+        else:
+            with self.db(True) as conn:
+                conn.execute("INSERT OR IGNORE INTO bulk_state(id,unsubscribe_key) VALUES (1,?)", (secrets.token_hex(32),))
+                key_hex = conn.execute("SELECT unsubscribe_key FROM bulk_state WHERE id=1").fetchone()[0]
         sig = _hmac.digest(bytes.fromhex(key_hex), f"unsubscribe:{int(contact_id)}".encode(), "sha256").hex()
         return f"{self.s.base_url}/unsubscribe/{int(contact_id)}-{sig}"
 
@@ -998,11 +1072,17 @@ class Desk:
                 """SELECT m.*,ct.address,ct.name,ct.channel,ct.opted_in,ct.suppressed,
                           cp.paused,cp.auto_reply,cp.followup,cp.delay_hours,
                           COALESCE(ns.sequence_json,cp.sequence_json) AS sequence_json,cp.window_json,
-                          p.name AS prospect_name,p.company
+                          p.name AS prospect_name,p.company,
+                          COALESCE(pp.title,'') AS title, COALESCE(pp.city,'') AS city,
+                          COALESCE(pp.region,'') AS region, COALESCE(pp.niche,'') AS niche,
+                          COALESCE(pp.sub_niche,'') AS sub_niche, COALESCE(pp.website,'') AS website,
+                          COALESCE(pp.headcount,'') AS headcount, COALESCE(pp.owner,'') AS owner
                    FROM messages m JOIN contacts ct ON ct.id=m.contact_id
                    LEFT JOIN campaigns cp ON cp.id=m.campaign_id
                    LEFT JOIN campaign_niche_sequences ns ON ns.campaign_id=m.campaign_id AND ns.niche_slug=m.niche_slug
-                   LEFT JOIN prospect_channels pc ON pc.contact_id=ct.id LEFT JOIN prospects p ON p.id=pc.prospect_id
+                   LEFT JOIN prospect_channels pc ON pc.contact_id=ct.id
+                   LEFT JOIN prospects p ON p.id=pc.prospect_id
+                   LEFT JOIN prospect_profiles pp ON pp.prospect_id=p.id
                    WHERE m.status=? AND m.due<=?
                      AND ((COALESCE(cp.paused,0)=0 AND COALESCE(cp.cancelled,0)=0) OR m.kind='manual')
                    ORDER BY m.due,m.id LIMIT 1""", (queued, stamp),
@@ -1087,6 +1167,7 @@ class Desk:
         row = dict(row)
         first_name = prospects.known_name(row.get("name")) or prospects.known_name(row.get("prospect_name"))
         company = prospects.known_name(row.get("company"))
+        inferred_first = infer_first_name_from_email(row.get("address")) if not first_name else ""
         region_raw = (row.get("region") or "").strip()
         state_label = region_name(region_raw) if region_raw else ""
         city = (row.get("city") or "").strip()
@@ -1095,9 +1176,13 @@ class Desk:
         def replace(match):
             name = match[1]
             if name == "first_name":
-                return first_name.split()[0] if first_name and first_name.casefold() != company.casefold() else "there"
+                if first_name and first_name.casefold() != company.casefold():
+                    return first_name.split()[0]
+                return inferred_first or "there"
             if name == "full_name":
-                return first_name if first_name and first_name.casefold() != company.casefold() else "there"
+                if first_name and first_name.casefold() != company.casefold():
+                    return first_name
+                return inferred_first or "there"
             if name == "company":
                 return company or "your team"
             if name == "business":
@@ -1122,16 +1207,21 @@ class Desk:
                 return (row.get("owner") or "").strip() or self.s.business
             if preview:
                 return "[Booking link]" if name == "booking_link" else "[Payment link]"
+            if row.get("campaign_id") is None:
+                return ""
             return self.link(db, row, "booking" if name == "booking_link" else "payment")
 
+        norm_body = normalize_inline_merge_tags(row["body"])
+        norm_subject = normalize_inline_merge_tags(row["subject"])
+        pattern = (r"{(first_name|full_name|company|business|title|city|state|location|"
+                   r"niche|sub_niche|website|headcount|owner|booking_link|payment_link)}")
         if row["kind"] == "manual":
-            message, subject = row["body"], row["subject"]
+            message = re.sub(pattern, replace, norm_body)
+            subject = re.sub(pattern, replace, norm_subject)
         else:
             seed = f"{row.get('contact_id', '')}:{row.get('campaign_id', '')}:{row.get('run_id', '')}:{row.get('step', 0)}"
-            pattern = (r"{(first_name|full_name|company|business|title|city|state|location|"
-                       r"niche|sub_niche|website|headcount|owner|booking_link|payment_link)}")
-            message = resolve_spintax(re.sub(pattern, replace, row["body"]), seed + ":body")
-            subject = resolve_spintax(re.sub(pattern, replace, row["subject"]), seed + ":subj")
+            message = resolve_spintax(re.sub(pattern, replace, norm_body), seed + ":body")
+            subject = resolve_spintax(re.sub(pattern, replace, norm_subject), seed + ":subj")
         if row["channel"] == "sms":
             message = f"{self.s.business}: {message}\nReply STOP to unsubscribe."
             if len(message.encode("utf-16-le")) // 2 > 1500:
@@ -1141,13 +1231,16 @@ class Desk:
         if use_smtp or (row["kind"] == "manual" and not self.s.postmark_ready):
             is_campaign = row["kind"] in ("initial", "followup")
             unsub_url = ""
-            if is_campaign:
-                if preview:
-                    unsub_url = f"{self.s.base_url}/unsubscribe/preview"
-                elif row.get("contact_id"):
-                    unsub_url = self.unsubscribe_url(row["contact_id"])
+            if preview:
+                unsub_url = f"{self.s.base_url}/unsubscribe/preview"
+            elif row.get("contact_id"):
+                unsub_url = self.unsubscribe_url(row["contact_id"], db=db)
             plain, markup = self.mailbox.render_email(
-                message, is_campaign=is_campaign, unsubscribe_url=unsub_url, for_browser=preview,
+                message,
+                is_campaign=is_campaign,
+                include_unsubscribe=True,
+                unsubscribe_url=unsub_url,
+                for_browser=preview,
             )
             return dict(row, raw_body=message, body=plain, subject=subject or "Your message",
                         html_body=markup, unsubscribe_url=unsub_url)
@@ -2389,9 +2482,66 @@ class Desk:
                    WHERE contact_id=? AND kind IN ('auto_reply','followup') AND status='queued'""", (now(), contact_id),
             )
 
+    def lookup_email_recipient(self, raw_email):
+        raw = (raw_email or "").strip().lower()
+        if not raw or "@" not in raw:
+            return {"found": False, "name": "", "first_name": "", "company": "", "inferred_first_name": ""}
+        try:
+            to_addr = address_for("email", raw)
+        except Invalid:
+            return {"found": False, "name": "", "first_name": "", "company": "", "inferred_first_name": ""}
+        with self.db() as db:
+            row = db.execute(
+                """SELECT c.id AS contact_id, c.name, c.suppressed,
+                          p.id AS prospect_id, COALESCE(p.name, '') AS prospect_name, COALESCE(p.company, '') AS company,
+                          COALESCE(pp.title, '') AS title, COALESCE(pp.city, '') AS city,
+                          COALESCE(pp.region, '') AS region, COALESCE(pp.niche, '') AS niche
+                   FROM contacts c
+                   LEFT JOIN prospect_channels pc ON pc.contact_id=c.id
+                   LEFT JOIN prospects p ON p.id=pc.prospect_id
+                   LEFT JOIN prospect_profiles pp ON pp.prospect_id=p.id
+                   WHERE c.channel='email' AND c.address=?
+                   LIMIT 1""",
+                (to_addr,),
+            ).fetchone()
+        if not row:
+            inferred = infer_first_name_from_email(to_addr)
+            return {
+                "found": False,
+                "email": to_addr,
+                "name": "",
+                "first_name": inferred,
+                "inferred_first_name": inferred,
+                "company": "",
+                "suppressed": False,
+            }
+        full_name = prospects.known_name(row["name"]) or prospects.known_name(row["prospect_name"])
+        company = prospects.known_name(row["company"])
+        first_name = (
+            full_name.split()[0]
+            if full_name and full_name.casefold() != company.casefold()
+            else infer_first_name_from_email(to_addr)
+        )
+        return {
+            "found": True,
+            "email": to_addr,
+            "contact_id": row["contact_id"],
+            "prospect_id": row["prospect_id"],
+            "name": full_name,
+            "first_name": first_name,
+            "inferred_first_name": "",
+            "company": company,
+            "title": row["title"] or "",
+            "city": row["city"] or "",
+            "state": region_name(row["region"]) if row["region"] else "",
+            "niche": row["niche"] or "",
+            "suppressed": bool(row["suppressed"]),
+        }
+
     def compose_email(self, data):
         to_addr = address_for("email", field(data, "to", 254))
         name = field(data, "name", 120, False)
+        company = field(data, "company", 120, False)
         subject = field(data, "subject", 130)
         body = field(data, "body", 12000)
         request_id = "compose:" + field(data, "request_id", 80)
@@ -2413,8 +2563,24 @@ class Desk:
                 ).lastrowid
             else:
                 contact_id = contact["id"]
-                if name and not (contact["name"] or "").strip():
+                if name and (not (contact["name"] or "").strip() or (contact["name"] or "").strip() != name):
                     db.execute("UPDATE contacts SET name=? WHERE id=?", (name, contact_id))
+            if company or name:
+                link = db.execute("SELECT prospect_id FROM prospect_channels WHERE contact_id=?", (contact_id,)).fetchone()
+                if link:
+                    pid = link["prospect_id"]
+                    if name and company:
+                        db.execute("UPDATE prospects SET name=?, company=? WHERE id=?", (name, company, pid))
+                    elif company:
+                        db.execute("UPDATE prospects SET company=? WHERE id=?", (company, pid))
+                    elif name:
+                        db.execute("UPDATE prospects SET name=CASE WHEN TRIM(name)='' THEN ? ELSE name END WHERE id=?", (name, pid))
+                elif company:
+                    pid = db.execute(
+                        "INSERT INTO prospects(name,company,created) VALUES (?,?,?)",
+                        (name, company, now()),
+                    ).lastrowid
+                    db.execute("INSERT OR IGNORE INTO prospect_channels(contact_id,prospect_id) VALUES (?,?)", (contact_id, pid))
             queued = self.make_message(db, contact_id, None, "manual", body, subject)
             db.execute("UPDATE messages SET source_id=? WHERE id=?", (request_id, queued))
         return {"contact_id": contact_id, "queued": True}

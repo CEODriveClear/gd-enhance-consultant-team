@@ -1472,11 +1472,19 @@
           <div class="mailbox-grid">
             <label>To (email address)<input name="to" type="email" maxlength="254" placeholder="client@company.com" required></label>
             <label>Recipient name (optional)<input name="name" maxlength="120" placeholder="Alex Rivera"></label>
+            <label>Company (optional)<input name="company" maxlength="120" placeholder="Acme Dental"></label>
           </div>
+          <p id="compose-recipient-hint" class="hint" role="status" hidden></p>
           <label>Subject<input name="subject" maxlength="130" placeholder="Quick question" required></label>
-          <label>Message<textarea name="body" rows="5" maxlength="12000" placeholder="Write your email here..." required></textarea></label>
+          <div class="unibox-copilot-bar" role="group" aria-label="Autofill recipient tokens">
+            <small class="hint">Autofill:</small>
+            <button type="button" class="unibox-copilot-pill" data-compose-token="{first_name}">+ First Name</button>
+            <button type="button" class="unibox-copilot-pill" data-compose-token="{company}">+ Company</button>
+            <small class="hint">([First Name] &amp; [Company] also autofill automatically on send)</small>
+          </div>
+          <label>Message<textarea name="body" rows="5" maxlength="12000" placeholder="Hi {first_name},&#10;&#10;Write your email here..." required></textarea></label>
           <div class="signature-attach-bar" id="compose-sig-bar">
-            <span>Signature &amp; GD Enhance banner will be added automatically.</span>
+            <span>Signature, GD Enhance banner &amp; opt-out unsubscribe link will be added automatically.</span>
             <button type="button" class="link-btn" data-open-signature>Edit signature &amp; banner</button>
           </div>
           <div class="actions">
@@ -1574,11 +1582,13 @@
                 <button type="button" class="unibox-copilot-pill" data-ai-intent="details">Send details</button>
                 <button type="button" class="unibox-copilot-pill" data-ai-intent="objection">Handle objection</button>
                 <button type="button" class="unibox-copilot-pill" data-ai-intent="nudge">Soft follow-up</button>
+                <button type="button" class="unibox-copilot-pill" data-reply-token="{first_name}">+ First Name</button>
+                <button type="button" class="unibox-copilot-pill" data-reply-token="{company}">+ Company</button>
               </div>
               <label id="reply-subject">Subject<input name="subject" maxlength="130"></label>
               <label>Your reply<textarea name="body" rows="4" maxlength="12000" placeholder="Write your reply…" required></textarea></label>
               <div class="signature-attach-bar" id="reply-sig-bar">
-                <span>Signature &amp; GD Enhance banner will be added automatically.</span>
+                <span>Signature, GD Enhance banner &amp; opt-out unsubscribe link will be added automatically.</span>
                 <button type="button" class="link-btn" data-open-signature>Edit signature &amp; banner</button>
               </div>
               <div class="actions">

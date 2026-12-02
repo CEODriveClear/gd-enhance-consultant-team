@@ -296,7 +296,7 @@ def _linkify_escaped(text_html):
 
 
 def format_email_document(body_text, signature, *, include_signature=True, promotional=False,
-                          unsubscribe_url="", banner_src=f"cid:{BANNER_CID}"):
+                          include_unsubscribe=False, unsubscribe_url="", banner_src=f"cid:{BANNER_CID}"):
     """Build matched plain-text + crisp HTML email matching the GD Enhance template."""
     clean_body = (body_text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
 
@@ -347,32 +347,58 @@ def format_email_document(body_text, signature, *, include_signature=True, promo
             )
 
     footer_html = ""
-    if promotional:
+    if promotional or include_unsubscribe:
         mailing_addr = (signature.get("mailing_address") or "").strip() or "[GD Enhance mailing address]"
         unsub_href = (unsubscribe_url or "").strip() or "#unsubscribe"
-        plain_footer = (
-            f"Promotional email from GD Enhance\n"
-            f"{mailing_addr}\n"
-            f"Link or reply\n"
-            f"To stop receiving marketing emails from GD Enhance, unsubscribe here"
-            + (f" ({unsubscribe_url})" if unsubscribe_url else "")
-            + " or reply to this email."
-        )
-        plain_sections.append(plain_footer)
-        footer_html = (
-            '<div style="margin-top:18px;padding-top:12px;border-top:1px solid #e5e7eb;'
-            'font-family:Arial,Helvetica,sans-serif;font-size:11.5px;line-height:1.45;color:#526071;">'
-            '<p style="margin:0 0 6px 0;font-size:11.5px;color:#526071;">'
-            f'Promotional email from GD Enhance<br>{html.escape(mailing_addr)}'
-            "</p>"
-            '<p style="margin:0;font-size:11.5px;color:#526071;">'
-            '<strong style="font-weight:700;color:#182439;">Link or reply</strong><br>'
-            'To stop receiving marketing emails from GD Enhance, '
-            f'<a href="{html.escape(unsub_href, quote=True)}" style="color:#1746a2;text-decoration:underline;">unsubscribe here</a> '
-            "or reply to this email."
-            "</p>"
-            "</div>"
-        )
+        if promotional:
+            plain_footer = (
+                f"Promotional email from GD Enhance\n"
+                f"{mailing_addr}\n"
+                f"Link or reply\n"
+                f"To stop receiving marketing emails from GD Enhance, unsubscribe here"
+                + (f" ({unsubscribe_url})" if unsubscribe_url else "")
+                + " or reply to this email."
+            )
+            plain_sections.append(plain_footer)
+            footer_html = (
+                '<div style="margin-top:18px;padding-top:12px;border-top:1px solid #e5e7eb;'
+                'font-family:Arial,Helvetica,sans-serif;font-size:11.5px;line-height:1.45;color:#526071;">'
+                '<p style="margin:0 0 6px 0;font-size:11.5px;color:#526071;">'
+                f'Promotional email from GD Enhance<br>{html.escape(mailing_addr)}'
+                "</p>"
+                '<p style="margin:0;font-size:11.5px;color:#526071;">'
+                '<strong style="font-weight:700;color:#182439;">Link or reply</strong><br>'
+                'To stop receiving marketing emails from GD Enhance, '
+                f'<a href="{html.escape(unsub_href, quote=True)}" style="color:#1746a2;text-decoration:underline;">unsubscribe here</a> '
+                "or reply to this email."
+                "</p>"
+                "</div>"
+            )
+        else:
+            addr_plain = f"{mailing_addr}\n" if mailing_addr and mailing_addr != "[GD Enhance mailing address]" else ""
+            plain_footer = (
+                f"{addr_plain}"
+                f"To stop receiving emails from GD Enhance, unsubscribe here"
+                + (f" ({unsubscribe_url})" if unsubscribe_url else "")
+                + " or reply to this email."
+            )
+            plain_sections.append(plain_footer)
+            addr_html = (
+                f'<p style="margin:0 0 6px 0;font-size:11.5px;color:#526071;">{html.escape(mailing_addr)}</p>'
+                if mailing_addr and mailing_addr != "[GD Enhance mailing address]"
+                else ""
+            )
+            footer_html = (
+                '<div style="margin-top:18px;padding-top:12px;border-top:1px solid #e5e7eb;'
+                'font-family:Arial,Helvetica,sans-serif;font-size:11.5px;line-height:1.45;color:#526071;">'
+                f"{addr_html}"
+                '<p style="margin:0;font-size:11.5px;color:#526071;">'
+                'To stop receiving emails from GD Enhance, '
+                f'<a href="{html.escape(unsub_href, quote=True)}" style="color:#1746a2;text-decoration:underline;">unsubscribe here</a> '
+                "or reply to this email."
+                "</p>"
+                "</div>"
+            )
 
     full_plain = "\n\n".join(s for s in plain_sections if s)
     full_html = (
@@ -523,15 +549,17 @@ class MailboxManager:
         self.invalidate_signature()
         return {"signature": self.signature()}
 
-    def render_email(self, body_text, *, is_campaign=False, unsubscribe_url="", for_browser=False):
+    def render_email(self, body_text, *, is_campaign=False, include_unsubscribe=None, unsubscribe_url="", for_browser=False):
         sig = self.signature()
         include_sig = sig["include_in_campaigns"] if is_campaign else sig["include_in_inbox"]
         banner_src = sig["banner_url"] if for_browser else f"cid:{BANNER_CID}"
+        show_unsub = is_campaign if include_unsubscribe is None else bool(include_unsubscribe)
         return format_email_document(
             body_text,
             sig,
             include_signature=include_sig,
             promotional=is_campaign,
+            include_unsubscribe=show_unsub,
             unsubscribe_url=unsubscribe_url,
             banner_src=banner_src,
         )

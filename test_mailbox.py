@@ -285,6 +285,97 @@ class MailboxIntegrationTest(unittest.TestCase):
         domains = bulk.domains()["domains"]
         self.assertTrue(any(d["domain"] == "gdenhance.agency" and d["ready"] for d in domains))
 
+    def test_personal_email_autofills_brackets_name_company_and_includes_unsubscribe(self):
+        import re
+        desk = self._make_desk({"SMTP_PASSWORD": "env-password"})
+        desk.mailbox.save_signature({
+            "name": "Mark Saffa",
+            "title": "Co-Founder, GD Enhance",
+            "phone": "918.779.8971",
+            "mailing_address": "123 Main St, Tulsa, OK 74103",
+            "include_banner": True,
+            "include_in_inbox": True,
+            "include_in_campaigns": True,
+        }, field, Invalid)
+        desk.import_csv({
+            "list_name": "CRM Prospects",
+            "confirm_consent": True,
+            "csv": (
+                "first_name,company,email,city,state,email_opt_in,consent_source,consent_at\n"
+                "Alex Rivera,Sooner Dental,alex@sooner.example,Tulsa,Oklahoma,yes,form,2026-12-01T10:00:00Z\n"
+            ),
+        })
+
+        # Recipient lookup detects CRM contact + company automatically
+        lookup = desk.lookup_email_recipient("alex@sooner.example")
+        self.assertTrue(lookup["found"])
+        self.assertEqual(lookup["name"], "Alex Rivera")
+        self.assertEqual(lookup["first_name"], "Alex")
+        self.assertEqual(lookup["company"], "Sooner Dental")
+
+        # Personal email sent WITHOUT passing name/company still detects CRM contact and replaces [first name] + [Company]
+        desk.compose_email({
+            "to": "alex@sooner.example",
+            "subject": "Quick idea for [Company]",
+            "body": "Hi [first name],\n\nLoved checking out [Company] in [city].",
+            "request_id": "personal-crm-1",
+        })
+        fake_smtp = MagicMock()
+        fake_smtp.__enter__.return_value = fake_smtp
+        with patch("mailbox.smtplib.SMTP_SSL", return_value=fake_smtp):
+            self.assertTrue(desk.dispatch())
+
+        sent_msg = fake_smtp.send_message.call_args.args[0]
+        self.assertEqual(sent_msg["Subject"], "Quick idea for Sooner Dental")
+        html_part = sent_msg.get_body(preferencelist=("html",)).get_content()
+        text_part = sent_msg.get_body(preferencelist=("plain",)).get_content()
+        self.assertIn("Hi Alex,", text_part)
+        self.assertIn("Sooner Dental in Tulsa.", text_part)
+        self.assertNotIn("[first name]", text_part)
+        self.assertNotIn("[Company]", text_part)
+        # Opt-out link & mailing address from Campaigns Builder signature settings are included!
+        self.assertIn("123 Main St, Tulsa, OK 74103", html_part)
+        self.assertIn(">unsubscribe here</a>", html_part)
+        self.assertIn("https://gdenhance.group/unsubscribe/", html_part)
+        self.assertIn("List-Unsubscribe", sent_msg)
+
+        # Clicking the opt-out link from the personal email suppresses the contact cleanly
+        token = re.search(r"https://gdenhance\.group/unsubscribe/([0-9]+-[0-9a-f]{64})", html_part).group(1)
+        bulk = BulkCampaigns(desk)
+        self.assertTrue(bulk.unsubscribe(token))
+
+        # Personal email with explicit optional name & company on a brand-new recipient
+        desk.compose_email({
+            "to": "jordan@freshbrand.example",
+            "name": "Jordan Lee",
+            "company": "Fresh Brand Co",
+            "subject": "Hello {first_name}",
+            "body": "Hi [First Name],\n\nReaching out about {{company}}.",
+            "request_id": "personal-new-2",
+        })
+        with patch("mailbox.smtplib.SMTP_SSL", return_value=fake_smtp):
+            self.assertTrue(desk.dispatch())
+        sent_msg2 = fake_smtp.send_message.call_args.args[0]
+        self.assertEqual(sent_msg2["Subject"], "Hello Jordan")
+        text_part2 = sent_msg2.get_body(preferencelist=("plain",)).get_content()
+        self.assertIn("Hi Jordan,", text_part2)
+        self.assertIn("Reaching out about Fresh Brand Co.", text_part2)
+        self.assertIn("unsubscribe here", text_part2)
+
+        # Brand-new recipient with no name/company entered infers first name from first.last@ and never leaks brackets
+        desk.compose_email({
+            "to": "taylor.brooks@example.org",
+            "subject": "Quick note",
+            "body": "Hi [first name], let's connect.",
+            "request_id": "personal-infer-3",
+        })
+        with patch("mailbox.smtplib.SMTP_SSL", return_value=fake_smtp):
+            self.assertTrue(desk.dispatch())
+        sent_msg3 = fake_smtp.send_message.call_args.args[0]
+        text_part3 = sent_msg3.get_body(preferencelist=("plain",)).get_content()
+        self.assertIn("Hi Taylor, let's connect.", text_part3)
+        self.assertNotIn("[first name]", text_part3)
+
 
 if __name__ == "__main__":
     unittest.main()
