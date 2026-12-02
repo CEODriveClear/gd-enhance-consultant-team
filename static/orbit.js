@@ -11,10 +11,10 @@ function makeOrbitTexture() {
   const centerX = 384, centerY = 320, radius = 216;
 
   let light = ctx.createRadialGradient(centerX-60,centerY-20,12,centerX,centerY,radius*1.58);
-  light.addColorStop(0,"#e07a5f44");
-  light.addColorStop(.53,"#c6634224");
-  light.addColorStop(.79,"#a84e320e");
-  light.addColorStop(1,"#a84e3200");
+  light.addColorStop(0,"#6653ec52");
+  light.addColorStop(.53,"#6245d32b");
+  light.addColorStop(.79,"#5833ce10");
+  light.addColorStop(1,"#5833ce00");
   ctx.fillStyle = light;
   ctx.fillRect(0,0,texture.width,texture.height);
 
@@ -26,19 +26,19 @@ function makeOrbitTexture() {
     ctx.stroke();
   }
 
-  orbit(302,111,-.31,"#e07a5f58");
-  orbit(336,152,-.31,"#e07a5f24");
-  orbit(294,108,.39,"#f2cc8f32");
+  orbit(302,111,-.31,"#7268e65c");
+  orbit(336,152,-.31,"#7268e626");
+  orbit(294,108,.39,"#596fff34");
   ctx.beginPath();
   ctx.arc(centerX,centerY,radius,0,Math.PI*2);
   light = ctx.createRadialGradient(centerX-75,centerY-86,15,centerX+11,centerY+22,radius*1.12);
-  light.addColorStop(0,"#2e221e");
-  light.addColorStop(.52,"#1d1716");
-  light.addColorStop(.83,"#14100f");
-  light.addColorStop(1,"#0e0c0b");
+  light.addColorStop(0,"#2f236b");
+  light.addColorStop(.52,"#1d1b49");
+  light.addColorStop(.83,"#10132d");
+  light.addColorStop(1,"#0b1024");
   ctx.fillStyle = light;
   ctx.fill();
-  ctx.strokeStyle = "#e07a5f88";
+  ctx.strokeStyle = "#8477ef90";
   ctx.lineWidth = 1.15;
   ctx.stroke();
 
@@ -59,18 +59,18 @@ function makeOrbitTexture() {
       const texture = Math.sin(longitude*4+lat*1.9) + .8*Math.cos(lat*8-longitude*2) + .36*Math.sin(longitude*12+lat*17);
       const active = texture > .15;
       ctx.globalAlpha = (.21+.52*z)*(active ? .72 : .35);
-      ctx.fillStyle = x > .2 ? "#f2cc8f" : "#e07a5f";
+      ctx.fillStyle = x > .2 ? "#759cff" : "#a48bff";
       ctx.beginPath();
       ctx.arc(px,py,(active ? 1.8 : 1.0)*(.55+z*.46),0,Math.PI*2);
       ctx.fill();
     }
   }
   ctx.restore();
-  orbit(215,62,-.36,"#f2cc8f32");
-  orbit(114,216,.29,"#e07a5f36");
-  orbit(183,216,-.21,"#d977452a");
+  orbit(215,62,-.36,"#9d85fc31");
+  orbit(114,216,.29,"#7b89fb37");
+  orbit(183,216,-.21,"#7e73e62b");
 
-  for (const [x,y,color] of [[129,398,"#e07a5f"],[627,226,"#f2cc8f"],[268,333,"#d97745"],[509,385,"#81b29a"]]) {
+  for (const [x,y,color] of [[129,398,"#a085ff"],[627,226,"#63d2ff"],[268,333,"#997bff"],[509,385,"#6da6ff"]]) {
     const glow = ctx.createRadialGradient(x,y,0,x,y,17);
     glow.addColorStop(0,color);
     glow.addColorStop(.22,color+"5c");

@@ -1,13 +1,13 @@
 "use strict";
 
 const atlasStages = [
-  {id:"new", label:"New", x:-554, y:-106, color:"#a8a29e", shape:"●"},
-  {id:"attempted", label:"Attempted", x:-382, y:168, color:"#d97745", shape:"■"},
-  {id:"engaged", label:"Engaged", x:-205, y:-178, color:"#76b5c5", shape:"◆"},
-  {id:"qualified", label:"Qualified", x:39, y:184, color:"#e07a5f", shape:"▲"},
-  {id:"booked", label:"Booked", x:225, y:-173, color:"#f2cc8f", shape:"⬢"},
-  {id:"won", label:"Won", x:428, y:155, color:"#81b29a", shape:"✦"},
-  {id:"lost", label:"Closed", x:563, y:-102, color:"#78716c", shape:"✚"},
+  {id:"new", label:"New", x:-554, y:-106, color:"#85a3ff", shape:"●"},
+  {id:"attempted", label:"Attempted", x:-382, y:168, color:"#b894ff", shape:"■"},
+  {id:"engaged", label:"Engaged", x:-205, y:-178, color:"#66daf8", shape:"◆"},
+  {id:"qualified", label:"Qualified", x:39, y:184, color:"#f094e0", shape:"▲"},
+  {id:"booked", label:"Booked", x:225, y:-173, color:"#ffcd89", shape:"⬢"},
+  {id:"won", label:"Won", x:428, y:155, color:"#77e8b5", shape:"✦"},
+  {id:"lost", label:"Closed", x:563, y:-102, color:"#a9acc7", shape:"✚"},
 ];
 
 const closeZoom = 2.2;
@@ -478,7 +478,7 @@ class ProspectAtlas {
     if (!detail) this.drawClusters(ctx);
     else this.drawNames(ctx);
     const chosen = this.position(this.selected);
-    if (chosen) this.drawRing(ctx,chosen.x,chosen.y,"#f2cc8f",11);
+    if (chosen) this.drawRing(ctx,chosen.x,chosen.y,"#ece3ff",11);
     if (this.focused && !this.flight) {
       this.view.dataset.focused = String(this.focused);
       this.focused = null;
@@ -492,7 +492,7 @@ class ProspectAtlas {
       ctx.moveTo(...this.screen(from.x,from.y));
       const midpoint = this.screen((from.x+to.x)/2,(from.y+to.y)/2-105);
       ctx.quadraticCurveTo(...midpoint,...this.screen(to.x,to.y));
-      ctx.strokeStyle = "#e07a5fad";
+      ctx.strokeStyle = "#ae94ffad";
       ctx.stroke();
       this.drawRing(ctx,x,y,atlasStages[to.stage].color,13);
       if (t === 1) this.movement = null;
@@ -518,7 +518,7 @@ class ProspectAtlas {
       if (detail && this.filter.stage && this.filter.stage !== stage.id) continue;
       const selected = this.filter.stage === stage.id;
       const line = field.createLinearGradient(root[0],root[1],point[0],point[1]);
-      line.addColorStop(0,"#e07a5f18");
+      line.addColorStop(0,"#8274ff18");
       line.addColorStop(.54,stage.color + (selected ? "aa" : "52"));
       line.addColorStop(1,stage.color + (selected ? "ee" : "82"));
       field.strokeStyle = line;
@@ -560,10 +560,10 @@ class ProspectAtlas {
       ctx.lineTo(x,y);
       ctx.strokeStyle = stage.color + "35";
       ctx.stroke();
-      ctx.fillStyle = "#f5f1eb";
+      ctx.fillStyle = "#e3e5fb";
       ctx.fillText(sum.toLocaleString(),x,y+23);
       if (this.camera.zoom > 1.12) {
-        ctx.fillStyle = "#9f9489";
+        ctx.fillStyle = "#9ca8cb";
         ctx.fillText(c.label.slice(0,29),x,y+38);
       }
     });
@@ -579,9 +579,9 @@ class ProspectAtlas {
       const tile = Math.floor(x/125) + ":" + Math.floor(y/20);
       if (!selected && used.has(tile)) return;
       used.add(tile);
-      ctx.strokeStyle = "#0e0c0b";
+      ctx.strokeStyle = "#0b0e1d";
       ctx.lineWidth = 3;
-      ctx.fillStyle = selected ? "#f2cc8f" : "#d8cfc2";
+      ctx.fillStyle = selected ? "#ece3ff" : "#c1c9e5";
       const name = this.rows[i][8].slice(0,25);
       ctx.strokeText(name,x+7,y-5);
       ctx.fillText(name,x+7,y-5);

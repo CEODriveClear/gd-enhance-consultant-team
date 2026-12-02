@@ -1,19 +1,19 @@
 /* Superneon Workspace Surface Unification across all views, forms, tables & dialogs */
 .workspace [data-view],
 :is(.auth-shell, .public-page, .prospect-drawer, .command-palette) {
-  --work-text: #f5f1eb;
-  --work-muted: #9f9489;
-  --work-violet: #f2cc8f;
-  --work-teal: #81b29a;
+  --work-text: #f8f7ff;
+  --work-muted: #9a94b4;
+  --work-violet: #cfb6ff;
+  --work-teal: #5eead4;
   --work-edge: rgba(255, 255, 255, 0.085);
   --work-line: rgba(255, 255, 255, 0.06);
-  --work-field: #120f0d;
-  --work-panel: rgba(23, 20, 18, 0.92);
-  --work-inset: #120f0d;
-  --work-accent: #e07a5f;
+  --work-field: #080710;
+  --work-panel: rgba(12, 11, 21, 0.92);
+  --work-inset: #080710;
+  --work-accent: #a855f7;
   --work-radius: 20px;
   --muted: var(--work-muted);
-  --focus: var(--work-violet);
+  --focus: var(--work-teal);
   color: var(--work-text);
 }
 
@@ -30,10 +30,10 @@
   border: 1px solid rgba(255, 255, 255, 0.095);
   border-radius: 22px;
   background:
-    radial-gradient(ellipse 56% 85% at 92% 18%, rgba(217, 119, 69, 0.18), transparent 48%),
-    radial-gradient(ellipse 64% 92% at 72% 10%, rgba(224, 122, 95, 0.24), transparent 58%),
-    radial-gradient(ellipse 46% 70% at 4% -30%, rgba(242, 204, 143, 0.16), transparent 60%),
-    linear-gradient(155deg, rgba(29, 25, 22, 0.94), rgba(19, 16, 14, 0.96) 66%);
+    radial-gradient(ellipse 56% 85% at 92% 18%, rgba(251, 146, 60, 0.18), transparent 48%),
+    radial-gradient(ellipse 64% 92% at 72% 10%, rgba(168, 85, 247, 0.24), transparent 58%),
+    radial-gradient(ellipse 46% 70% at 4% -30%, rgba(232, 121, 249, 0.16), transparent 60%),
+    linear-gradient(155deg, rgba(16, 13, 29, 0.94), rgba(9, 8, 17, 0.96) 66%);
   backdrop-filter: blur(18px);
   box-shadow: inset 0 1px rgba(255, 255, 255, 0.12), 0 18px 48px rgba(0, 0, 0, 0.48);
 }
@@ -43,7 +43,7 @@
   font-weight: 670;
   line-height: 1.06;
   letter-spacing: -.05em;
-  background: linear-gradient(180deg, #ffffff 22%, #d8cfc2 100%);
+  background: linear-gradient(180deg, #ffffff 22%, #cdc2eb 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -57,7 +57,7 @@
   font-size: .7rem;
   font-weight: 700;
   letter-spacing: .1em;
-  background: linear-gradient(90deg, #f2cc8f, #d97745);
+  background: linear-gradient(90deg, #c084fc, #fb923c);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -68,7 +68,7 @@
   width: 16px;
   height: 2px;
   border-radius: 999px;
-  background: linear-gradient(90deg, #e07a5f, #d97745);
+  background: linear-gradient(90deg, #a855f7, #fb923c);
 }
 
 .workspace [data-view] .page-head p:not(.eyebrow) {
@@ -89,10 +89,10 @@
 
 .workspace :is([data-view="lists"], [data-view="leads"], [data-view="discovery"], [data-view="appointments"]) .search-panel {
   background:
-    radial-gradient(ellipse at 98% -28%, rgba(224, 122, 95, 0.24), transparent 58%),
-    radial-gradient(ellipse at 86% 120%, rgba(217, 119, 69, 0.1), transparent 52%),
+    radial-gradient(ellipse at 98% -28%, rgba(168, 85, 247, 0.24), transparent 58%),
+    radial-gradient(ellipse at 86% 120%, rgba(251, 146, 60, 0.1), transparent 52%),
     var(--work-panel);
-  border-color: rgba(242, 204, 143, 0.22);
+  border-color: rgba(196, 168, 255, 0.22);
 }
 
 .workspace [data-view]:not(:where([data-view="overview"], [data-view="territory"])) .panel h2 {
@@ -111,17 +111,17 @@
 .workspace [data-view]:not(:where([data-view="overview"], [data-view="territory"])) .secondary,
 :is(.auth-shell, .public-page, .prospect-drawer) .secondary {
   border-color: rgba(255, 255, 255, 0.14);
-  background: rgba(29, 25, 22, 0.88);
-  color: #e6dfd4;
+  background: rgba(16, 15, 27, 0.88);
+  color: #e9e4fa;
   box-shadow: inset 0 1px rgba(255, 255, 255, 0.08);
 }
 
 .workspace [data-view]:not(:where([data-view="overview"], [data-view="territory"])) .secondary:not(:disabled):hover,
 :is(.auth-shell, .public-page, .prospect-drawer) .secondary:not(:disabled):hover {
-  border-color: rgba(242, 204, 143, 0.46);
-  background: rgba(46, 39, 34, 0.96);
+  border-color: rgba(207, 182, 255, 0.46);
+  background: rgba(29, 25, 49, 0.96);
   color: #ffffff;
-  box-shadow: 0 0 18px rgba(224, 122, 95, 0.22), inset 0 1px rgba(255, 255, 255, 0.14);
+  box-shadow: 0 0 18px rgba(168, 85, 247, 0.22), inset 0 1px rgba(255, 255, 255, 0.14);
 }
 
 .workspace [data-view]:not(:where([data-view="overview"], [data-view="territory"])) :is(input:not([type="checkbox"]), textarea, select),
@@ -134,7 +134,7 @@
 }
 
 .workspace [data-view]:not(:where([data-view="overview"], [data-view="territory"])) :is(input, textarea)::placeholder,
-:is(.auth-shell, .public-page, .prospect-drawer, .command-palette) :is(input, textarea)::placeholder { color: #786d63; }
+:is(.auth-shell, .public-page, .prospect-drawer, .command-palette) :is(input, textarea)::placeholder { color: #746d91; }
 
 .workspace [data-view] .grid label { align-content: start; }
 
@@ -143,7 +143,7 @@
   border-color: var(--work-edge);
   border-radius: 15px;
   background: var(--work-inset);
-  scrollbar-color: rgba(242, 204, 143, 0.32) transparent;
+  scrollbar-color: rgba(196, 168, 255, 0.32) transparent;
 }
 
 .workspace [data-view]:not(:where([data-view="overview"], [data-view="territory"])) :is(th, td) {
@@ -153,7 +153,7 @@
 
 .workspace [data-view]:not(:where([data-view="overview"], [data-view="territory"])) th {
   color: var(--work-muted);
-  background: #1f1a17;
+  background: #121020;
   font-size: .7rem;
   font-weight: 650;
   text-transform: uppercase;
@@ -161,7 +161,7 @@
 }
 
 .workspace [data-view]:not(:where([data-view="overview"], [data-view="territory"])) tbody tr:not(:last-child):nth-child(even) td { background: rgba(255, 255, 255, 0.015); }
-.workspace [data-view]:not(:where([data-view="overview"], [data-view="territory"])) tbody tr:is(:hover, :focus-within) td { background: rgba(224, 122, 95, 0.1); }
+.workspace [data-view]:not(:where([data-view="overview"], [data-view="territory"])) tbody tr:is(:hover, :focus-within) td { background: rgba(168, 85, 247, 0.1); }
 
 .workspace [data-view]:not(:where([data-view="overview"], [data-view="territory"])) td[colspan] {
   padding-block: 22px;
@@ -172,23 +172,23 @@
 
 /* Customer Lists */
 #import a[href="/sample.csv"] {
-  color: #f7e2c4;
+  color: #efe7ff;
   padding: 6px 13px;
-  border: 1px solid rgba(242, 204, 143, 0.34);
+  border: 1px solid rgba(196, 168, 255, 0.34);
   border-radius: 999px;
-  background: rgba(54, 34, 26, 0.82);
+  background: rgba(34, 24, 62, 0.82);
   font-size: .76rem;
   font-weight: 580;
   text-decoration: none;
   transition: border-color .16s, background-color .16s, box-shadow .16s;
 }
 #import a[href="/sample.csv"]:hover {
-  border-color: rgba(242, 204, 143, 0.58);
-  background: rgba(80, 46, 34, 0.92);
-  box-shadow: 0 0 16px rgba(224, 122, 95, 0.24);
+  border-color: rgba(232, 121, 249, 0.58);
+  background: rgba(54, 34, 92, 0.92);
+  box-shadow: 0 0 16px rgba(168, 85, 247, 0.24);
 }
-#import input[type="file"] { min-height: 60px; padding: 11px; border-style: dashed; border-color: rgba(242, 204, 143, 0.28); }
-#import input::file-selector-button { min-height: 34px; background: rgba(68, 40, 30, 0.9); border-color: rgba(242, 204, 143, 0.42); }
+#import input[type="file"] { min-height: 60px; padding: 11px; border-style: dashed; border-color: rgba(196, 168, 255, 0.28); }
+#import input::file-selector-button { min-height: 34px; background: rgba(44, 28, 80, 0.9); border-color: rgba(196, 168, 255, 0.42); }
 
 /* Lead Finder (Businesses) */
 #lead-search .lead-search-fields { gap: 11px; }
@@ -196,12 +196,12 @@
 #lead-filters {
   border: 1px solid var(--work-edge);
   border-radius: 14px;
-  background: rgba(18, 15, 13, 0.72);
+  background: rgba(8, 7, 16, 0.72);
 }
 #lead-filters summary { margin: 0; padding: 10px 14px; color: var(--work-violet); }
 #lead-filters .grid { margin: 0; padding: 4px 14px 14px; }
-#lead-search .lead-setup { border-color: rgba(242, 204, 143, 0.32); background: rgba(58, 35, 27, 0.75); color: #f7e2c4; }
-#lead-workspace .lead-actions { background: rgba(29, 25, 22, 0.9); border-color: var(--work-edge); border-radius: 15px; }
+#lead-search .lead-setup { border-color: rgba(196, 168, 255, 0.32); background: rgba(36, 22, 64, 0.75); color: #efe6ff; }
+#lead-workspace .lead-actions { background: rgba(16, 14, 28, 0.9); border-color: var(--work-edge); border-radius: 15px; }
 #lead-workspace .lead-action-forms form { background: var(--work-inset); border-color: var(--work-edge); border-radius: 13px; }
 #lead-selected { color: var(--work-teal); font-variant-numeric: tabular-nums; }
 #lead-results td { min-width: 105px; white-space: normal; }
@@ -214,7 +214,7 @@
 #scan-status {
   margin: 10px 0;
   padding: 10px 14px 10px 30px;
-  background: rgba(33, 28, 25, 0.9);
+  background: rgba(18, 16, 32, 0.9);
   border: 1px solid var(--work-edge);
   border-radius: 13px;
 }
@@ -229,7 +229,7 @@
   min-height: clamp(185px, 28vh, 280px);
   display: grid;
   place-items: center;
-  background: radial-gradient(ellipse at 50% 18%, rgba(224, 122, 95, 0.18), var(--work-panel) 66%);
+  background: radial-gradient(ellipse at 50% 18%, rgba(168, 85, 247, 0.18), var(--work-panel) 66%);
 }
 [data-view="inbox"] .inbox-layout:not(:has(.conversation)) .thread { display: none; }
 [data-view="inbox"] .conversations > .pill {
@@ -245,27 +245,27 @@
   place-items: center;
   width: 42px;
   height: 42px;
-  border: 1px solid rgba(242, 204, 143, 0.34);
+  border: 1px solid rgba(196, 168, 255, 0.34);
   border-radius: 13px;
   color: var(--work-violet);
-  background: rgba(58, 35, 27, 0.82);
-  box-shadow: 0 0 20px rgba(224, 122, 95, 0.22);
+  background: rgba(36, 24, 66, 0.82);
+  box-shadow: 0 0 20px rgba(168, 85, 247, 0.22);
   font: normal 18px/1 "Workspace Icons";
 }
 [data-view="inbox"] .conversation { border-radius: 12px; min-height: 48px; }
 [data-view="inbox"] .conversation:is(:hover, [aria-pressed="true"]) {
-  background: linear-gradient(135deg, rgba(198, 99, 66, 0.24), rgba(41, 35, 30, 0.92));
-  border-color: rgba(242, 204, 143, 0.36);
+  background: linear-gradient(135deg, rgba(124, 58, 237, 0.24), rgba(24, 19, 44, 0.92));
+  border-color: rgba(196, 168, 255, 0.36);
 }
-[data-view="inbox"] .conversation[aria-pressed="true"] { box-shadow: inset 2px 0 #f2cc8f; }
+[data-view="inbox"] .conversation[aria-pressed="true"] { box-shadow: inset 2px 0 #e879f9; }
 [data-view="inbox"] .thread { min-height: 270px; }
 [data-view="inbox"] #thread-head { padding-bottom: 13px; border-bottom: 1px solid var(--work-line); }
-[data-view="inbox"] .message { background: rgba(33, 28, 25, 0.92); border-color: var(--work-edge); border-radius: 14px; }
+[data-view="inbox"] .message { background: rgba(18, 17, 32, 0.92); border-color: var(--work-edge); border-radius: 14px; }
 [data-view="inbox"] .message.outbound {
-  background: linear-gradient(135deg, rgba(84, 48, 35, 0.65), rgba(38, 32, 28, 0.94));
-  border-color: rgba(242, 204, 143, 0.32);
+  background: linear-gradient(135deg, rgba(58, 30, 102, 0.65), rgba(22, 17, 42, 0.94));
+  border-color: rgba(196, 168, 255, 0.32);
 }
-[data-view="inbox"] .message.inbound { border-left-color: #81b29a; }
+[data-view="inbox"] .message.inbound { border-left-color: #5eead4; }
 
 /* Appointments */
 #slot { grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 11px 14px; }
@@ -274,8 +274,8 @@
 
 /* Auth, Public, Drawer, Palette */
 :is(.auth-shell, .public-page, .prospect-drawer, .command-palette) {
-  border-color: rgba(242, 204, 143, 0.22);
-  background: rgba(23, 20, 18, 0.95);
+  border-color: rgba(196, 168, 255, 0.22);
+  background: rgba(12, 11, 21, 0.95);
   box-shadow: inset 0 1px rgba(255, 255, 255, 0.11), 0 28px 86px rgba(0, 0, 0, 0.72);
 }
 .auth-shell { max-width: 940px; border-radius: 26px; }
@@ -283,17 +283,17 @@
 .auth-shell .login-art {
   border-color: rgba(255, 255, 255, 0.085);
   background:
-    radial-gradient(ellipse at 74% 26%, rgba(217, 119, 69, 0.22), transparent 46%),
-    radial-gradient(ellipse at 48% 50%, rgba(224, 122, 95, 0.3), transparent 64%),
-    radial-gradient(rgba(242, 204, 143, 0.28) .6px, transparent .85px),
-    #0e0c0b;
+    radial-gradient(ellipse at 74% 26%, rgba(251, 146, 60, 0.22), transparent 46%),
+    radial-gradient(ellipse at 48% 50%, rgba(168, 85, 247, 0.3), transparent 64%),
+    radial-gradient(rgba(196, 168, 255, 0.28) .6px, transparent .85px),
+    #07060d;
   background-size: auto, auto, 21px 21px, auto;
 }
 .auth-shell .login-return { color: var(--work-violet); }
 .public-page { width: calc(100% - 32px); }
-:is(.prospect-drawer, .command-palette)::backdrop { background: rgba(11, 9, 8, 0.7); backdrop-filter: blur(10px); }
+:is(.prospect-drawer, .command-palette)::backdrop { background: rgba(5, 4, 12, 0.7); backdrop-filter: blur(10px); }
 .prospect-drawer .drawer-head { border-color: var(--work-edge); }
-.prospect-drawer :is(.detail-method, .call-form) { border-color: var(--work-edge); background: rgba(29, 25, 22, 0.88); }
+.prospect-drawer :is(.detail-method, .call-form) { border-color: var(--work-edge); background: rgba(16, 14, 28, 0.88); }
 .prospect-drawer .detail-history li { border-color: var(--work-line); }
 
 @media (min-width: 1240px) {
