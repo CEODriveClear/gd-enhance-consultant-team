@@ -58,7 +58,6 @@ CREATE INDEX IF NOT EXISTS message_queue ON messages(status, due, id);
 CREATE INDEX IF NOT EXISTS message_thread ON messages(contact_id, id DESC);
 CREATE INDEX IF NOT EXISTS message_provider ON messages(provider_id);
 CREATE INDEX IF NOT EXISTS message_campaign ON messages(campaign_id, contact_id, id);
-CREATE INDEX IF NOT EXISTS message_bulk_run ON messages(bulk_run_id, contact_id, id);
 CREATE UNIQUE INDEX IF NOT EXISTS one_automated_reply
     ON messages(replied_to) WHERE kind = 'auto_reply';
 

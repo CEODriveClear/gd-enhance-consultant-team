@@ -295,6 +295,33 @@ class CRMUpgradesTest(unittest.TestCase):
         p_after = self.desk.prospect(p["id"])
         self.assertTrue(p_after["called"])
 
+    def test_legacy_database_migrates_cleanly_without_bulk_run_id(self):
+        import sqlite3
+        legacy_path = Path(self.tmp.name) / "legacy.sqlite3"
+        conn = sqlite3.connect(legacy_path)
+        conn.executescript("""
+            CREATE TABLE contacts (id INTEGER PRIMARY KEY, channel TEXT NOT NULL, address TEXT NOT NULL,
+                name TEXT NOT NULL, opted_in INTEGER NOT NULL, consent_source TEXT NOT NULL,
+                consent_at TEXT NOT NULL, suppressed INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE messages (id INTEGER PRIMARY KEY, contact_id INTEGER NOT NULL, campaign_id INTEGER,
+                kind TEXT NOT NULL, subject TEXT NOT NULL DEFAULT '', body TEXT NOT NULL,
+                status TEXT NOT NULL, due INTEGER NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL,
+                provider_id TEXT, rendered TEXT, source_id TEXT UNIQUE, opened INTEGER, replied_to INTEGER);
+            CREATE TABLE prospects (id INTEGER PRIMARY KEY, name TEXT NOT NULL DEFAULT '',
+                company TEXT NOT NULL DEFAULT '', stage TEXT, created INTEGER NOT NULL);
+            CREATE TABLE bulk_runs (id INTEGER PRIMARY KEY, request_id TEXT NOT NULL UNIQUE,
+                name TEXT NOT NULL, audience TEXT NOT NULL, messages TEXT NOT NULL,
+                starts INTEGER NOT NULL, created INTEGER NOT NULL, eligible INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'scheduled', finished INTEGER NOT NULL DEFAULT 0,
+                accepted INTEGER NOT NULL DEFAULT 0, delivered INTEGER NOT NULL DEFAULT 0,
+                issues INTEGER NOT NULL DEFAULT 0, skipped INTEGER NOT NULL DEFAULT 0);
+        """)
+        conn.commit()
+        conn.close()
+        legacy_settings = Settings({"APP_DB": str(legacy_path), "ADMIN_PASSWORD": "x" * 32})
+        migrated = Desk(legacy_settings, Providers(legacy_settings))
+        self.assertIn("rev", migrated.pulse())
+
 
 if __name__ == "__main__":
     unittest.main()
