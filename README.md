@@ -187,3 +187,14 @@ throughput and checkpointed SQLite bytes. Use `--app-dir` with an extracted
 checkout to measure an earlier revision. See
 [prospect scaling measurements](docs/prospect-scaling.md) for the performance
 table, volume sizing and migration timing.
+
+## Studio Production Pipeline Portal (`/studio`)
+
+A separate production pipeline, editor onboarding, and client video-review portal lives inside the same repository at `/studio` (full architecture in [docs/studio/BUILD_PLAN.md](docs/studio/BUILD_PLAN.md) and [docs/studio/RECON.md](docs/studio/RECON.md)):
+
+- **Portal Separation & Roles:** Admins can switch between the Sales CRM (`/`) and Studio (`/studio`) from the top bar and convert won prospects into Studio Brands via **Onboard to Studio** in the prospect drawer. Accounts with role `editor` or `supervisor` land directly in `/studio` and are blocked (`403`) from Sales CRM routes. Editors only see brands, projects, and tasks assigned to them and never see client pricing.
+- **9-Stage Production Pipeline & 6 Views:** `To Be Edited → Needs Review → Revisions Requested → Internal Approval → Awaiting Client Review → Approved → Planned → Posted (Locked) → Archive`, across **List**, **Board (Kanban)**, **Files**, **Workload**, **Calendar**, **Analytics**, and **Project-level** (`Pre-production → Delivered`) views, plus 2-pane **Filter**, **Display / Saved Views**, and **Variant Child Cuts**.
+- **Frame-Accurate Video Review Player (`?task=<id>`):** Version switcher (`V1 ▾` / `↑ V2`), `1 Plan — 2 Review — 3 Publish` stepper, sibling filmstrip, side-by-side version compare, `|-| Section` timecode ranges, `<canvas>` frame drawing annotations, voice notes, and strict **Internal vs Client** comment separation.
+- **Zero-Login Client Portals:** Share links at `/review/<token>` let clients review, draw, comment, approve, or request revisions (with grace-window undo and download locked until approved) without an account. Client request forms live at `/intake/<token>`, and editor self-onboarding links live at `/invite/<token>`.
+- **Demo Mode:** Starts with sample brands, projects, tasks across all 9 statuses, HQ SOP boards, and a demo client review link at `http://127.0.0.1:8765/review/demo-client-review-link`.
+- **Media Storage:** Uses local disk (`STUDIO_MEDIA_DIR`) with HTTP Range (`206`) video streaming by default, and automatically uses S3-compatible presigned uploads/downloads (Cloudflare R2, AWS S3, or Railway Bucket) when `STUDIO_S3_BUCKET`, `STUDIO_S3_ACCESS_KEY`, and `STUDIO_S3_SECRET_KEY` are configured.

@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#09090f">
+  <title>GD Studio · Production Pipeline</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/studio.css">
+  <link rel="stylesheet" href="/studio-player.css">
+  <script defer src="/studio-views.js"></script>
+  <script defer src="/studio-player.js"></script>
+  <script defer src="/studio-app.js"></script>
+</head>
+<body>
+  <div class="st-shell" id="studio-app">
+    <!-- Top Header Bar -->
+    <header class="st-topbar">
+      <div class="st-topbar-left">
+        <a href="/studio" class="st-logo">
+          <span class="st-logo-mark">GD</span>
+          <span id="st-workspace-name">GD STUDIO</span>
+        </a>
+        <span id="st-mode-badge" class="st-mode-badge" hidden>Demo</span>
+      </div>
+      <div class="st-topbar-right">
+        <button type="button" class="st-pill-btn sm" id="st-cmd-open" title="Quick search (Cmd+K)">🔍 Search <kbd style="opacity:.6;font-size:11px">⌘K</kbd></button>
+        <button type="button" class="st-icon-btn" id="st-notif-btn" title="Notifications">
+          🔔<span id="st-notif-badge" class="st-notif-dot" hidden>0</span>
+        </button>
+        <button type="button" class="st-icon-btn" id="st-theme-toggle" title="Toggle Dark / Light mode">◐</button>
+        <a href="/" class="st-pill-btn sm" id="st-crm-switch" hidden title="Switch to Sales CRM">⊞ Sales CRM</a>
+        <button type="button" class="st-pill-btn sm" id="st-signout-btn" hidden>Sign out</button>
+      </div>
+    </header>
+
+    <div class="st-body">
+      <!-- Far-Left 56px Icon Rail -->
+      <aside class="st-rail" aria-label="Studio Navigation">
+        <div class="st-rail-group">
+          <button type="button" class="st-rail-btn active" data-section="workspace" title="Workspace Pipeline">⊞</button>
+          <button type="button" class="st-rail-btn" data-section="hq" title="HQ · Internal SOPs & Style Guides">🏢</button>
+          <button type="button" class="st-rail-btn" data-section="intake" title="Client Intake Queue" id="st-rail-intake" hidden>📥</button>
+        </div>
+        <div class="st-rail-group">
+          <button type="button" class="st-rail-btn" data-section="automations" title="Pipeline Automations">⚡</button>
+          <button type="button" class="st-rail-btn" data-section="trash" title="Trash">
+            🗑<span class="st-rail-badge" id="st-trash-badge" hidden>0</span>
+          </button>
+          <button type="button" class="st-rail-btn" id="st-settings-btn" title="Settings · Team, Clients & Workflow">⚙</button>
+          <div class="st-avatar" id="st-user-avatar" title="Account">A</div>
+        </div>
+      </aside>
+
+      <!-- Secondary Collapsible Brand / Project Tree Sidebar -->
+      <aside class="st-tree" id="st-tree" aria-label="Brands and Projects">
+        <div class="st-tree-top">
+          <button type="button" class="st-all-brands-btn active" id="st-all-brands">All brands</button>
+          <button type="button" class="st-add-btn" id="st-tree-add" title="Add Brand, Folder or Project">+</button>
+        </div>
+        <div class="st-tree-search">
+          <input id="st-tree-search" type="search" placeholder="Filter brands & projects…">
+        </div>
+        <div class="st-tree-list" id="st-tree-list"></div>
+        <div class="st-tree-foot">
+          <div class="st-level-toggle" role="tablist" aria-label="Pipeline Level">
+            <button type="button" class="active" data-level="task">Task level</button>
+            <button type="button" data-level="project">Project level</button>
+          </div>
+          <div class="st-storage-box">
+            <div style="display:flex;justify-content:space-between">
+              <span id="st-storage-label">0 GB used</span>
+              <span id="st-storage-backend">Local</span>
+            </div>
+            <div class="st-storage-bar"><span id="st-storage-fill" style="width:2%"></span></div>
+          </div>
+          <div class="st-tree-foot-row">
+            <select id="st-sort-select" class="st-pill-btn sm" style="flex:1">
+              <option value="custom">Sort: Custom</option>
+              <option value="deadline">Sort: Deadline</option>
+              <option value="updated">Sort: Recently updated</option>
+              <option value="newest">Sort: Newest</option>
+              <option value="priority">Sort: Priority</option>
+              <option value="title">Sort: Title A–Z</option>
+            </select>
+            <button type="button" class="st-icon-btn" id="st-tree-collapse" title="Collapse sidebar">◧</button>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Main Workspace Canvas -->
+      <main class="st-main">
+        <!-- Context Header -->
+        <div class="st-ws-header" id="st-ws-header">
+          <div class="st-ws-title-row">
+            <button type="button" class="st-icon-btn" id="st-tree-expand" hidden title="Expand sidebar">◧</button>
+            <h1 class="st-ws-title" id="st-scope-title">All brands</h1>
+            <div class="st-ws-meta" id="st-scope-meta"></div>
+          </div>
+          <div class="st-ws-header-right" id="st-scope-actions"></div>
+        </div>
+
+        <!-- Pipeline Toolbar -->
+        <div class="st-toolbar" id="st-toolbar">
+          <div class="st-toolbar-left">
+            <button type="button" class="st-pill-btn primary" id="st-new-task-btn">New Task +</button>
+            <div class="st-search-wrap">
+              <span class="st-search-ico">🔍</span>
+              <input type="search" id="st-task-search" placeholder="Search tasks…">
+            </div>
+            <button type="button" class="st-pill-btn" id="st-filter-btn">Filter <span class="st-count-chip" id="st-filter-count" hidden>0</span></button>
+            <button type="button" class="st-pill-btn" id="st-display-btn">Display <span class="st-count-chip" id="st-display-count">3</span></button>
+          </div>
+          <div class="st-toolbar-right">
+            <div class="st-view-tabs" id="st-view-tabs" role="tablist">
+              <button type="button" class="st-view-tab active" data-view="list">☰ List</button>
+              <button type="button" class="st-view-tab" data-view="board">▥ Board</button>
+              <button type="button" class="st-view-tab" data-view="files">📁 Files</button>
+              <button type="button" class="st-view-tab" data-view="workload">≡ Workload</button>
+              <button type="button" class="st-view-tab" data-view="calendar">📅 Calendar</button>
+              <button type="button" class="st-view-tab" data-view="analytics">📊 Analytics</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bulk Selection Action Bar -->
+        <div class="st-bulk-bar" id="st-bulk-bar" hidden>
+          <div class="st-bulk-bar-left">
+            <span id="st-bulk-count">0 selected</span>
+            <button type="button" class="st-pill-btn sm" id="st-bulk-clear">Clear</button>
+          </div>
+          <div class="st-bulk-bar-right">
+            <select id="st-bulk-status" class="st-pill-btn sm"></select>
+            <button type="button" class="st-pill-btn sm" id="st-bulk-status-apply">Move status</button>
+            <select id="st-bulk-assignee" class="st-pill-btn sm"></select>
+            <button type="button" class="st-pill-btn sm" id="st-bulk-assign-apply">Assign</button>
+            <button type="button" class="st-pill-btn sm danger" id="st-bulk-delete">Move to Trash</button>
+          </div>
+        </div>
+
+        <!-- Active View Canvas -->
+        <div class="st-canvas" id="st-canvas">
+          <p style="color:var(--ink-muted);padding:24px">Loading Studio workspace…</p>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Popover & Modal Mount Points -->
+  <div id="st-popover-root"></div>
+  <div id="st-modal-root"></div>
+  <div id="st-player-root"></div>
+  <div id="st-toast" class="st-toast" role="status" hidden></div>
+</body>
+</html>

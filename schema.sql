@@ -541,7 +541,12 @@ CREATE TABLE IF NOT EXISTS users (
     username TEXT NOT NULL UNIQUE COLLATE NOCASE,
     email TEXT NOT NULL DEFAULT '',
     name TEXT NOT NULL DEFAULT '',
-    role TEXT NOT NULL DEFAULT 'rep' CHECK (role IN ('admin','rep')),
+    role TEXT NOT NULL DEFAULT 'rep' CHECK (role IN ('admin','rep','supervisor','editor')),
+    sub_role TEXT NOT NULL DEFAULT '',
+    whatsapp_phone TEXT NOT NULL DEFAULT '',
+    avatar_url TEXT NOT NULL DEFAULT '',
+    weekly_capacity_hours REAL NOT NULL DEFAULT 40.0,
+    timezone TEXT NOT NULL DEFAULT 'America/Chicago',
     password_hash TEXT NOT NULL,
     ct_agent_id TEXT NOT NULL DEFAULT '',
     signature_json TEXT NOT NULL DEFAULT '{}',
@@ -600,3 +605,356 @@ CREATE TABLE IF NOT EXISTS availability_rules (
     external_url TEXT NOT NULL DEFAULT '',
     updated INTEGER NOT NULL DEFAULT 0
 );
+
+-- ============================================================================
+-- Studio Production Pipeline Portal (/studio)
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS studio_folders (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    collapsed_default INTEGER NOT NULL DEFAULT 0,
+    created INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS studio_brands (
+    id INTEGER PRIMARY KEY,
+    folder_id INTEGER REFERENCES studio_folders(id) ON DELETE SET NULL,
+    prospect_id INTEGER REFERENCES prospects(id) ON DELETE SET NULL,
+    name TEXT NOT NULL,
+    slug TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    kind TEXT NOT NULL DEFAULT 'client' CHECK (kind IN ('client','internal')),
+    avatar_color TEXT NOT NULL DEFAULT '#8b5cf6',
+    avatar_url TEXT NOT NULL DEFAULT '',
+    brand_brain_md TEXT NOT NULL DEFAULT '',
+    style_links_json TEXT NOT NULL DEFAULT '[]',
+    default_revision_limit INTEGER NOT NULL DEFAULT 2,
+    intake_enabled INTEGER NOT NULL DEFAULT 0,
+    intake_token TEXT UNIQUE,
+    active INTEGER NOT NULL DEFAULT 1,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created INTEGER NOT NULL,
+    updated INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS studio_brands_folder ON studio_brands(folder_id, sort_order, id);
+
+CREATE TABLE IF NOT EXISTS studio_projects (
+    id INTEGER PRIMARY KEY,
+    brand_id INTEGER NOT NULL REFERENCES studio_brands(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    stage TEXT NOT NULL DEFAULT 'no_stage'
+        CHECK (stage IN ('pre_production','production','post_production','distribution','delivered','no_stage')),
+    health TEXT NOT NULL DEFAULT 'none'
+        CHECK (health IN ('on_track','at_risk','behind','none')),
+    start_date TEXT NOT NULL DEFAULT '',
+    due_date TEXT NOT NULL DEFAULT '',
+    end_client_enabled INTEGER NOT NULL DEFAULT 0,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    archived INTEGER NOT NULL DEFAULT 0,
+    created INTEGER NOT NULL,
+    updated INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS studio_projects_brand ON studio_projects(brand_id, sort_order, id);
+
+CREATE TABLE IF NOT EXISTS studio_subfolders (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES studio_projects(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS studio_subfolders_project ON studio_subfolders(project_id, sort_order, id);
+
+CREATE TABLE IF NOT EXISTS studio_video_templates (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    badge_color TEXT NOT NULL DEFAULT '#8b5cf6',
+    default_price_cents INTEGER NOT NULL DEFAULT 0,
+    default_editor_pay_cents INTEGER NOT NULL DEFAULT 0,
+    default_brief_md TEXT NOT NULL DEFAULT '',
+    created INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS studio_tasks (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES studio_projects(id) ON DELETE CASCADE,
+    subfolder_id INTEGER REFERENCES studio_subfolders(id) ON DELETE SET NULL,
+    parent_task_id INTEGER REFERENCES studio_tasks(id) ON DELETE CASCADE,
+    task_kind TEXT NOT NULL DEFAULT 'media'
+        CHECK (task_kind IN ('media','document','variant_parent','variant')),
+    title TEXT NOT NULL,
+    brief_md TEXT NOT NULL DEFAULT '',
+    script_md TEXT NOT NULL DEFAULT '',
+    caption_text TEXT NOT NULL DEFAULT '',
+    transcript_text TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'to_be_edited'
+        CHECK (status IN (
+            'to_be_edited','needs_review','revisions_requested','internal_approval',
+            'awaiting_client_review','approved','planned','posted','archive'
+        )),
+    priority TEXT NOT NULL DEFAULT 'none'
+        CHECK (priority IN ('none','low','medium','high','urgent')),
+    deadline_at INTEGER,
+    posting_at INTEGER,
+    posted_url TEXT NOT NULL DEFAULT '',
+    posted_platform TEXT NOT NULL DEFAULT '',
+    revision_count INTEGER NOT NULL DEFAULT 0,
+    revision_limit INTEGER NOT NULL DEFAULT 0,
+    time_estimate_min INTEGER NOT NULL DEFAULT 0,
+    time_tracked_min INTEGER NOT NULL DEFAULT 0,
+    price_cents INTEGER NOT NULL DEFAULT 0,
+    editor_pay_cents INTEGER NOT NULL DEFAULT 0,
+    template_id INTEGER REFERENCES studio_video_templates(id) ON DELETE SET NULL,
+    active_version_num INTEGER NOT NULL DEFAULT 1,
+    locked INTEGER NOT NULL DEFAULT 0,
+    approved_at INTEGER,
+    approved_by TEXT NOT NULL DEFAULT '',
+    deleted_at INTEGER,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created INTEGER NOT NULL,
+    updated INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS studio_tasks_project ON studio_tasks(project_id, deleted_at, status, sort_order);
+CREATE INDEX IF NOT EXISTS studio_tasks_parent ON studio_tasks(parent_task_id, sort_order);
+CREATE INDEX IF NOT EXISTS studio_tasks_status ON studio_tasks(deleted_at, status, deadline_at);
+
+CREATE TABLE IF NOT EXISTS studio_task_assignees (
+    task_id INTEGER NOT NULL REFERENCES studio_tasks(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL,
+    role_tag TEXT NOT NULL DEFAULT '',
+    assigned_at INTEGER NOT NULL,
+    PRIMARY KEY (task_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS studio_task_assignees_user ON studio_task_assignees(user_id, task_id);
+
+CREATE TABLE IF NOT EXISTS studio_files (
+    id INTEGER PRIMARY KEY,
+    brand_id INTEGER REFERENCES studio_brands(id) ON DELETE SET NULL,
+    project_id INTEGER REFERENCES studio_projects(id) ON DELETE SET NULL,
+    asset_scope TEXT NOT NULL DEFAULT 'task'
+        CHECK (asset_scope IN ('task','brand_asset','workspace_asset','voice','hq')),
+    storage_backend TEXT NOT NULL DEFAULT 'local' CHECK (storage_backend IN ('local','s3','external')),
+    storage_key TEXT NOT NULL DEFAULT '',
+    original_name TEXT NOT NULL,
+    mime_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+    file_kind TEXT NOT NULL DEFAULT 'video'
+        CHECK (file_kind IN ('video','audio','image','document','other')),
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    duration_sec REAL NOT NULL DEFAULT 0,
+    width INTEGER NOT NULL DEFAULT 0,
+    height INTEGER NOT NULL DEFAULT 0,
+    aspect_ratio TEXT NOT NULL DEFAULT '',
+    thumb_key TEXT NOT NULL DEFAULT '',
+    hls_manifest_key TEXT NOT NULL DEFAULT '',
+    external_url TEXT NOT NULL DEFAULT '',
+    uploaded_by INTEGER NOT NULL DEFAULT 0,
+    created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS studio_files_scope ON studio_files(asset_scope, brand_id, project_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS studio_task_versions (
+    id INTEGER PRIMARY KEY,
+    task_id INTEGER NOT NULL REFERENCES studio_tasks(id) ON DELETE CASCADE,
+    version_num INTEGER NOT NULL,
+    file_id INTEGER REFERENCES studio_files(id) ON DELETE SET NULL,
+    notes TEXT NOT NULL DEFAULT '',
+    uploaded_by INTEGER NOT NULL DEFAULT 0,
+    uploaded_by_name TEXT NOT NULL DEFAULT '',
+    created INTEGER NOT NULL,
+    UNIQUE(task_id, version_num)
+);
+CREATE INDEX IF NOT EXISTS studio_task_versions_task ON studio_task_versions(task_id, version_num DESC);
+
+CREATE TABLE IF NOT EXISTS studio_comments (
+    id INTEGER PRIMARY KEY,
+    task_id INTEGER NOT NULL REFERENCES studio_tasks(id) ON DELETE CASCADE,
+    version_num INTEGER NOT NULL DEFAULT 1,
+    parent_comment_id INTEGER REFERENCES studio_comments(id) ON DELETE CASCADE,
+    visibility TEXT NOT NULL DEFAULT 'internal' CHECK (visibility IN ('internal','client')),
+    author_user_id INTEGER,
+    author_name TEXT NOT NULL DEFAULT '',
+    author_email TEXT NOT NULL DEFAULT '',
+    share_token TEXT NOT NULL DEFAULT '',
+    body TEXT NOT NULL DEFAULT '',
+    timecode_start_ms INTEGER,
+    timecode_end_ms INTEGER,
+    drawing_json TEXT NOT NULL DEFAULT '',
+    voice_file_id INTEGER REFERENCES studio_files(id) ON DELETE SET NULL,
+    mentions_json TEXT NOT NULL DEFAULT '[]',
+    resolved_at INTEGER,
+    resolved_by INTEGER,
+    created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS studio_comments_task ON studio_comments(task_id, visibility, version_num, created);
+
+CREATE TABLE IF NOT EXISTS studio_comment_reads (
+    task_id INTEGER NOT NULL REFERENCES studio_tasks(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL,
+    last_read_at INTEGER NOT NULL,
+    PRIMARY KEY (task_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS studio_status_history (
+    id INTEGER PRIMARY KEY,
+    task_id INTEGER NOT NULL REFERENCES studio_tasks(id) ON DELETE CASCADE,
+    from_status TEXT NOT NULL DEFAULT '',
+    to_status TEXT NOT NULL,
+    actor_user_id INTEGER,
+    actor_label TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '',
+    undo_expires_at INTEGER,
+    created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS studio_status_history_task ON studio_status_history(task_id, created DESC);
+
+CREATE TABLE IF NOT EXISTS studio_brand_acl (
+    brand_id INTEGER NOT NULL REFERENCES studio_brands(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL,
+    access_level TEXT NOT NULL DEFAULT 'editor' CHECK (access_level IN ('supervisor','editor','viewer')),
+    created INTEGER NOT NULL,
+    PRIMARY KEY (brand_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS studio_brand_acl_user ON studio_brand_acl(user_id, brand_id);
+
+CREATE TABLE IF NOT EXISTS studio_project_acl (
+    project_id INTEGER NOT NULL REFERENCES studio_projects(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL,
+    access_level TEXT NOT NULL DEFAULT 'editor' CHECK (access_level IN ('supervisor','editor','viewer')),
+    created INTEGER NOT NULL,
+    PRIMARY KEY (project_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS studio_project_acl_user ON studio_project_acl(user_id, project_id);
+
+CREATE TABLE IF NOT EXISTS studio_share_links (
+    token TEXT PRIMARY KEY,
+    scope TEXT NOT NULL CHECK (scope IN ('task','project','brand')),
+    scope_id INTEGER NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
+    allow_comments INTEGER NOT NULL DEFAULT 1,
+    allow_approval INTEGER NOT NULL DEFAULT 1,
+    lock_download_until_approved INTEGER NOT NULL DEFAULT 1,
+    show_previous_versions INTEGER NOT NULL DEFAULT 0,
+    expires_at INTEGER,
+    revoked INTEGER NOT NULL DEFAULT 0,
+    created_by INTEGER NOT NULL DEFAULT 0,
+    created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS studio_share_scope ON studio_share_links(scope, scope_id, revoked);
+
+CREATE TABLE IF NOT EXISTS studio_workload_blocks (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    task_id INTEGER REFERENCES studio_tasks(id) ON DELETE CASCADE,
+    work_date TEXT NOT NULL,
+    hours REAL NOT NULL DEFAULT 2.0,
+    notes TEXT NOT NULL DEFAULT '',
+    created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS studio_workload_date ON studio_workload_blocks(work_date, user_id);
+
+CREATE TABLE IF NOT EXISTS studio_saved_views (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL DEFAULT 0,
+    name TEXT NOT NULL,
+    view_mode TEXT NOT NULL DEFAULT 'list',
+    filters_json TEXT NOT NULL DEFAULT '{}',
+    display_json TEXT NOT NULL DEFAULT '{}',
+    is_shared INTEGER NOT NULL DEFAULT 0,
+    created INTEGER NOT NULL,
+    updated INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS studio_automations (
+    key TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'builtin' CHECK (category IN ('builtin','classic')),
+    enabled INTEGER NOT NULL DEFAULT 1,
+    config_json TEXT NOT NULL DEFAULT '{}',
+    run_count INTEGER NOT NULL DEFAULT 0,
+    last_run_at INTEGER NOT NULL DEFAULT 0,
+    updated INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS studio_automation_timers (
+    id INTEGER PRIMARY KEY,
+    task_id INTEGER NOT NULL REFERENCES studio_tasks(id) ON DELETE CASCADE,
+    rule_key TEXT NOT NULL,
+    fires_at INTEGER NOT NULL,
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','fired','cancelled')),
+    created INTEGER NOT NULL,
+    updated INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS studio_auto_timers_due ON studio_automation_timers(status, fires_at);
+
+CREATE TABLE IF NOT EXISTS studio_notifications (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL DEFAULT 0,
+    task_id INTEGER REFERENCES studio_tasks(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL DEFAULT 'status',
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    read_at INTEGER,
+    created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS studio_notifications_user ON studio_notifications(user_id, read_at, created DESC);
+
+CREATE TABLE IF NOT EXISTS studio_hq_boards (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    icon TEXT NOT NULL DEFAULT 'book',
+    color TEXT NOT NULL DEFAULT '#8b5cf6',
+    description TEXT NOT NULL DEFAULT '',
+    content_md TEXT NOT NULL DEFAULT '',
+    restricted_roles TEXT NOT NULL DEFAULT 'admin,supervisor,editor',
+    updated INTEGER NOT NULL,
+    created INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS studio_hq_items (
+    id INTEGER PRIMARY KEY,
+    board_id INTEGER NOT NULL REFERENCES studio_hq_boards(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    body_md TEXT NOT NULL DEFAULT '',
+    link_url TEXT NOT NULL DEFAULT '',
+    file_id INTEGER REFERENCES studio_files(id) ON DELETE SET NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created INTEGER NOT NULL,
+    updated INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS studio_hq_items_board ON studio_hq_items(board_id, sort_order, id);
+
+CREATE TABLE IF NOT EXISTS studio_invites (
+    token TEXT PRIMARY KEY,
+    email TEXT NOT NULL DEFAULT '',
+    name TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL DEFAULT 'editor' CHECK (role IN ('admin','supervisor','editor','rep')),
+    sub_role TEXT NOT NULL DEFAULT '',
+    brand_ids_json TEXT NOT NULL DEFAULT '[]',
+    project_ids_json TEXT NOT NULL DEFAULT '[]',
+    reusable INTEGER NOT NULL DEFAULT 0,
+    invited_by INTEGER NOT NULL DEFAULT 0,
+    accepted_by INTEGER,
+    accepted_at INTEGER,
+    expires_at INTEGER,
+    created INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS studio_intake_requests (
+    id INTEGER PRIMARY KEY,
+    brand_id INTEGER NOT NULL REFERENCES studio_brands(id) ON DELETE CASCADE,
+    project_id INTEGER REFERENCES studio_projects(id) ON DELETE SET NULL,
+    requester_name TEXT NOT NULL,
+    requester_email TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL,
+    brief_md TEXT NOT NULL DEFAULT '',
+    reference_urls_json TEXT NOT NULL DEFAULT '[]',
+    desired_deadline TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
+    created_task_id INTEGER REFERENCES studio_tasks(id) ON DELETE SET NULL,
+    created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS studio_intake_brand ON studio_intake_requests(brand_id, status, created DESC);

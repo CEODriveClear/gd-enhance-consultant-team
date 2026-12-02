@@ -1118,6 +1118,12 @@
       dueDays: 7,
     });
   }));
+  $("#detail-studio-onboard")?.addEventListener("click", ev => run(ev.currentTarget, async () => {
+    if (!detail) return;
+    const res = await api("/api/studio/brands/from-prospect", {prospect_id: detail.id});
+    flash(res.already_existed ? "Brand already exists in Studio — opening portal…" : "Brand onboarded to Studio — opening portal…");
+    if (res.studio_url) window.location.assign(res.studio_url);
+  }));
   $("#detail-delete-btn")?.addEventListener("click", ev => run(ev.currentTarget, async () => {
     if (!detail) return;
     if (!confirm(`Delete prospect ${detail.display_name}?`)) return;

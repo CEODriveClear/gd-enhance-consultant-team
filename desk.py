@@ -182,6 +182,17 @@ class Settings:
         self.leadfinder_provider = get("LEADFINDER_PROVIDER", "mock").strip().lower()
         self.instantly_key = get("INSTANTLY_API_KEY", "").strip()
         self.google_places_key = get("GOOGLE_PLACES_API_KEY", "").strip()
+        default_media = self.db.parent / ("studio_media_live" if self.live else "studio_media_demo")
+        self.studio_media_dir = Path(get("STUDIO_MEDIA_DIR", str(default_media)))
+        self.studio_s3_bucket = get("STUDIO_S3_BUCKET", "").strip()
+        self.studio_s3_endpoint = get("STUDIO_S3_ENDPOINT", "").strip()
+        self.studio_s3_region = get("STUDIO_S3_REGION", "auto").strip()
+        self.studio_s3_access_key = get("STUDIO_S3_ACCESS_KEY", "").strip()
+        self.studio_s3_secret_key = get("STUDIO_S3_SECRET_KEY", "").strip()
+        try:
+            self.studio_storage_quota_gb = max(1, int(get("STUDIO_STORAGE_QUOTA_GB", "500") or "500"))
+        except ValueError:
+            self.studio_storage_quota_gb = 500
         self.twilio_sid = get("TWILIO_ACCOUNT_SID", "")
         self.twilio_token = get("TWILIO_AUTH_TOKEN", "")
         self.twilio_service = get("TWILIO_MESSAGING_SERVICE_SID", "")
@@ -387,11 +398,45 @@ class Desk:
                                  "ct_key_secret": "TEXT NOT NULL DEFAULT ''",
                                  "ct_agent_id": "TEXT NOT NULL DEFAULT ''",
                                  "ct_agent_name": "TEXT NOT NULL DEFAULT ''"},
+                "users": {"sub_role": "TEXT NOT NULL DEFAULT ''",
+                          "whatsapp_phone": "TEXT NOT NULL DEFAULT ''",
+                          "avatar_url": "TEXT NOT NULL DEFAULT ''",
+                          "weekly_capacity_hours": "REAL NOT NULL DEFAULT 40.0",
+                          "timezone": "TEXT NOT NULL DEFAULT 'America/Chicago'"},
             }.items():
                 existing = {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
                 for column, definition in columns.items():
                     if column not in existing:
                         db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+            # Upgrade legacy users table CHECK constraint if it predates supervisor/editor roles.
+            user_ddl = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").fetchone()
+            if user_ddl and user_ddl["sql"] and "'editor'" not in user_ddl["sql"]:
+                db.execute("""CREATE TABLE users_new (
+                    id INTEGER PRIMARY KEY,
+                    username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                    email TEXT NOT NULL DEFAULT '',
+                    name TEXT NOT NULL DEFAULT '',
+                    role TEXT NOT NULL DEFAULT 'rep' CHECK (role IN ('admin','rep','supervisor','editor')),
+                    sub_role TEXT NOT NULL DEFAULT '',
+                    whatsapp_phone TEXT NOT NULL DEFAULT '',
+                    avatar_url TEXT NOT NULL DEFAULT '',
+                    weekly_capacity_hours REAL NOT NULL DEFAULT 40.0,
+                    timezone TEXT NOT NULL DEFAULT 'America/Chicago',
+                    password_hash TEXT NOT NULL,
+                    ct_agent_id TEXT NOT NULL DEFAULT '',
+                    signature_json TEXT NOT NULL DEFAULT '{}',
+                    active INTEGER NOT NULL DEFAULT 1,
+                    created INTEGER NOT NULL
+                )""")
+                db.execute("""INSERT INTO users_new(
+                        id, username, email, name, role, sub_role, whatsapp_phone, avatar_url,
+                        weekly_capacity_hours, timezone, password_hash, ct_agent_id, signature_json, active, created
+                    )
+                    SELECT id, username, email, name, role, sub_role, whatsapp_phone, avatar_url,
+                           weekly_capacity_hours, timezone, password_hash, ct_agent_id, signature_json, active, created
+                    FROM users""")
+                db.execute("DROP TABLE users")
+                db.execute("ALTER TABLE users_new RENAME TO users")
             db.execute("DROP INDEX IF EXISTS one_followup")
             db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS one_followup_per_step
                           ON messages(replied_to,step) WHERE kind='followup'""")

@@ -6,20 +6,24 @@ import time
 
 from security import hash_password, verify_password
 
-ROLES = frozenset({"admin", "rep"})
+ROLES = frozenset({"admin", "rep", "supervisor", "editor"})
+STUDIO_ROLES = frozenset({"admin", "supervisor", "editor"})
+CRM_ROLES = frozenset({"admin", "rep"})
 USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,39}$")
 
 
 def list_users(desk):
     with desk.db() as db:
         rows = db.execute(
-            """SELECT id, username, email, name, role, ct_agent_id, signature_json, active, created
-               FROM users ORDER BY role='admin' DESC, name COLLATE NOCASE, username"""
+            """SELECT id, username, email, name, role, sub_role, whatsapp_phone, avatar_url,
+                      weekly_capacity_hours, timezone, ct_agent_id, signature_json, active, created
+               FROM users ORDER BY role='admin' DESC, role='supervisor' DESC, name COLLATE NOCASE, username"""
         ).fetchall()
     out = []
     for row in rows:
         item = dict(row)
         item["active"] = bool(item["active"])
+        item["weekly_capacity_hours"] = float(item.get("weekly_capacity_hours") or 40.0)
         try:
             item["signature"] = json.loads(item.pop("signature_json") or "{}")
         except Exception:
@@ -34,7 +38,8 @@ def authenticate_user(desk, username, password):
         return None
     with desk.db() as db:
         row = db.execute(
-            "SELECT id, username, email, name, role, password_hash, ct_agent_id, active FROM users WHERE lower(username)=?",
+            """SELECT id, username, email, name, role, sub_role, password_hash, ct_agent_id, active
+               FROM users WHERE lower(username)=?""",
             (uname,),
         ).fetchone()
     if not row or not row["active"]:
@@ -46,6 +51,7 @@ def authenticate_user(desk, username, password):
             "email": row["email"],
             "name": row["name"] or row["username"],
             "role": row["role"],
+            "sub_role": row["sub_role"] or "",
             "ct_agent_id": row["ct_agent_id"] or "",
         }
     return None
@@ -62,7 +68,17 @@ def create_user(desk, data, field_validator, address_validator, invalid_cls):
     email = address_validator("email", raw_email) if raw_email else ""
     role = field_validator({"role": "rep", **data}, "role", 20).lower()
     if role not in ROLES:
-        raise invalid_cls("Role must be admin or rep.")
+        raise invalid_cls("Role must be admin, rep, supervisor, or editor.")
+    sub_role = field_validator(data, "sub_role", 60, False)
+    whatsapp_phone = field_validator(data, "whatsapp_phone", 40, False)
+    avatar_url = field_validator(data, "avatar_url", 500, False)
+    tz = field_validator({"timezone": "America/Chicago", **data}, "timezone", 64, False) or "America/Chicago"
+    try:
+        cap_hours = float(data.get("weekly_capacity_hours", 40.0))
+        if not 1.0 <= cap_hours <= 168.0:
+            cap_hours = 40.0
+    except (TypeError, ValueError):
+        cap_hours = 40.0
     password = data.get("password")
     if not isinstance(password, str) or len(password) < 8 or len(password) > 200:
         raise invalid_cls("Password must be at least 8 characters long.")
@@ -80,9 +96,11 @@ def create_user(desk, data, field_validator, address_validator, invalid_cls):
         if existing:
             raise invalid_cls(f"Username '{username}' already exists.")
         uid = db.execute(
-            """INSERT INTO users(username, email, name, role, password_hash, ct_agent_id, signature_json, active, created)
-               VALUES (?,?,?,?,?,?,?,1,?)""",
-            (username, email, name, role, pw_hash, ct_agent_id, sig_json, stamp),
+            """INSERT INTO users(username, email, name, role, sub_role, whatsapp_phone, avatar_url,
+                                 weekly_capacity_hours, timezone, password_hash, ct_agent_id, signature_json, active, created)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?)""",
+            (username, email, name, role, sub_role, whatsapp_phone, avatar_url,
+             cap_hours, tz, pw_hash, ct_agent_id, sig_json, stamp),
         ).lastrowid
     return {"id": uid, "users": list_users(desk)}
 
@@ -98,7 +116,17 @@ def update_user(desk, data, field_validator, number_validator, address_validator
         email = address_validator("email", raw_email) if raw_email else ""
         role = field_validator({"role": row["role"], **data}, "role", 20).lower()
         if role not in ROLES:
-            raise invalid_cls("Role must be admin or rep.")
+            raise invalid_cls("Role must be admin, rep, supervisor, or editor.")
+        sub_role = field_validator({"sub_role": row["sub_role"], **data}, "sub_role", 60, False)
+        whatsapp_phone = field_validator({"whatsapp_phone": row["whatsapp_phone"], **data}, "whatsapp_phone", 40, False)
+        avatar_url = field_validator({"avatar_url": row["avatar_url"], **data}, "avatar_url", 500, False)
+        tz = field_validator({"timezone": row["timezone"] or "America/Chicago", **data}, "timezone", 64, False) or "America/Chicago"
+        try:
+            cap_hours = float(data.get("weekly_capacity_hours", row["weekly_capacity_hours"] or 40.0))
+            if not 1.0 <= cap_hours <= 168.0:
+                cap_hours = float(row["weekly_capacity_hours"] or 40.0)
+        except (TypeError, ValueError):
+            cap_hours = float(row["weekly_capacity_hours"] or 40.0)
         ct_agent_id = field_validator({"ct_agent_id": row["ct_agent_id"], **data}, "ct_agent_id", 40, False)
         active = 1 if data.get("active", bool(row["active"])) else 0
         pw_hash = row["password_hash"]
@@ -108,8 +136,12 @@ def update_user(desk, data, field_validator, number_validator, address_validator
                 raise invalid_cls("New password must be at least 8 characters long.")
             pw_hash = hash_password(new_pw)
         db.execute(
-            """UPDATE users SET name=?, email=?, role=?, password_hash=?, ct_agent_id=?, active=? WHERE id=?""",
-            (name, email, role, pw_hash, ct_agent_id, active, uid),
+            """UPDATE users
+               SET name=?, email=?, role=?, sub_role=?, whatsapp_phone=?, avatar_url=?,
+                   weekly_capacity_hours=?, timezone=?, password_hash=?, ct_agent_id=?, active=?
+               WHERE id=?""",
+            (name, email, role, sub_role, whatsapp_phone, avatar_url,
+             cap_hours, tz, pw_hash, ct_agent_id, active, uid),
         )
         if not active:
             db.execute("DELETE FROM sessions WHERE user_id=?", (uid,))

@@ -33,6 +33,10 @@ from people_search.service import PeopleSearch
 from people_search.providers import ProviderError
 from providers import Providers, basic, twilio_signature
 from security import SessionStore
+from studio.acl import is_studio_only_role
+from studio.automations import on_new_supervisor_created
+from studio.media import parse_range_header
+from studio.service import StudioError, StudioService
 from unibox import call_brief_ai, draft_reply_ai
 
 STATIC = {
@@ -75,6 +79,15 @@ STATIC = {
     "/gd-enhance-banner.jpg": ("gd-enhance-banner.jpg", "image/jpeg"),
     "/unibox.css": ("unibox.css", "text/css; charset=utf-8"),
     "/unibox.js": ("unibox.js", "text/javascript; charset=utf-8"),
+    "/studio": ("studio.html", "text/html; charset=utf-8"),
+    "/studio.css": ("studio.css", "text/css; charset=utf-8"),
+    "/studio-player.css": ("studio-player.css", "text/css; charset=utf-8"),
+    "/studio-app.js": ("studio-app.js", "text/javascript; charset=utf-8"),
+    "/studio-views.js": ("studio-views.js", "text/javascript; charset=utf-8"),
+    "/studio-player.js": ("studio-player.js", "text/javascript; charset=utf-8"),
+    "/studio-review.js": ("studio-review.js", "text/javascript; charset=utf-8"),
+    "/studio-intake.js": ("studio-intake.js", "text/javascript; charset=utf-8"),
+    "/studio-invite.js": ("studio-invite.js", "text/javascript; charset=utf-8"),
 }
 UPLOAD_LIMIT = 250 * 1024 * 1024
 LINK = re.compile(r"/(book|pay)/([a-zA-Z0-9_-]{32})")
@@ -195,7 +208,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Content-Security-Policy",
                              "default-src 'self'; script-src 'self'; style-src 'self'; "
-                             "img-src 'self' data: https:; frame-src 'self' https://phone.cloudtalk.io https://*.cloudtalk.io; "
+                             "img-src 'self' data: blob: https:; media-src 'self' blob: https:; "
+                             "connect-src 'self' https:; "
+                             "frame-src 'self' https://phone.cloudtalk.io https://*.cloudtalk.io; "
                              "form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
 
     def output(self, status, payload, mime="application/json", extra=None, *,
@@ -243,7 +258,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not post:
             if session_active:
-                self.output(303, b"", "text/plain", {"Location": "/"})
+                dest = "/studio" if is_studio_only_role(self.current_user) else "/"
+                self.output(303, b"", "text/plain", {"Location": dest})
             else:
                 self.login_form()
             return
@@ -269,8 +285,9 @@ class Handler(BaseHTTPRequestHandler):
         session = self.server.admin_sessions.start(
             user_id=authed["id"], username=authed["username"], role=authed["role"], name=authed["name"]
         )
+        dest = "/studio" if is_studio_only_role(authed) else "/"
         self.output(303, b"", "text/plain", {
-            "Location": "/", "Set-Cookie": secure_cookie(ADMIN_COOKIE, session, SESSION_SECONDS),
+            "Location": dest, "Set-Cookie": secure_cookie(ADMIN_COOKIE, session, SESSION_SECONDS),
         })
 
     def login_form(self, status=200, error=""):
@@ -335,7 +352,9 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         s = self.settings
         try:
-            if self.command in ("PATCH", "PUT", "DELETE") and not path.startswith("/api/leadfinder/"):
+            if self.command in ("PATCH", "PUT", "DELETE") and not (
+                path.startswith("/api/leadfinder/") or path.startswith("/api/studio/")
+            ):
                 raise Rejected(405, "Method not allowed.")
             if not s.live and self.headers.get("Host") not in {
                 f"127.0.0.1:{s.port}", f"localhost:{s.port}"
@@ -343,6 +362,30 @@ class Handler(BaseHTTPRequestHandler):
                 raise Rejected(403, "Open the app via its local address.")
             if post and s.live and path.startswith("/webhooks/"):
                 self.webhook(path)
+                return
+            # Public zero-login Studio portals (Review, Client Intake, Editor Invite)
+            if not post and re.fullmatch(r"/review/[a-zA-Z0-9_-]{8,64}", path):
+                self.serve_static_file("studio-review.html", "text/html; charset=utf-8")
+                return
+            if not post and re.fullmatch(r"/intake/[a-zA-Z0-9_-]{8,64}", path):
+                self.serve_static_file("studio-intake.html", "text/html; charset=utf-8")
+                return
+            if not post and re.fullmatch(r"/invite/[a-zA-Z0-9_-]{8,64}", path):
+                self.serve_static_file("studio-invite.html", "text/html; charset=utf-8")
+                return
+            if not post and (pub_media := re.fullmatch(r"/api/public/review/([a-zA-Z0-9_-]{8,64})/(media|download)/([0-9]{1,16})", path)):
+                file_row = self.server.studio.resolve_media_for_share(
+                    pub_media[1], int(pub_media[3]), download=(pub_media[2] == "download")
+                )
+                self.stream_studio_media(file_row, attachment=(pub_media[2] == "download"))
+                return
+            if path.startswith("/api/public/review/") or path.startswith("/api/public/intake/") or path.startswith("/api/public/invite/"):
+                if post and self.headers.get("Sec-Fetch-Site") == "cross-site":
+                    raise Rejected(403, "Open the portal link directly to submit.")
+                data = self.read_json(1_000_000) if post else None
+                query = parse_qs(urlsplit(self.path).query, max_num_fields=10)
+                payload = self.server.studio.route_public(self.command, path, query, data)
+                self.output(200, payload)
                 return
             if bulk_link := re.fullmatch(r"/(?:bulk-)?unsubscribe/([1-9][0-9]{0,18}-[0-9a-f]{64})", path):
                 self.bulk_unsubscribe(bulk_link[1], post)
@@ -367,9 +410,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.public_link(match[1], match[2], post)
                 return
             if path == "/health" and not post:
-                self.output(200, {"service": "ok", "prospect_map": True})
+                self.output(200, {"service": "ok", "prospect_map": True, "studio": True})
                 return
-            if not post and path in STATIC and (path != "/" or not s.require_admin):
+            if not post and path in STATIC and path != "/studio" and (path != "/" or not s.require_admin):
                 self.asset(path)
                 return
             session_active = False
@@ -393,14 +436,53 @@ class Handler(BaseHTTPRequestHandler):
                         self.output(200, self.public_workspace())
                     elif not s.admin_configured:
                         raise Rejected(403, "Configure admin sign-in to access prospect records.")
-                    elif path == "/" and not post:
+                    elif path in ("/", "/studio") and not post:
                         self.output(303, b"", "text/plain", {"Location": "/login"})
                     else:
                         raise Rejected(401, "Sign in to access prospect records.")
                     return
             if path == "/login" and not post:
-                self.output(303, b"", "text/plain", {"Location": "/"})
+                dest = "/studio" if is_studio_only_role(self.current_user) else "/"
+                self.output(303, b"", "text/plain", {"Location": dest})
                 return
+            # Studio Portal static shell & API routes
+            if path == "/studio" and not post:
+                self.asset("/studio")
+                return
+            if not post and (st_media := re.fullmatch(r"/api/studio/media/([0-9]{1,16})", path)):
+                q = parse_qs(urlsplit(self.path).query, max_num_fields=5)
+                file_row = self.server.studio.resolve_media_for_user(int(st_media[1]), self.current_user)
+                self.stream_studio_media(file_row, attachment=(q.get("download", ["0"])[0] == "1"))
+                return
+            if post and (st_up := re.fullmatch(r"/api/studio/media/upload/([0-9]{1,16})", path)):
+                if self.headers.get("X-GD-Request") != "1" or self.headers.get("Sec-Fetch-Site") == "cross-site":
+                    raise Rejected(403, "Open the Studio portal to upload files.")
+                try:
+                    size = int(self.headers.get("Content-Length", "0"))
+                except ValueError as exc:
+                    raise Rejected(400, "Invalid content length.") from exc
+                if not 0 < size <= UPLOAD_LIMIT:
+                    raise Rejected(413, "Upload exceeds size limit.")
+                raw = self.rfile.read(size)
+                payload = self.server.studio.save_uploaded_media_bytes(int(st_up[1]), raw, self.current_user)
+                self.output(200, payload)
+                return
+            if path.startswith("/api/studio/"):
+                if post and (self.headers.get("X-GD-Request") != "1" or
+                             self.headers.get("Sec-Fetch-Site") == "cross-site"):
+                    raise Rejected(403, "Open the Studio portal to perform this action.")
+                data = self.read_json(4_000_000) if self.command in ("POST", "PATCH", "PUT") else None
+                query = parse_qs(urlsplit(self.path).query, max_num_fields=20)
+                payload = self.server.studio.route(self.command, path, query, data, self.current_user)
+                self.output(200, payload)
+                return
+            # Enforce strict portal boundary: studio-only roles (editor, supervisor) cannot access Sales CRM routes.
+            if is_studio_only_role(self.current_user) and path != "/logout":
+                if path == "/" and not post:
+                    self.output(303, b"", "text/plain", {"Location": "/studio"})
+                    return
+                if not (not post and path in STATIC):
+                    raise Rejected(403, "Your account is scoped to the Studio production portal (/studio).")
             if path == "/api/credits" or path.startswith("/api/leadfinder/"):
                 if post and (self.headers.get("X-GD-Request") != "1" or
                              self.headers.get("Sec-Fetch-Site") == "cross-site"):
@@ -535,6 +617,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.admin_action(path, self.read_json())
         except Rejected as exc:
             self.output(exc.status, {"error": str(exc)})
+        except StudioError as exc:
+            self.output(exc.status, {"error": str(exc)})
         except ProviderError as exc:
             headers = {"Retry-After": str(exc.retry_after)} if exc.retry_after is not None else None
             self.output(exc.status, {"error": str(exc), **(exc.detail or {})}, extra=headers)
@@ -561,13 +645,13 @@ class Handler(BaseHTTPRequestHandler):
         filename, mime = STATIC[path]
         file_path = ROOT / "static" / filename
         entry = STATIC_CACHE.get(path, file_path, mime)
-        if path == "/":
+        if path in ("/", "/studio"):
             cache_control = "no-store"
         elif path.endswith(".woff2"):
             cache_control = "public, max-age=86400"
         else:
             cache_control = "public, max-age=0, must-revalidate"
-        if path != "/":
+        if path not in ("/", "/studio"):
             inm = self.headers.get("If-None-Match", "")
             if inm:
                 tags = {part.strip().removeprefix("W/") for part in inm.split(",")}
@@ -586,6 +670,43 @@ class Handler(BaseHTTPRequestHandler):
         if use_gzip:
             headers["Content-Encoding"] = "gzip"
         self.output(200, payload, mime, headers, cache_control=cache_control, compress=False)
+
+    def serve_static_file(self, filename, mime):
+        file_path = ROOT / "static" / filename
+        if not file_path.is_file():
+            raise Rejected(404, "Page not found.")
+        self.output(200, file_path.read_bytes(), mime, cache_control="no-store")
+
+    def stream_studio_media(self, file_row, attachment=False):
+        backend = file_row.get("storage_backend", "local")
+        mime = file_row.get("mime_type") or "application/octet-stream"
+        orig_name = re.sub(r'[^a-zA-Z0-9._ -]', "_", file_row.get("original_name") or "file")[:120]
+        if backend == "external" and file_row.get("external_url"):
+            self.output(302, b"", "text/plain", {"Location": file_row["external_url"]})
+            return
+        if backend == "s3":
+            url = self.server.studio.media.presign_download(file_row["storage_key"], orig_name, attachment=attachment)
+            if not url:
+                raise Rejected(503, "Object storage is not configured.")
+            self.output(302, b"", "text/plain", {"Location": url})
+            return
+        total = self.server.studio.media.local_size(file_row["storage_key"])
+        if total is None:
+            raise Rejected(404, "Media file is missing from storage.")
+        extra = {"Accept-Ranges": "bytes"}
+        if attachment:
+            extra["Content-Disposition"] = f'attachment; filename="{orig_name}"'
+        rng = parse_range_header(self.headers.get("Range", ""), total)
+        if rng is not None:
+            start, end = rng
+            # Cap single range chunk to 8 MB for smooth seeking
+            end = min(end, start + 8 * 1024 * 1024 - 1)
+            chunk = self.server.studio.media.read_local_slice(file_row["storage_key"], start, end - start + 1)
+            extra["Content-Range"] = f"bytes {start}-{end}/{total}"
+            self.output(206, chunk, mime, extra, cache_control="private, max-age=60", compress=False)
+            return
+        data = self.server.studio.media.read_local_slice(file_row["storage_key"], 0, total)
+        self.output(200, data, mime, extra, cache_control="private, max-age=60", compress=False)
 
     def admin_action(self, path, data):
         desk = self.desk
@@ -627,6 +748,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.current_user.get("role") != "admin":
                 raise Rejected(403, "Only workspace admins can manage team members.")
             result = users.create_user(desk, data, field, address_for, Invalid)
+            if (data.get("role") or "").lower() == "supervisor" and result.get("id"):
+                with desk.db(True) as db:
+                    on_new_supervisor_created(db, result["id"])
         elif path == "/api/users/update":
             if self.current_user.get("role") != "admin":
                 raise Rejected(403, "Only workspace admins can manage team members.")
@@ -1158,6 +1282,16 @@ def imap_worker(desk, stop):
             stop.wait(15)
 
 
+def studio_automation_worker(studio, stop):
+    while not stop.is_set():
+        try:
+            fired = studio.step_automations()
+            stop.wait(1.0 if fired else 5.0)
+        except Exception as exc:
+            print(f"Studio automation worker failed ({type(exc).__name__}); will check again.", flush=True)
+            stop.wait(5)
+
+
 def main():
     settings = load_settings()
     desk = Desk(settings, Providers(settings))
@@ -1173,6 +1307,11 @@ def main():
         server.bulk_campaigns = BulkCampaigns(desk)
         server.leads = LeadFinder(desk)
         server.people_search = PeopleSearch(desk)
+        server.studio = StudioService(desk)
+        if not settings.live:
+            st_seeded = server.studio.seed_demo_if_empty()
+            if st_seeded:
+                print(f"Loaded {st_seeded} sample Studio production tasks at {settings.base_url}/studio.", flush=True)
         server.people_search.jobs.recover()
         server.leads.recover()
         server.admin_sessions = SessionStore(desk, SESSION_SECONDS)
@@ -1184,6 +1323,7 @@ def main():
         threads.extend(threading.Thread(target=lead_worker, args=(jobs, stop), daemon=True)
                        for jobs in (server.leads, server.people_search.jobs, server.people_search.enrichment))
         threads.append(threading.Thread(target=bulk_worker, args=(server.bulk_campaigns, stop), daemon=True))
+        threads.append(threading.Thread(target=studio_automation_worker, args=(server.studio, stop), daemon=True))
         if settings.live:
             threads.append(threading.Thread(target=imap_worker, args=(desk, stop), daemon=True))
         if settings.live and settings.ses_region and settings.ses_event_queue and settings.ses_topic:
