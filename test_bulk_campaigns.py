@@ -84,7 +84,7 @@ class BulkCampaignTest(unittest.TestCase):
         _, subject, body, _, _ = self.sender.sent[0]
         self.assertEqual(subject, "For Sample")
         self.assertIn("Hello Riley", body)
-        self.assertIn("Unsubscribe: http://127.0.0.1:8765/", body)
+        self.assertIn("http://127.0.0.1:8765/unsubscribe/", body)
         self.assertEqual(self.bulk.report(run)["finished"], 0)  # Follow-up pending.
 
     def test_automatically_crosses_the_batch_boundary_after_restart(self):
