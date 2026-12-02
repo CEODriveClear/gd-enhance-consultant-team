@@ -805,7 +805,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             main = f'<main class="public-page panel"><p class="eyebrow">{business}{mode}</p><h1>{title}</h1>{content}</main>'
         self.output(status, f"""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport"
-            content="width=device-width,initial-scale=1"><meta name="theme-color" content="#09090b">
+            content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0e0c0b">
             <title>{title}</title><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="icon" href="/favicon.ico" sizes="32x32"><link rel="stylesheet" href="/style.css">
             <link rel="stylesheet" href="/workspace-brand.css">{main}</html>""",
             "text/html; charset=utf-8", extra)

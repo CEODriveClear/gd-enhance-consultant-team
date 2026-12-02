@@ -60,10 +60,10 @@
     sprite.width = sprite.height = 48;
     const context = sprite.getContext("2d");
     const gradient = context.createRadialGradient(24, 24, 1, 24, 24, 24);
-    gradient.addColorStop(0, "rgba(255,244,198,.85)");
-    gradient.addColorStop(.28, "rgba(235,193,88,.48)");
-    gradient.addColorStop(.62, "rgba(184,134,34,.13)");
-    gradient.addColorStop(1, "rgba(184,134,34,0)");
+    gradient.addColorStop(0, "rgba(255,235,205,.86)");
+    gradient.addColorStop(.28, "rgba(232,148,108,.48)");
+    gradient.addColorStop(.62, "rgba(198,99,66,.14)");
+    gradient.addColorStop(1, "rgba(198,99,66,0)");
     context.fillStyle = gradient;
     context.fillRect(0, 0, 48, 48);
     return sprite;
@@ -236,19 +236,19 @@
 
     function drawSphere(x, y, radius) {
       const halo = context.createRadialGradient(x, y, radius * .94, x, y, radius * 1.18);
-      halo.addColorStop(0, "rgba(212,175,55,0)");
-      halo.addColorStop(.25, "rgba(212,175,55,.24)");
-      halo.addColorStop(.59, "rgba(184,137,44,.085)");
-      halo.addColorStop(1, "rgba(158,115,34,0)");
+      halo.addColorStop(0, "rgba(224,122,95,0)");
+      halo.addColorStop(.25, "rgba(224,122,95,.24)");
+      halo.addColorStop(.59, "rgba(198,99,66,.09)");
+      halo.addColorStop(1, "rgba(168,78,50,0)");
       context.fillStyle = halo;
       context.fillRect(x - radius * 1.18, y - radius * 1.18, radius * 2.36, radius * 2.36);
 
       const ocean = context.createRadialGradient(x - radius * .42, y - radius * .42, radius * .03,
         x + radius * .11, y + radius * .11, radius * 1.19);
-      ocean.addColorStop(0, "#1d1e26");
-      ocean.addColorStop(.48, "#13141a");
-      ocean.addColorStop(.87, "#0c0d11");
-      ocean.addColorStop(1, "#070709");
+      ocean.addColorStop(0, "#241d22");
+      ocean.addColorStop(.48, "#181316");
+      ocean.addColorStop(.87, "#110d0f");
+      ocean.addColorStop(1, "#0a0808");
       context.fillStyle = ocean;
       context.beginPath();
       context.arc(x, y, radius, 0, orbit);
@@ -257,10 +257,10 @@
 
     function drawRim(x, y, radius) {
       const atmosphere = context.createLinearGradient(x - radius * .82, y - radius * .74, x + radius * .78, y + radius * .75);
-      atmosphere.addColorStop(0, "rgba(245,230,184,.9)");
-      atmosphere.addColorStop(.36, "rgba(212,175,55,.72)");
-      atmosphere.addColorStop(.72, "rgba(164,126,44,.48)");
-      atmosphere.addColorStop(1, "rgba(229,193,88,.66)");
+      atmosphere.addColorStop(0, "rgba(242,204,143,.9)");
+      atmosphere.addColorStop(.36, "rgba(224,122,95,.72)");
+      atmosphere.addColorStop(.72, "rgba(176,94,64,.48)");
+      atmosphere.addColorStop(1, "rgba(242,204,143,.64)");
       context.strokeStyle = atmosphere;
       context.lineWidth = 1.35;
       context.beginPath();
@@ -302,9 +302,9 @@
     function drawTexture(transform, x, y, radius) {
       const size = clamp(radius / 190, .7, 1.6);
       const light = context.createLinearGradient(x - radius, y - radius, x + radius, y + radius);
-      light.addColorStop(0, "rgba(212,208,196,.48)");
-      light.addColorStop(.53, "rgba(162,158,150,.34)");
-      light.addColorStop(1, "rgba(116,114,112,.22)");
+      light.addColorStop(0, "rgba(216,198,180,.46)");
+      light.addColorStop(.53, "rgba(168,148,132,.34)");
+      light.addColorStop(1, "rgba(122,106,96,.22)");
       context.fillStyle = light;
       context.beginPath();
       for (let i = 0; i < land.points.length; i += 3) {
@@ -367,11 +367,11 @@
       context.drawImage(sprite, px - glow, py - glow, glow * 2, glow * 2);
       context.globalAlpha = 1;
       context.beginPath();
-      context.fillStyle = "#fffbeb";
+      context.fillStyle = "#fff5e8";
       context.arc(px, py, dot * 1.27, 0, orbit);
       context.fill();
       context.beginPath();
-      context.strokeStyle = "#f3d98b";
+      context.strokeStyle = "#f2cc8f";
       context.lineWidth = 1;
       context.arc(px, py, dot * 2 + 3, 0, orbit);
       context.stroke();
@@ -381,9 +381,9 @@
       if (!visibleDots.length) return;
       sprite ||= pointGlow();
       const phase = now * .00145;
-      // Batch ambient towns in warm Black Marble amber-gold so 30,000+ cities render smoothly.
-      context.globalAlpha = .6;
-      context.fillStyle = "#d9a54c";
+      // Batch ambient towns in warm burnished copper so 30,000+ cities render smoothly.
+      context.globalAlpha = .62;
+      context.fillStyle = "#d97745";
       context.beginPath();
       for (let i = 0; i < visibleDots.length; i++) {
         const entry = visibleDots[i];
@@ -393,7 +393,7 @@
       }
       context.fill();
 
-      // Draw glowing hub beacons with warm champagne-to-ivory Black Marble city-light density ramp.
+      // Draw glowing hub beacons with warm terracotta -> sand -> ivory density ramp.
       let selectedEntry = null;
       let hoveredEntry = null;
       for (let i = 0; i < visibleDots.length; i++) {
@@ -408,7 +408,7 @@
         context.drawImage(sprite, px - glow, py - glow, glow * 2, glow * 2);
         context.globalAlpha = .58 + pulse * .28;
         context.beginPath();
-        context.fillStyle = city.total >= 2500 ? "#fff6d6" : city.total >= 250 ? "#f3cf74" : "#dfb154";
+        context.fillStyle = city.total >= 2500 ? "#fff1dc" : city.total >= 250 ? "#f2cc8f" : "#e5966c";
         context.arc(px, py, dot, 0, orbit);
         context.fill();
       }
@@ -430,11 +430,11 @@
         return;
       }
       drawSphere(x, y, radius);
-      drawLines(graticule, transform, x, y, radius, "rgba(212,208,196,.11)", .6);
+      drawLines(graticule, transform, x, y, radius, "rgba(220,196,174,.11)", .6);
       if (land) {
         drawTexture(transform, x, y, radius);
-        drawLines(land.boundaries, transform, x, y, radius, "rgba(196,192,184,.2)", .62);
-        drawLines(land.coast, transform, x, y, radius, "rgba(222,208,172,.52)", .8);
+        drawLines(land.boundaries, transform, x, y, radius, "rgba(204,178,158,.2)", .62);
+        drawLines(land.coast, transform, x, y, radius, "rgba(232,176,140,.52)", .8);
       }
       drawRim(x, y, radius);
       if (stationary && backdropContext) {

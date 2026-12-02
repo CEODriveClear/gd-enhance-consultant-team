@@ -634,8 +634,8 @@
         if (!ev) return;
         const nx = ev.clientX / Math.max(1, window.innerWidth);
         const ny = ev.clientY / Math.max(1, window.innerHeight);
-        // Subtle brushed-gold drift across warm bronze -> champagne gold -> pale ivory
-        const hue = Math.round(35 + nx * 10 + ny * 5);
+        // Warm editorial drift across terracotta -> burnished copper -> warm sand
+        const hue = Math.round(12 + nx * 16 + ny * 6);
         root.style.setProperty("--cursor-hue", String(hue));
         const btn = ev.target && ev.target.closest ? ev.target.closest(BTN_SEL) : null;
         if (btn) {

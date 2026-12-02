@@ -64,7 +64,7 @@ body.rail-expanded {
   }
   body:not(.rail-expanded) .sidebar-rail nav a:hover {
     transform: none;
-    background: rgba(212, 175, 55, 0.16);
+    background: rgba(224, 122, 95, 0.16);
   }
   body:not(.rail-expanded) .sidebar-rail nav a .icon {
     font-size: 17px;
@@ -114,9 +114,9 @@ body.rail-expanded {
     transform: translateY(-50%) translateX(-4px);
     padding: 6px 11px;
     border-radius: 9px;
-    background: rgba(18, 18, 22, 0.96);
-    border: 1px solid rgba(229, 193, 88, 0.34);
-    color: #f4f4f5;
+    background: rgba(28, 24, 21, 0.96);
+    border: 1px solid rgba(242, 204, 143, 0.34);
+    color: #f5f1eb;
     font-size: 0.77rem;
     font-weight: 600;
     white-space: nowrap;
@@ -124,7 +124,7 @@ body.rail-expanded {
     pointer-events: none;
     opacity: 0;
     visibility: hidden;
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55), 0 0 14px rgba(212, 175, 55, 0.2);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55), 0 0 14px rgba(224, 122, 95, 0.2);
     transition: opacity .15s ease, transform .15s ease, visibility .15s ease;
     z-index: 60;
   }
@@ -172,7 +172,7 @@ body.rail-expanded #rail-expand-toggle .icon {
   padding: 10px 16px;
   border-radius: 16px;
   border: 1px solid rgba(255, 255, 255, 0.09);
-  background: linear-gradient(155deg, rgba(20, 20, 25, 0.94), rgba(13, 13, 16, 0.96));
+  background: linear-gradient(155deg, rgba(31, 26, 23, 0.94), rgba(20, 17, 15, 0.96));
   box-shadow: inset 0 1px rgba(255, 255, 255, 0.08), 0 10px 28px rgba(0, 0, 0, 0.35);
 }
 .unibox-topbar-left {
@@ -228,7 +228,7 @@ body.rail-expanded #rail-expand-toggle .icon {
 }
 .unibox-tab.is-active {
   color: #ffffff;
-  background: rgba(212, 175, 55, 0.16);
+  background: rgba(224, 122, 95, 0.16);
 }
 .unibox-tab.is-active::after {
   content: "";
@@ -238,14 +238,14 @@ body.rail-expanded #rail-expand-toggle .icon {
   bottom: 2px;
   height: 2px;
   border-radius: 2px;
-  background: linear-gradient(90deg, #d4af37, #e5c158);
+  background: linear-gradient(90deg, #e07a5f, #f2cc8f);
 }
 .unibox-tab-count {
   font-size: 0.7rem;
   padding: 1px 6px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.08);
-  color: #dcdce2;
+  color: #dcd3c6;
 }
 .unibox-topbar-actions {
   display: flex;
@@ -266,14 +266,14 @@ body.rail-expanded #rail-expand-toggle .icon {
   border-radius: 8px !important;
 }
 .unibox-call-pill {
-  border-color: rgba(52, 211, 153, 0.36) !important;
-  color: #6ee7b7 !important;
-  background: rgba(16, 185, 129, 0.12) !important;
+  border-color: rgba(129, 178, 154, 0.36) !important;
+  color: #9cc7b2 !important;
+  background: rgba(104, 159, 132, 0.12) !important;
 }
 .unibox-call-pill:hover {
-  background: rgba(16, 185, 129, 0.24) !important;
-  border-color: rgba(52, 211, 153, 0.6) !important;
-  color: #d1fae5 !important;
+  background: rgba(104, 159, 132, 0.24) !important;
+  border-color: rgba(129, 178, 154, 0.6) !important;
+  color: #dceee4 !important;
 }
 
 /* 3-Pane Shell */
@@ -284,7 +284,7 @@ body.rail-expanded #rail-expand-toggle .icon {
   border-radius: 18px;
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.09);
-  background: rgba(13, 13, 16, 0.94);
+  background: rgba(20, 17, 15, 0.94);
   box-shadow: 0 20px 52px rgba(0, 0, 0, 0.48);
 }
 
@@ -295,7 +295,7 @@ body.rail-expanded #rail-expand-toggle .icon {
   gap: 12px;
   padding: 14px 11px;
   border-right: 1px solid rgba(255, 255, 255, 0.075);
-  background: rgba(15, 15, 19, 0.92);
+  background: rgba(23, 20, 18, 0.92);
 }
 .unibox-filter-head {
   display: flex;
@@ -307,7 +307,7 @@ body.rail-expanded #rail-expand-toggle .icon {
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  color: #9e9ea8;
+  color: #a3988d;
 }
 .unibox-ai-btn {
   padding: 4px 8px;
@@ -315,13 +315,13 @@ body.rail-expanded #rail-expand-toggle .icon {
   font-size: 0.71rem;
   font-weight: 640;
   border-radius: 8px;
-  border: 1px solid rgba(229, 193, 88, 0.38);
-  background: rgba(212, 175, 55, 0.16);
-  color: #f5e6b8;
+  border: 1px solid rgba(242, 204, 143, 0.38);
+  background: rgba(224, 122, 95, 0.16);
+  color: #f7e2c4;
   cursor: pointer;
 }
 .unibox-ai-btn:hover {
-  background: rgba(212, 175, 55, 0.3);
+  background: rgba(224, 122, 95, 0.3);
   color: #ffffff;
 }
 .unibox-status-list {
@@ -339,7 +339,7 @@ body.rail-expanded #rail-expand-toggle .icon {
   border: 1px solid transparent;
   border-radius: 10px;
   background: transparent;
-  color: #c9c9d2;
+  color: #c9beb0;
   font-size: 0.81rem;
   font-weight: 540;
   cursor: pointer;
@@ -351,8 +351,8 @@ body.rail-expanded #rail-expand-toggle .icon {
   color: #ffffff;
 }
 .unibox-status-item.is-active {
-  background: rgba(212, 175, 55, 0.18);
-  border-color: rgba(229, 193, 88, 0.34);
+  background: rgba(224, 122, 95, 0.18);
+  border-color: rgba(242, 204, 143, 0.34);
   color: #ffffff;
   font-weight: 630;
 }
@@ -364,7 +364,7 @@ body.rail-expanded #rail-expand-toggle .icon {
 }
 .unibox-status-cnt {
   font-size: 0.71rem;
-  color: #8b8b96;
+  color: #8d8277;
   font-variant-numeric: tabular-nums;
 }
 .unibox-filter-section {
@@ -375,7 +375,7 @@ body.rail-expanded #rail-expand-toggle .icon {
   display: grid;
   gap: 5px;
   font-size: 0.74rem;
-  color: #9e9ea8;
+  color: #a3988d;
   font-weight: 600;
 }
 .unibox-filter-select select {
@@ -388,7 +388,7 @@ body.rail-expanded #rail-expand-toggle .icon {
   padding: 10px;
   border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.075);
-  background: rgba(21, 21, 26, 0.8);
+  background: rgba(33, 28, 25, 0.8);
   display: grid;
   gap: 6px;
 }
@@ -397,30 +397,30 @@ body.rail-expanded #rail-expand-toggle .icon {
   align-items: center;
   gap: 7px;
   font-size: 0.78rem;
-  color: #f1f1f4;
+  color: #f2ede6;
 }
 .unibox-ai-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #e5c158;
-  box-shadow: 0 0 10px rgba(229, 193, 88, 0.85);
+  background: #f2cc8f;
+  box-shadow: 0 0 10px rgba(242, 204, 143, 0.85);
 }
 .unibox-phone-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #fbbf24;
+  background: #e09f5a;
 }
 .unibox-phone-dot.is-ready {
-  background: #34d399;
-  box-shadow: 0 0 10px rgba(52, 211, 153, 0.85);
+  background: #81b29a;
+  box-shadow: 0 0 10px rgba(129, 178, 154, 0.85);
 }
 .unibox-ai-card-copy {
   margin: 0;
   font-size: 0.72rem;
   line-height: 1.42;
-  color: #9898a3;
+  color: #9f9489;
 }
 
 /* Status color tokens */
@@ -434,22 +434,22 @@ body.rail-expanded #rail-expand-toggle .icon {
   font-size: 0.78rem;
   flex: none;
 }
-.st-lead { color: #e5c158; background: rgba(212, 175, 55, 0.14); }
-.st-interested { color: #4ade80; background: rgba(34, 197, 94, 0.16); }
-.st-meeting_booked { color: #10b981; background: rgba(16, 185, 129, 0.16); }
-.st-meeting_completed { color: #34d399; background: rgba(16, 185, 129, 0.16); }
-.st-won { color: #fbbf24; background: rgba(245, 158, 11, 0.18); }
+.st-lead { color: #f2cc8f; background: rgba(224, 122, 95, 0.14); }
+.st-interested { color: #81b29a; background: rgba(114, 168, 141, 0.16); }
+.st-meeting_booked { color: #689f84; background: rgba(104, 159, 132, 0.16); }
+.st-meeting_completed { color: #81b29a; background: rgba(104, 159, 132, 0.16); }
+.st-won { color: #e09f5a; background: rgba(217, 119, 69, 0.18); }
 .st-out_of_office { color: #38bdf8; background: rgba(56, 189, 248, 0.16); }
 .st-wrong_person { color: #94a3b8; background: rgba(148, 163, 184, 0.16); }
 .st-not_interested { color: #f87171; background: rgba(239, 68, 68, 0.16); }
-.st-all { color: #e5c158; background: rgba(212, 175, 55, 0.16); }
+.st-all { color: #f2cc8f; background: rgba(224, 122, 95, 0.16); }
 
 /* Pane 2: Thread List */
 .unibox-list-pane {
   display: flex;
   flex-direction: column;
   border-right: 1px solid rgba(255, 255, 255, 0.075);
-  background: rgba(14, 14, 18, 0.88);
+  background: rgba(22, 19, 17, 0.88);
   min-width: 0;
 }
 .unibox-list-head {
@@ -470,7 +470,7 @@ body.rail-expanded #rail-expand-toggle .icon {
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.045);
   border: 1px solid rgba(255, 255, 255, 0.09);
-  color: #f4f4f5;
+  color: #f5f1eb;
 }
 .unibox-thread-list {
   flex: 1;
@@ -493,15 +493,15 @@ body.rail-expanded #rail-expand-toggle .icon {
   background: transparent;
   text-align: left;
   cursor: pointer;
-  color: #e8e8ec;
+  color: #eae3d8;
   transition: background-color .14s ease, border-color .14s ease;
 }
 .unibox-thread-card:hover {
   background: rgba(255, 255, 255, 0.045);
 }
 .unibox-thread-card[aria-pressed="true"] {
-  background: linear-gradient(135deg, rgba(212, 175, 55, 0.2), rgba(29, 27, 30, 0.92));
-  border-color: rgba(229, 193, 88, 0.36);
+  background: linear-gradient(135deg, rgba(224, 122, 95, 0.2), rgba(43, 36, 31, 0.92));
+  border-color: rgba(242, 204, 143, 0.36);
 }
 .unibox-card-body {
   min-width: 0;
@@ -524,19 +524,19 @@ body.rail-expanded #rail-expand-toggle .icon {
 }
 .unibox-card-date {
   font-size: 0.7rem;
-  color: #8e8e9a;
+  color: #91867b;
   flex: none;
 }
 .unibox-card-subject {
   font-size: 0.77rem;
-  color: #d4d4d8;
+  color: #d8cfc2;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .unibox-card-snippet {
   font-size: 0.73rem;
-  color: #8e8e9a;
+  color: #91867b;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -551,8 +551,8 @@ body.rail-expanded #rail-expand-toggle .icon {
   font-size: 0.67rem;
   padding: 1px 6px;
   border-radius: 6px;
-  background: rgba(212, 175, 55, 0.14);
-  color: #ebd186;
+  background: rgba(224, 122, 95, 0.14);
+  color: #f4d49e;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -564,7 +564,7 @@ body.rail-expanded #rail-expand-toggle .icon {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  background: rgba(12, 12, 15, 0.95);
+  background: rgba(19, 16, 14, 0.95);
 }
 .unibox-thread-view {
   display: flex;
@@ -580,7 +580,7 @@ body.rail-expanded #rail-expand-toggle .icon {
   gap: 12px;
   padding: 14px 20px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(17, 17, 21, 0.85);
+  background: rgba(26, 22, 20, 0.85);
 }
 .unibox-contact-id {
   display: flex;
@@ -596,9 +596,9 @@ body.rail-expanded #rail-expand-toggle .icon {
   place-items: center;
   font-size: 0.82rem;
   font-weight: 700;
-  color: #0b0a08;
-  background: linear-gradient(135deg, #f3dc98, #c89a38);
-  border: 1px solid rgba(253, 230, 138, 0.48);
+  color: #120d0a;
+  background: linear-gradient(135deg, #f2cc8f, #d97745);
+  border: 1px solid rgba(242, 204, 143, 0.48);
   flex: none;
 }
 .unibox-contact-meta h2 {
@@ -609,7 +609,7 @@ body.rail-expanded #rail-expand-toggle .icon {
 .unibox-contact-meta p {
   margin: 2px 0 0;
   font-size: 0.77rem;
-  color: #9898a3;
+  color: #9f9489;
 }
 .unibox-head-controls {
   display: flex;
@@ -625,13 +625,13 @@ body.rail-expanded #rail-expand-toggle .icon {
   font-weight: 620;
   cursor: pointer;
   border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(25, 25, 30, 0.95);
+  background: rgba(38, 33, 29, 0.95);
   color: #ffffff;
 }
-.unibox-status-select[data-status="interested"] { border-color: rgba(74, 222, 128, 0.5); color: #86efac; background: rgba(22, 163, 74, 0.16); }
-.unibox-status-select[data-status="meeting_booked"] { border-color: rgba(16, 185, 129, 0.5); color: #34d399; background: rgba(13, 148, 136, 0.16); }
-.unibox-status-select[data-status="meeting_completed"] { border-color: rgba(52, 211, 153, 0.5); color: #6ee7b7; background: rgba(16, 185, 129, 0.16); }
-.unibox-status-select[data-status="won"] { border-color: rgba(251, 191, 36, 0.55); color: #fde68a; background: rgba(217, 119, 6, 0.18); }
+.unibox-status-select[data-status="interested"] { border-color: rgba(138, 186, 162, 0.5); color: #a4ccb8; background: rgba(88, 142, 116, 0.16); }
+.unibox-status-select[data-status="meeting_booked"] { border-color: rgba(104, 159, 132, 0.5); color: #81b29a; background: rgba(92, 148, 128, 0.16); }
+.unibox-status-select[data-status="meeting_completed"] { border-color: rgba(129, 178, 154, 0.5); color: #9cc7b2; background: rgba(104, 159, 132, 0.16); }
+.unibox-status-select[data-status="won"] { border-color: rgba(234, 168, 102, 0.55); color: #f2cc8f; background: rgba(198, 99, 66, 0.18); }
 .unibox-status-select[data-status="out_of_office"] { border-color: rgba(56, 189, 248, 0.5); color: #7dd3fc; background: rgba(2, 132, 199, 0.16); }
 .unibox-status-select[data-status="not_interested"] { border-color: rgba(248, 113, 113, 0.5); color: #fca5a5; background: rgba(220, 38, 38, 0.16); }
 .unibox-status-select[data-status="wrong_person"] { border-color: rgba(148, 163, 184, 0.45); color: #cbd5e1; background: rgba(100, 116, 139, 0.16); }
@@ -642,9 +642,9 @@ body.rail-expanded #rail-expand-toggle .icon {
   gap: 8px;
   padding: 7px 20px;
   font-size: 0.76rem;
-  color: #ebd186;
-  background: rgba(212, 175, 55, 0.08);
-  border-bottom: 1px solid rgba(212, 175, 55, 0.18);
+  color: #f4d49e;
+  background: rgba(224, 122, 95, 0.08);
+  border-bottom: 1px solid rgba(224, 122, 95, 0.18);
 }
 
 .unibox-inline-bar {
@@ -654,7 +654,7 @@ body.rail-expanded #rail-expand-toggle .icon {
   gap: 8px;
   padding: 10px 20px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(27, 26, 30, 0.92);
+  background: rgba(41, 35, 30, 0.92);
 }
 .unibox-inline-bar input {
   flex: 1;
@@ -677,7 +677,7 @@ body.rail-expanded #rail-expand-toggle .icon {
   gap: 8px;
   padding: 12px 20px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(17, 17, 21, 0.88);
+  background: rgba(26, 22, 20, 0.88);
 }
 .unibox-optout-btn {
   margin-left: auto;
@@ -685,7 +685,7 @@ body.rail-expanded #rail-expand-toggle .icon {
 .unibox-reply-box {
   padding: 14px 20px 18px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(16, 16, 20, 0.95);
+  background: rgba(25, 21, 19, 0.95);
 }
 
 /* Inline Call Log Entry inside Thread */
@@ -693,8 +693,8 @@ body.rail-expanded #rail-expand-toggle .icon {
   width: 100%;
   padding: 12px 15px;
   border-radius: 12px;
-  border: 1px solid rgba(52, 211, 153, 0.28);
-  background: rgba(16, 185, 129, 0.08);
+  border: 1px solid rgba(129, 178, 154, 0.28);
+  background: rgba(104, 159, 132, 0.08);
   display: grid;
   gap: 5px;
 }
@@ -708,7 +708,7 @@ body.rail-expanded #rail-expand-toggle .icon {
 .call-log-notes {
   margin: 0;
   font-size: 0.82rem;
-  color: #d4d4d8;
+  color: #d8cfc2;
   white-space: pre-wrap;
 }
 
@@ -746,8 +746,8 @@ body.rail-expanded #rail-expand-toggle .icon {
   gap: 12px;
   padding: 12px 16px;
   border-radius: 14px;
-  border: 1px solid rgba(52, 211, 153, 0.36);
-  background: rgba(16, 185, 129, 0.1);
+  border: 1px solid rgba(129, 178, 154, 0.36);
+  background: rgba(104, 159, 132, 0.1);
 }
 .dialer-lead-strip strong {
   display: block;
@@ -756,7 +756,7 @@ body.rail-expanded #rail-expand-toggle .icon {
 }
 .dialer-lead-phone {
   font-size: 0.86rem;
-  color: #6ee7b7;
+  color: #9cc7b2;
   font-variant-numeric: tabular-nums;
 }
 .dialer-mode-tabs {
@@ -805,8 +805,8 @@ body.rail-expanded #rail-expand-toggle .icon {
   transition: background-color .12s ease, transform .08s ease;
 }
 .dialer-keypad button:hover {
-  background: rgba(212, 175, 55, 0.22);
-  border-color: rgba(229, 193, 88, 0.4);
+  background: rgba(224, 122, 95, 0.22);
+  border-color: rgba(242, 204, 143, 0.4);
 }
 .dialer-keypad button:active {
   transform: scale(0.96);
@@ -814,7 +814,7 @@ body.rail-expanded #rail-expand-toggle .icon {
 .dialer-keypad button span {
   font-size: 0.6rem;
   letter-spacing: 0.12em;
-  color: #9898a3;
+  color: #9f9489;
   font-weight: 600;
 }
 .dialer-call-actions {
@@ -825,13 +825,13 @@ body.rail-expanded #rail-expand-toggle .icon {
 .unibox-dial-start-btn {
   min-height: 44px;
   border-radius: 12px;
-  border: 1px solid rgba(52, 211, 153, 0.55);
-  background: linear-gradient(135deg, #10b981, #059669);
+  border: 1px solid rgba(129, 178, 154, 0.55);
+  background: linear-gradient(135deg, #689f84, #4e8369);
   color: #ffffff;
   font-size: 0.92rem;
   font-weight: 700;
   cursor: pointer;
-  box-shadow: 0 6px 20px rgba(16, 185, 129, 0.34);
+  box-shadow: 0 6px 20px rgba(104, 159, 132, 0.34);
 }
 .unibox-dial-start-btn:hover {
   filter: brightness(1.08);
@@ -841,8 +841,8 @@ body.rail-expanded #rail-expand-toggle .icon {
   margin-top: 10px;
   padding: 14px;
   border-radius: 14px;
-  border: 1px solid rgba(52, 211, 153, 0.4);
-  background: rgba(16, 185, 129, 0.1);
+  border: 1px solid rgba(129, 178, 154, 0.4);
+  background: rgba(104, 159, 132, 0.1);
 }
 .active-call-head {
   display: flex;
@@ -852,14 +852,14 @@ body.rail-expanded #rail-expand-toggle .icon {
 }
 .active-call-head small {
   display: block;
-  color: #a7f3d0;
+  color: #bfdccc;
   font-size: 0.76rem;
 }
 .active-call-timer {
   font-variant-numeric: tabular-nums;
   font-size: 1.05rem;
   font-weight: 700;
-  color: #6ee7b7;
+  color: #9cc7b2;
 }
 .call-outcome-pills {
   display: flex;
@@ -872,13 +872,13 @@ body.rail-expanded #rail-expand-toggle .icon {
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(255, 255, 255, 0.05);
-  color: #e4e4e7;
+  color: #e6dfd4;
   font-size: 0.76rem;
   cursor: pointer;
 }
 .call-outcome-pills button.is-selected {
-  background: rgba(212, 175, 55, 0.3);
-  border-color: rgba(229, 193, 88, 0.6);
+  background: rgba(224, 122, 95, 0.3);
+  border-color: rgba(242, 204, 143, 0.6);
   color: #ffffff;
   font-weight: 650;
 }
@@ -916,7 +916,7 @@ body.rail-expanded #rail-expand-toggle .icon {
   color: #ffffff;
 }
 .voice-number-item small {
-  color: #9898a3;
+  color: #9f9489;
   font-size: 0.74rem;
 }
 
@@ -949,8 +949,8 @@ body.rail-expanded #rail-expand-toggle .icon {
   gap: 14px;
   padding: 16px 20px;
   border-radius: 16px;
-  border: 1px solid rgba(52, 211, 153, 0.3);
-  background: linear-gradient(135deg, rgba(16, 185, 129, 0.12), rgba(19, 19, 24, 0.92));
+  border: 1px solid rgba(129, 178, 154, 0.3);
+  background: linear-gradient(135deg, rgba(104, 159, 132, 0.12), rgba(29, 25, 22, 0.92));
 }
 .voice-ready-left {
   display: flex;
@@ -1025,12 +1025,12 @@ body.rail-expanded #rail-expand-toggle .icon {
   border-radius: 24px;
   background: conic-gradient(
     from var(--rim-angle),
-    hsla(var(--cursor-hue, 43), 72%, 62%, 0.58) 0deg,
+    hsla(var(--cursor-hue, 18), 68%, 62%, 0.58) 0deg,
     rgba(255, 255, 255, 0.14) 55deg,
-    hsla(calc(var(--cursor-hue, 43) - 6), 68%, 52%, 0.44) 125deg,
+    hsla(calc(var(--cursor-hue, 18) - 6), 64%, 52%, 0.44) 125deg,
     rgba(255, 255, 255, 0.08) 195deg,
-    hsla(calc(var(--cursor-hue, 43) + 6), 76%, 72%, 0.48) 275deg,
-    hsla(var(--cursor-hue, 43), 72%, 62%, 0.58) 360deg
+    hsla(calc(var(--cursor-hue, 18) + 14), 76%, 74%, 0.48) 275deg,
+    hsla(var(--cursor-hue, 18), 68%, 62%, 0.58) 360deg
   );
   animation: rimSpin 7.5s linear infinite;
   transition: opacity .25s ease;
@@ -1050,10 +1050,10 @@ body.rail-expanded #rail-expand-toggle .icon {
 .rim-keypad-shell.is-calling::after {
   background: conic-gradient(
     from var(--rim-angle),
-    rgba(52, 211, 153, 0.72) 0deg,
-    rgba(16, 185, 129, 0.35) 110deg,
-    hsla(var(--cursor-hue, 43), 72%, 62%, 0.52) 220deg,
-    rgba(52, 211, 153, 0.72) 360deg
+    rgba(129, 178, 154, 0.72) 0deg,
+    rgba(104, 159, 132, 0.35) 110deg,
+    hsla(var(--cursor-hue, 18), 68%, 62%, 0.52) 220deg,
+    rgba(129, 178, 154, 0.72) 360deg
   );
   animation-duration: 3.6s;
 }
@@ -1065,11 +1065,11 @@ body.rail-expanded #rail-expand-toggle .icon {
   border-radius: 22.5px;
   padding: 15px 17px 17px;
   background:
-    radial-gradient(ellipse 85% 50% at 50% 0%, hsla(var(--cursor-hue, 43), 68%, 56%, 0.11), transparent 68%),
-    linear-gradient(180deg, rgba(19, 19, 24, 0.96), rgba(11, 11, 14, 0.98));
+    radial-gradient(ellipse 85% 50% at 50% 0%, hsla(var(--cursor-hue, 18), 64%, 56%, 0.12), transparent 68%),
+    linear-gradient(180deg, rgba(29, 25, 22, 0.96), rgba(18, 15, 13, 0.98));
   backdrop-filter: blur(22px);
   box-shadow: inset 0 1px rgba(255, 255, 255, 0.1), 0 22px 54px rgba(0, 0, 0, 0.62);
-  color: #f4f4f5;
+  color: #f5f1eb;
 }
 #rim-drag-handle {
   cursor: grab;
@@ -1080,12 +1080,12 @@ body.rail-expanded #rail-expand-toggle .icon {
   cursor: grabbing;
 }
 .rim-drag-dots {
-  color: #6e6e78;
+  color: #72675e;
   font-size: 0.85rem;
   letter-spacing: -2px;
   margin-right: 2px;
 }
-  color: #f4f4f5;
+  color: #f5f1eb;
 }
 
 .rim-keypad-top {
@@ -1101,7 +1101,7 @@ body.rail-expanded #rail-expand-toggle .icon {
   gap: 7px;
   font-size: 0.76rem;
   font-weight: 600;
-  color: #d4d4d8;
+  color: #d8cfc2;
   padding: 4px 10px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.05);
@@ -1119,7 +1119,7 @@ body.rail-expanded #rail-expand-toggle .icon {
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, 0.1);
   background: rgba(255, 255, 255, 0.04);
-  color: #c9c9d2;
+  color: #c9beb0;
   font-size: 0.95rem;
   display: grid;
   place-items: center;
@@ -1135,7 +1135,7 @@ body.rail-expanded #rail-expand-toggle .icon {
   text-align: center;
   font-size: 0.8rem;
   font-weight: 600;
-  color: #e5c158;
+  color: #f2cc8f;
 }
 
 .rim-number-display {
@@ -1173,7 +1173,7 @@ body.rail-expanded #rail-expand-toggle .icon {
   border: 0;
   border-radius: 10px;
   background: transparent;
-  color: #a1a1aa;
+  color: #a69b90;
   font-size: 1.05rem;
   cursor: pointer;
 }
@@ -1211,13 +1211,13 @@ body.rail-expanded #rail-expand-toggle .icon {
 .rim-keypad-grid button span {
   font-size: 0.58rem;
   letter-spacing: 0.14em;
-  color: #92929e;
+  color: #968b80;
   margin-top: 2px;
 }
 .rim-keypad-grid button:hover {
-  background: rgba(212, 175, 55, 0.2);
-  border-color: rgba(229, 193, 88, 0.42);
-  box-shadow: 0 0 16px rgba(212, 175, 55, 0.22);
+  background: rgba(224, 122, 95, 0.2);
+  border-color: rgba(242, 204, 143, 0.42);
+  box-shadow: 0 0 16px rgba(224, 122, 95, 0.22);
 }
 .rim-keypad-grid button:active {
   transform: scale(0.95);
@@ -1235,7 +1235,7 @@ body.rail-expanded #rail-expand-toggle .icon {
   border-radius: 14px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   background: rgba(255, 255, 255, 0.04);
-  color: #c9c9d2;
+  color: #c9beb0;
   font-size: 0.85rem;
   font-weight: 600;
   cursor: pointer;
@@ -1248,13 +1248,13 @@ body.rail-expanded #rail-expand-toggle .icon {
   min-height: 46px;
   padding: 0 20px;
   border-radius: 14px;
-  border: 1px solid rgba(52, 211, 153, 0.55);
-  background: linear-gradient(135deg, #10b981, #059669);
+  border: 1px solid rgba(129, 178, 154, 0.55);
+  background: linear-gradient(135deg, #689f84, #4e8369);
   color: #ffffff;
   font-size: 0.96rem;
   font-weight: 700;
   cursor: pointer;
-  box-shadow: 0 8px 24px rgba(16, 185, 129, 0.36);
+  box-shadow: 0 8px 24px rgba(104, 159, 132, 0.36);
   transition: filter .15s ease, transform .08s ease;
 }
 .rim-call-btn:hover {
@@ -1274,8 +1274,8 @@ body.rail-expanded #rail-expand-toggle .icon {
   gap: 10px;
   padding: 12px 14px;
   border-radius: 14px;
-  background: rgba(16, 185, 129, 0.12);
-  border: 1px solid rgba(52, 211, 153, 0.35);
+  background: rgba(104, 159, 132, 0.12);
+  border: 1px solid rgba(129, 178, 154, 0.35);
 }
 .rim-active-head strong {
   display: block;
@@ -1285,7 +1285,7 @@ body.rail-expanded #rail-expand-toggle .icon {
 .rim-active-head small {
   display: block;
   font-size: 0.74rem;
-  color: #a7f3d0;
+  color: #bfdccc;
   margin-top: 2px;
 }
 
@@ -1293,7 +1293,7 @@ body.rail-expanded #rail-expand-toggle .icon {
    5. Site-Wide Cursor-Reactive Color-Shifting Button Animations
    ========================================================================== */
 :root {
-  --cursor-hue: 43;
+  --cursor-hue: 18;
 }
 
 button,
@@ -1311,7 +1311,7 @@ a.button,
     color .18s ease;
 }
 
-/* Brushed champagne-gold specular sheen across interactive buttons */
+/* Warm terracotta-copper specular sheen across interactive buttons */
 :is(
   button:not(.rail-icon-btn):not(.rim-ghost-icon):not(.rim-back-btn):not(.link-btn):not(.icon-button),
   a.button,
@@ -1336,8 +1336,8 @@ a.button,
   opacity: 0;
   background: radial-gradient(
     115px circle at var(--mx, 50%) var(--my, 50%),
-    hsla(var(--cursor-hue, 43), 82%, 72%, 0.24),
-    hsla(calc(var(--cursor-hue, 43) - 6), 72%, 58%, 0.09) 46%,
+    hsla(var(--cursor-hue, 18), 78%, 70%, 0.24),
+    hsla(calc(var(--cursor-hue, 18) + 14), 74%, 68%, 0.1) 46%,
     transparent 74%
   );
   transition: opacity .22s ease;
@@ -1354,17 +1354,17 @@ a.button,
 }
 
 :is(button.secondary, a.button.secondary, .rim-keypad-grid button, .unibox-ai-btn, .rim-clear-btn):hover {
-  border-color: hsla(var(--cursor-hue, 43), 72%, 64%, 0.48) !important;
+  border-color: hsla(var(--cursor-hue, 18), 68%, 64%, 0.48) !important;
   box-shadow:
-    0 0 0 1px hsla(var(--cursor-hue, 43), 72%, 64%, 0.14),
-    0 6px 20px hsla(var(--cursor-hue, 43), 66%, 48%, 0.18);
+    0 0 0 1px hsla(var(--cursor-hue, 18), 68%, 64%, 0.14),
+    0 6px 20px hsla(var(--cursor-hue, 18), 62%, 48%, 0.2);
   transform: translateY(-1px);
 }
 
 :is(button.primary, a.button.primary, .assistant-primary):hover {
   box-shadow:
-    0 0 0 1px hsla(var(--cursor-hue, 43), 82%, 72%, 0.42),
-    0 8px 26px hsla(var(--cursor-hue, 43), 76%, 52%, 0.36);
+    0 0 0 1px hsla(var(--cursor-hue, 18), 76%, 72%, 0.42),
+    0 8px 26px hsla(var(--cursor-hue, 18), 70%, 52%, 0.36);
   transform: translateY(-1px);
 }
 
@@ -1373,11 +1373,11 @@ a.button,
 }
 
 .sidebar-rail nav a:hover {
-  border-color: hsla(var(--cursor-hue, 43), 72%, 64%, 0.4);
-  box-shadow: 0 0 16px hsla(var(--cursor-hue, 43), 68%, 52%, 0.2);
+  border-color: hsla(var(--cursor-hue, 18), 68%, 64%, 0.4);
+  box-shadow: 0 0 16px hsla(var(--cursor-hue, 18), 64%, 52%, 0.22);
 }
 .sidebar-rail nav a:hover .icon {
-  color: hsl(var(--cursor-hue, 43), 80%, 72%);
+  color: hsl(var(--cursor-hue, 18), 74%, 72%);
 }
 
 @media (prefers-reduced-motion: reduce) {

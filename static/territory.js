@@ -40,9 +40,9 @@ function loadAtlas() {
 }
 
 function mixColor(count, max) {
-  if (!count || !max) return "#141418";
+  if (!count || !max) return "#171412";
   const t = Math.pow(count / max, 0.56);
-  const stops = [[41, 35, 24], [89, 71, 34], [156, 122, 47], [223, 184, 86]];
+  const stops = [[46, 31, 26], [110, 58, 43], [184, 93, 67], [235, 166, 122]];
   const scaled = t * (stops.length - 1);
   const index = Math.min(stops.length - 2, Math.floor(scaled));
   const local = scaled - index;
@@ -82,7 +82,7 @@ function mountAtlas(svg) {
       shapes.append(path);
     }
     const defs = document.createElementNS(SVG_NS, "defs");
-    defs.append(markerGradient("territory-dot-glow", "#f3d98b"), markerGradient("territory-dot-active", "#fff8dc"));
+    defs.append(markerGradient("territory-dot-glow", "#f2cc8f"), markerGradient("territory-dot-active", "#fff3e0"));
     svg.append(defs, shapes, dots);
     for (const id of ["US-AK", "US-HI", "US-PR"]) {
       const path = shapes.querySelector(`[data-id="${id}"]`);
