@@ -25,6 +25,8 @@
   let activeCallStarted = 0;
   let callTimerHandle = null;
   let voicePrefilled = false;
+  let voiceSettingsOpen = false;
+  let softphoneOpen = false;
   let forwardId = crypto.randomUUID();
   let currentContact = null;
 
@@ -168,14 +170,24 @@
     const modeBadge = $("#dialer-mode-badge");
     const discBtn = $("#voice-disconnect-btn");
     const syncBtn = $("#cloudtalk-sync-btn");
+    const settingsPanel = $("#voice-settings-panel");
+    const settingsClose = $("#voice-settings-close");
+    const readyBanner = $("#voice-ready-banner");
+    const readyTitle = $("#voice-ready-title");
+    const readySub = $("#voice-ready-sub");
+    const softphonePanel = $("#cloudtalk-widget-panel");
     const form = $("#voice-config-form");
+
+    const isConnected = Boolean(voice.cloudtalk_ready || voice.ready_to_dial);
 
     if (voice.cloudtalk_ready) {
       dot?.classList.add("is-ready");
-      if (lbl) lbl.textContent = "CloudTalk · " + (voice.cloudtalk_agent_name || voice.from_number || "Connected");
-      if (copy) copy.textContent = "1-click calling & call history sync active.";
-      if (badge) { badge.textContent = "CloudTalk API Connected"; badge.dataset.state = "ok"; }
-      if (modeBadge) modeBadge.textContent = "CloudTalk Ready";
+      if (lbl) lbl.textContent = "CloudTalk · " + (voice.cloudtalk_agent_name || "Connected");
+      if (copy) copy.textContent = "1-click keypad calling & call sync active.";
+      if (badge) { badge.textContent = "Connected"; badge.dataset.state = "ok"; }
+      if (modeBadge) modeBadge.textContent = "CloudTalk · " + (voice.cloudtalk_agent_name || "Ready");
+      if (readyTitle) readyTitle.textContent = "CloudTalk connected · " + (voice.cloudtalk_agent_name || "Ready");
+      if (readySub) readySub.textContent = "All setup options are tucked inside ⚙ Phone settings. Click ☎ Call anytime to pop up the keypad.";
       if (discBtn) discBtn.hidden = false;
       if (syncBtn) syncBtn.hidden = false;
     } else if (voice.ready_to_dial) {
@@ -184,17 +196,25 @@
       if (copy) copy.textContent = `Twilio Voice active · Rings ${voice.agent_phone}`;
       if (badge) { badge.textContent = "Twilio · " + voice.from_number; badge.dataset.state = "ok"; }
       if (modeBadge) modeBadge.textContent = `Twilio · ${voice.from_number}`;
+      if (readyTitle) readyTitle.textContent = `Twilio connected · ${voice.from_number}`;
+      if (readySub) readySub.textContent = `Calls ring ${voice.agent_phone} and display ${voice.from_number}.`;
       if (discBtn) discBtn.hidden = false;
       if (syncBtn) syncBtn.hidden = true;
     } else {
-      dot?.classList.add("is-ready");
-      if (lbl) lbl.textContent = "CloudTalk Phone";
-      if (copy) copy.textContent = "Sign in to CloudTalk Phone inside Calls, or connect API keys for 1-click dial.";
-      if (badge) { badge.textContent = "Softphone ready"; badge.dataset.state = "ok"; }
-      if (modeBadge) modeBadge.textContent = "CloudTalk Softphone";
+      dot?.classList.remove("is-ready");
+      if (lbl) lbl.textContent = "Phone settings";
+      if (copy) copy.textContent = "Connect CloudTalk API keys in Calls to enable 1-click keypad calling.";
+      if (badge) { badge.textContent = "Not connected"; badge.dataset.state = "warn"; }
+      if (modeBadge) modeBadge.textContent = "Quick Keypad";
       if (discBtn) discBtn.hidden = !voice.cloudtalk_connected && !voice.twilio_connected;
       if (syncBtn) syncBtn.hidden = !voice.cloudtalk_connected;
     }
+
+    // Once connected, hide setup clutter into ⚙ Phone settings automatically.
+    if (settingsPanel) settingsPanel.hidden = isConnected && !voiceSettingsOpen;
+    if (settingsClose) settingsClose.hidden = !isConnected;
+    if (readyBanner) readyBanner.hidden = !isConnected || voiceSettingsOpen;
+    if (softphonePanel) softphonePanel.hidden = !softphoneOpen;
 
     if (form && !voicePrefilled) {
       if (voice.agent_phone) form.elements.agent_phone.value = voice.agent_phone;
@@ -498,77 +518,64 @@
   }
 
   function openDialerFor(phone = "", name = "", cid = 0) {
-    dialerOpen = true;
     dialerContactId = cid || 0;
-    syncDetailView();
+    const modal = $("#call-modal");
     const numInput = $("#dialer-number");
     const nameInput = $("#dialer-name");
-    if (numInput) numInput.value = phone || numInput.value;
+    const chip = $("#rim-contact-chip");
+    const shell = $("#rim-keypad-shell");
+    if (numInput) numInput.value = phone || "";
     if (nameInput) nameInput.value = name || "";
-    $("#dialer-title").textContent = name ? `Call ${name}` : "CloudTalk Phone & Call Logger";
-    const strip = $("#dialer-lead-strip");
-    if (strip) {
-      strip.hidden = !phone;
-      if (phone) {
-        $("#dialer-lead-name").textContent = name || "Selected contact";
-        $("#dialer-lead-phone").textContent = phone;
-        const trig = $("#dialer-lead-trigger");
-        if (trig) {
-          trig.textContent = state?.voice?.cloudtalk_ready ? "☎ Call via CloudTalk" : "☎ Start & log call";
-        }
-      }
+    if (chip) {
+      chip.hidden = !name;
+      chip.textContent = name ? `Calling ${name}` : "";
+    }
+    if (!activeCallId) {
+      $("#dialer-form").hidden = false;
+      $("#active-call-form").hidden = true;
+      shell?.classList.remove("is-calling");
     }
     renderVoiceStatus();
+    if (modal && !modal.open) modal.showModal();
+    if (numInput && !phone) numInput.focus();
   }
 
-  // Switch between Embedded CloudTalk Phone & Quick Keypad
-  for (const btn of $$("[data-phone-panel]")) {
-    btn.addEventListener("click", () => {
-      const target = btn.dataset.phonePanel;
-      for (const b of $$("[data-phone-panel]")) b.classList.toggle("is-active", b === btn);
-      $("#cloudtalk-widget-panel").hidden = target !== "cloudtalk";
-      $("#dialer-form").hidden = target !== "keypad";
-    });
+  function closeCallModal() {
+    const modal = $("#call-modal");
+    if (modal?.open) modal.close();
   }
 
-  $("#dialer-lead-copy")?.addEventListener("click", async () => {
-    const num = $("#dialer-lead-phone")?.textContent?.trim();
-    if (!num) return;
-    try {
-      await navigator.clipboard.writeText(num);
-      flash(`Copied ${num} — paste into CloudTalk Phone to dial.`);
-    } catch {
-      flash(`Number: ${num}`);
-    }
+  $("#rim-close-modal")?.addEventListener("click", closeCallModal);
+  $("#call-modal")?.addEventListener("click", e => {
+    if (e.target === $("#call-modal")) closeCallModal();
   });
 
-  $("#dialer-lead-trigger")?.addEventListener("click", event => run(event.currentTarget, async () => {
-    const phone = $("#dialer-lead-phone")?.textContent?.trim();
-    const name = $("#dialer-lead-name")?.textContent?.trim();
-    if (!phone) return;
-    const res = await api("/api/calls/start", {
-      to_number: phone,
-      contact_name: name,
-      contact_id: dialerContactId || 0,
-    });
-    activeCallId = res.call.id;
-    activeCallOutcome = "";
-    for (const b of $$("#call-outcome-pills button")) b.classList.remove("is-selected");
-    const box = $("#active-call-form");
-    box.reset();
-    box.hidden = false;
-    $("#active-call-target").textContent = res.call.contact_name || res.call.to_number;
-    $("#active-call-detail").textContent = res.detail || "";
-    startCallTimer();
-    if (res.tel_uri && !state?.voice?.cloudtalk_ready) {
-      // Let them dial in the CloudTalk Softphone right on screen without hijacking the page.
-      try { await navigator.clipboard.writeText(phone); } catch {}
-    }
-    await refresh();
-    flash(state?.voice?.cloudtalk_ready
-      ? res.detail
-      : `Copied ${phone} — dial inside CloudTalk Phone on the left, then log notes on the right.`);
-  }));
+  $("#rim-open-settings")?.addEventListener("click", () => {
+    closeCallModal();
+    voiceSettingsOpen = true;
+    setChannel("calls");
+    renderVoiceStatus();
+  });
+
+  $("#calls-open-keypad-btn")?.addEventListener("click", () => openDialerFor("", "", 0));
+  $("#voice-ready-dial-btn")?.addEventListener("click", () => openDialerFor("", "", 0));
+
+  $("#voice-settings-toggle")?.addEventListener("click", () => {
+    voiceSettingsOpen = !voiceSettingsOpen;
+    renderVoiceStatus();
+  });
+  $("#voice-settings-close")?.addEventListener("click", () => {
+    voiceSettingsOpen = false;
+    renderVoiceStatus();
+  });
+  $("#cloudtalk-softphone-toggle")?.addEventListener("click", () => {
+    softphoneOpen = !softphoneOpen;
+    renderVoiceStatus();
+  });
+  $("#cloudtalk-softphone-close")?.addEventListener("click", () => {
+    softphoneOpen = false;
+    renderVoiceStatus();
+  });
 
   // Listen for live CloudTalk Embedded Softphone events
   window.addEventListener("message", event => {
@@ -577,8 +584,7 @@
     const ev = String(payload.event || payload.type || "").toLowerCase();
     if (ev === "dialing" || ev === "ringing" || ev === "answered") {
       if (!activeCallStarted) startCallTimer();
-      const box = $("#active-call-form");
-      if (box && box.hidden && activeCallId) box.hidden = false;
+      $("#rim-keypad-shell")?.classList.add("is-calling");
     } else if (ev === "hangup" || ev === "ended") {
       stopCallTimer();
       if (state?.voice?.cloudtalk_connected) {
@@ -606,9 +612,11 @@
         sel.value = res.status.cloudtalk_agent_id || agents[0].id;
         wrap.hidden = false;
       }
+      // Auto-tuck setup form into Phone settings once connected.
+      voiceSettingsOpen = false;
       await refresh();
       const synced = res.sync && res.sync.synced ? ` Synced ${res.sync.synced} recent call(s).` : "";
-      flash(`CloudTalk API connected (${res.status.cloudtalk_agent_name || "Ready"})!` + synced);
+      flash(`CloudTalk connected (${res.status.cloudtalk_agent_name || "Ready"})!` + synced);
     } finally {
       btn.textContent = prev;
     }
@@ -739,6 +747,8 @@
   $("#dialer-clear")?.addEventListener("click", () => {
     $("#dialer-number").value = "";
     $("#dialer-name").value = "";
+    const chip = $("#rim-contact-chip");
+    if (chip) { chip.hidden = true; chip.textContent = ""; }
     dialerContactId = 0;
   });
 
@@ -780,7 +790,9 @@
     for (const b of $$("#call-outcome-pills button")) b.classList.remove("is-selected");
     const box = $("#active-call-form");
     box.reset();
+    $("#dialer-form").hidden = true;
     box.hidden = false;
+    $("#rim-keypad-shell")?.classList.add("is-calling");
     $("#active-call-target").textContent = res.call.contact_name || res.call.to_number;
     $("#active-call-detail").textContent = res.detail || "";
     startCallTimer();
@@ -802,16 +814,22 @@
       notes: e.notes.value,
     });
     $("#active-call-form").hidden = true;
+    $("#dialer-form").hidden = false;
+    $("#rim-keypad-shell")?.classList.remove("is-calling");
     activeCallId = 0;
+    closeCallModal();
     await refresh();
-    if (contactId && !dialerOpen) await openUniboxThread(contactId);
+    if (contactId && activeChannel !== "calls") await openUniboxThread(contactId);
     flash("Call outcome and notes saved to CRM.");
   });
 
   $("#active-call-dismiss")?.addEventListener("click", () => {
     stopCallTimer();
     $("#active-call-form").hidden = true;
+    $("#dialer-form").hidden = false;
+    $("#rim-keypad-shell")?.classList.remove("is-calling");
     activeCallId = 0;
+    closeCallModal();
   });
 
   // ---- 8. Twilio Voice Config, Owned Numbers & Buy Number ----

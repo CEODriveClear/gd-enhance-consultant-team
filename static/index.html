@@ -1417,164 +1417,113 @@
             </form>
           </div>
 
-          <!-- Integrated Calling & CloudTalk Softphone View -->
+          <!-- Clean Calls Tab & Phone Settings View (setup auto-hides once connected) -->
           <div id="unibox-dialer-view" class="unibox-dialer-view" hidden>
             <div class="unibox-dialer-head">
               <div>
-                <p class="eyebrow">CloudTalk &amp; Direct Calling</p>
-                <h2 id="dialer-title">CloudTalk Phone &amp; Call Logger</h2>
-                <p id="dialer-subtitle" class="hint">Sign in to your CloudTalk softphone below to make &amp; receive calls right inside Unibox, or connect your CloudTalk API key for 1-click calling &amp; automatic call sync.</p>
+                <p class="eyebrow">Voice &amp; Call Log</p>
+                <h2 id="dialer-title">Calls</h2>
+                <p id="dialer-subtitle" class="hint">Click <strong>☎ Call</strong> anywhere to open the quick keypad. Manage your CloudTalk keys in Phone settings.</p>
               </div>
               <div class="actions">
-                <button type="button" id="cloudtalk-sync-btn" class="secondary unibox-btn-sm" hidden>Sync CloudTalk calls</button>
+                <button type="button" id="calls-open-keypad-btn" class="unibox-dial-start-btn unibox-btn-sm">☎ Open keypad</button>
+                <button type="button" id="cloudtalk-softphone-toggle" class="secondary unibox-btn-sm">CloudTalk softphone</button>
+                <button type="button" id="cloudtalk-sync-btn" class="secondary unibox-btn-sm" hidden>Sync calls</button>
+                <button type="button" id="voice-settings-toggle" class="secondary unibox-btn-sm">⚙ Phone settings</button>
                 <button type="button" id="dialer-back-btn" class="secondary unibox-btn-sm">← Back to email</button>
               </div>
             </div>
 
-            <!-- Selected Lead Quick-Dial Bar (appears when calling a lead from Inbox) -->
-            <div id="dialer-lead-strip" class="dialer-lead-strip" hidden>
-              <div>
-                <strong id="dialer-lead-name">—</strong>
-                <span id="dialer-lead-phone" class="dialer-lead-phone">—</span>
+            <!-- Compact Connected Banner (visible once CloudTalk/Twilio is connected & settings are closed) -->
+            <div id="voice-ready-banner" class="voice-ready-banner" hidden>
+              <div class="voice-ready-left">
+                <span class="unibox-phone-dot is-ready" aria-hidden="true"></span>
+                <div>
+                  <strong id="voice-ready-title">CloudTalk connected</strong>
+                  <small id="voice-ready-sub">Ready for 1-click calling from any email or keypad.</small>
+                </div>
               </div>
-              <div class="actions">
-                <button type="button" id="dialer-lead-trigger" class="unibox-dial-start-btn unibox-btn-sm">☎ Call via CloudTalk</button>
-                <button type="button" id="dialer-lead-copy" class="secondary unibox-btn-sm">Copy number</button>
-              </div>
+              <button type="button" id="voice-ready-dial-btn" class="unibox-dial-start-btn unibox-btn-sm">☎ Dial a number</button>
             </div>
 
-            <div class="unibox-dialer-grid cloudtalk-grid">
-              <!-- Card 1: Embedded CloudTalk Softphone OR Keypad Switcher -->
-              <section class="panel unibox-dialer-card stack compact">
-                <div class="section-head">
-                  <div class="dialer-mode-tabs">
-                    <button type="button" class="unibox-tab is-active" data-phone-panel="cloudtalk">CloudTalk Phone</button>
-                    <button type="button" class="unibox-tab" data-phone-panel="keypad">Click-to-Call Keypad</button>
-                  </div>
-                  <span id="dialer-mode-badge" class="pill">CloudTalk Softphone</span>
+            <!-- Collapsible CloudTalk Web Softphone (hidden by default once API is connected) -->
+            <section id="cloudtalk-widget-panel" class="panel cloudtalk-softphone-card stack compact" hidden>
+              <div class="section-head">
+                <div>
+                  <h3>CloudTalk Softphone</h3>
+                  <p class="hint">Keep this open if you want to answer calls directly in your browser.</p>
                 </div>
+                <button type="button" id="cloudtalk-softphone-close" class="secondary unibox-btn-xs">Hide</button>
+              </div>
+              <div class="cloudtalk-widget-wrap">
+                <iframe
+                  id="cloudtalk-phone-frame"
+                  class="cloudtalk-phone-frame"
+                  src="https://phone.cloudtalk.io?partner=gdenhance"
+                  allow="microphone *; autoplay *; clipboard-write"
+                  title="CloudTalk Phone">
+                </iframe>
+              </div>
+            </section>
 
-                <!-- Live Embedded CloudTalk Web Softphone -->
-                <div id="cloudtalk-widget-panel" class="cloudtalk-widget-wrap">
-                  <iframe
-                    id="cloudtalk-phone-frame"
-                    class="cloudtalk-phone-frame"
-                    src="https://phone.cloudtalk.io?partner=gdenhance"
-                    allow="microphone *; autoplay *; clipboard-write"
-                    title="CloudTalk Phone">
-                  </iframe>
+            <!-- Phone Settings Panel (auto-hidden once connected; reopened via ⚙ Phone settings) -->
+            <section id="voice-settings-panel" class="panel unibox-voice-setup stack compact">
+              <div class="section-head">
+                <div>
+                  <h3>Phone settings · CloudTalk API</h3>
+                  <p class="hint">Enter your keys from CloudTalk → <strong>Account → Settings → API Keys</strong> for 1-click keypad dialing &amp; automatic call sync.</p>
                 </div>
-
-                <!-- Quick Click-to-Call Keypad -->
-                <form id="dialer-form" class="stack compact" hidden>
-                  <div class="dialer-target-row">
-                    <label>Phone number<input name="to_number" id="dialer-number" type="tel" maxlength="40" placeholder="+1 (918) 555-0199" required></label>
-                    <label>Contact name (optional)<input name="contact_name" id="dialer-name" maxlength="120" placeholder="Alex Rivera"></label>
-                  </div>
-                  <div class="dialer-keypad" id="dialer-keypad" aria-label="Phone keypad">
-                    <button type="button" data-digit="1">1<span>&nbsp;</span></button>
-                    <button type="button" data-digit="2">2<span>ABC</span></button>
-                    <button type="button" data-digit="3">3<span>DEF</span></button>
-                    <button type="button" data-digit="4">4<span>GHI</span></button>
-                    <button type="button" data-digit="5">5<span>JKL</span></button>
-                    <button type="button" data-digit="6">6<span>MNO</span></button>
-                    <button type="button" data-digit="7">7<span>PQRS</span></button>
-                    <button type="button" data-digit="8">8<span>TUV</span></button>
-                    <button type="button" data-digit="9">9<span>WXYZ</span></button>
-                    <button type="button" data-digit="*">*<span>&nbsp;</span></button>
-                    <button type="button" data-digit="0">0<span>+</span></button>
-                    <button type="button" data-digit="#">#<span>&nbsp;</span></button>
-                  </div>
-                  <div class="dialer-call-actions">
-                    <button type="submit" id="dialer-call-btn" class="unibox-dial-start-btn">☎ Call now</button>
-                    <button type="button" id="dialer-backspace" class="secondary" aria-label="Backspace">⌫</button>
-                    <button type="button" id="dialer-clear" class="secondary">Clear</button>
-                  </div>
-                </form>
-              </section>
-
-              <!-- Card 2: Call Outcome Logger + CloudTalk API Connection -->
-              <section class="panel unibox-voice-setup stack compact">
-                <!-- Active / Post-Call CRM Logger -->
-                <form id="active-call-form" class="active-call-box stack compact" hidden>
-                  <div class="active-call-head">
-                    <div>
-                      <strong id="active-call-target">Active call</strong>
-                      <small id="active-call-detail"></small>
-                    </div>
-                    <span class="active-call-timer" id="active-call-timer">00:00</span>
-                  </div>
-                  <div class="call-outcome-pills" id="call-outcome-pills">
-                    <button type="button" data-outcome="connected">Connected</button>
-                    <button type="button" data-outcome="booked">Meeting booked</button>
-                    <button type="button" data-outcome="voicemail">Voicemail</button>
-                    <button type="button" data-outcome="no_answer">No answer</button>
-                    <button type="button" data-outcome="callback">Call back later</button>
-                    <button type="button" data-outcome="not_interested">Not interested</button>
-                    <button type="button" data-outcome="wrong_number">Wrong number</button>
-                  </div>
-                  <label>Call notes<textarea name="notes" rows="3" maxlength="4000" placeholder="Key takeaways, next steps, pricing discussed…"></textarea></label>
-                  <div class="actions">
-                    <button type="submit" class="primary">Save call log</button>
-                    <button type="button" id="active-call-dismiss" class="secondary">Done</button>
-                  </div>
-                </form>
-
-                <!-- CloudTalk API Connect (for 1-click calling + call history sync) -->
-                <div class="section-head">
-                  <div>
-                    <h3>Connect CloudTalk API</h3>
-                    <p class="hint">Optional for 1-click dialing from any email &amp; automatic call history sync. Get your keys in CloudTalk → <strong>Account → Settings → API Keys</strong>.</p>
-                  </div>
-                  <span id="voice-status-badge" class="pill">Softphone ready</span>
+                <div class="actions">
+                  <span id="voice-status-badge" class="pill">Not connected</span>
+                  <button type="button" id="voice-settings-close" class="secondary unibox-btn-xs" hidden>Done</button>
                 </div>
+              </div>
 
-                <form id="cloudtalk-config-form" class="stack compact">
+              <form id="cloudtalk-config-form" class="stack compact">
+                <div class="mailbox-grid">
+                  <label>Access Key ID<input name="ct_key_id" maxlength="120" placeholder="Paste CloudTalk Access Key ID"></label>
+                  <label>Access Key Secret<input name="ct_key_secret" type="password" autocomplete="off" placeholder="Paste CloudTalk Access Key Secret"></label>
+                </div>
+                <label id="cloudtalk-agent-wrap" hidden>CloudTalk Agent
+                  <select name="ct_agent_id" id="cloudtalk-agent-select"></select>
+                </label>
+                <div class="actions">
+                  <button type="submit" id="cloudtalk-save-btn" class="primary">Connect CloudTalk API</button>
+                  <button type="button" id="voice-disconnect-btn" class="secondary" hidden>Disconnect</button>
+                </div>
+              </form>
+
+              <!-- Optional Twilio fallback tucked cleanly away -->
+              <details class="mailbox-advanced">
+                <summary>Alternative: Connect Twilio Voice instead</summary>
+                <form id="voice-config-form" class="stack compact">
                   <div class="mailbox-grid">
-                    <label>Access Key ID<input name="ct_key_id" maxlength="120" placeholder="Paste CloudTalk Access Key ID"></label>
-                    <label>Access Key Secret<input name="ct_key_secret" type="password" autocomplete="off" placeholder="Paste CloudTalk Access Key Secret"></label>
+                    <label>Twilio Account SID<input name="account_sid" maxlength="60" placeholder="ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"></label>
+                    <label>Twilio Auth Token<input name="auth_token" type="password" autocomplete="off" placeholder="Enter Auth Token"></label>
                   </div>
-                  <label id="cloudtalk-agent-wrap" hidden>CloudTalk Agent
-                    <select name="ct_agent_id" id="cloudtalk-agent-select"></select>
-                  </label>
+                  <div class="mailbox-grid">
+                    <label>Your phone<input name="agent_phone" type="tel" maxlength="40" placeholder="+19187798971"></label>
+                    <label>Business number<input name="from_number" type="tel" maxlength="40" placeholder="Pick or buy below"></label>
+                  </div>
+                  <label class="check"><input type="checkbox" name="record_calls"> Record calls automatically</label>
                   <div class="actions">
-                    <button type="submit" id="cloudtalk-save-btn" class="primary">Connect CloudTalk API</button>
-                    <button type="button" id="voice-disconnect-btn" class="secondary" hidden>Disconnect</button>
+                    <button type="submit" id="voice-save-btn" class="secondary">Save Twilio</button>
                   </div>
                 </form>
-
-                <!-- Optional Twilio fallback tucked cleanly away -->
-                <details class="mailbox-advanced">
-                  <summary>Alternative: Connect Twilio Voice instead</summary>
-                  <form id="voice-config-form" class="stack compact">
-                    <div class="mailbox-grid">
-                      <label>Twilio Account SID<input name="account_sid" maxlength="60" placeholder="ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"></label>
-                      <label>Twilio Auth Token<input name="auth_token" type="password" autocomplete="off" placeholder="Enter Auth Token"></label>
-                    </div>
-                    <div class="mailbox-grid">
-                      <label>Your phone<input name="agent_phone" type="tel" maxlength="40" placeholder="+19187798971"></label>
-                      <label>Business number<input name="from_number" type="tel" maxlength="40" placeholder="Pick or buy below"></label>
-                    </div>
-                    <label class="check"><input type="checkbox" name="record_calls"> Record calls automatically</label>
-                    <div class="actions">
-                      <button type="submit" id="voice-save-btn" class="secondary">Save Twilio</button>
-                    </div>
-                  </form>
-                  <div id="voice-numbers-section" class="voice-numbers-box stack compact">
-                    <div class="section-head">
-                      <h4>Twilio numbers</h4>
-                      <button type="button" id="voice-load-owned-btn" class="secondary unibox-btn-xs">Load owned</button>
-                    </div>
-                    <div id="voice-owned-list" class="voice-number-list" hidden></div>
-                    <form id="voice-search-form" class="voice-search-row">
-                      <input name="area_code" maxlength="3" inputmode="numeric" placeholder="Area code (e.g. 918)">
-                      <button type="submit" id="voice-search-btn" class="secondary">Search numbers</button>
-                    </form>
-                    <div id="voice-search-results" class="voice-number-list"></div>
+                <div id="voice-numbers-section" class="voice-numbers-box stack compact">
+                  <div class="section-head">
+                    <h4>Twilio numbers</h4>
+                    <button type="button" id="voice-load-owned-btn" class="secondary unibox-btn-xs">Load owned</button>
                   </div>
-                </details>
-              </section>
-            </div>
+                  <div id="voice-owned-list" class="voice-number-list" hidden></div>
+                  <form id="voice-search-form" class="voice-search-row">
+                    <input name="area_code" maxlength="3" inputmode="numeric" placeholder="Area code (e.g. 918)">
+                    <button type="submit" id="voice-search-btn" class="secondary">Search numbers</button>
+                  </form>
+                  <div id="voice-search-results" class="voice-number-list"></div>
+                </div>
+              </details>
+            </section>
           </div>
         </section>
       </div>
@@ -1593,6 +1542,77 @@
     </section>
   </main>
   </div>
+  <!-- Floating Animated Rim-Light Keypad Popup -->
+  <dialog id="call-modal" class="rim-modal" aria-label="Call keypad">
+    <div class="rim-keypad-shell" id="rim-keypad-shell">
+      <div class="rim-keypad-surface">
+        <div class="rim-keypad-top">
+          <div class="rim-keypad-status">
+            <span class="unibox-phone-dot is-ready" aria-hidden="true"></span>
+            <span id="dialer-mode-badge">CloudTalk Ready</span>
+          </div>
+          <div class="rim-keypad-top-actions">
+            <button type="button" id="rim-open-settings" class="rim-ghost-icon" title="Phone settings" aria-label="Phone settings">⚙</button>
+            <button type="button" id="rim-close-modal" class="rim-ghost-icon" title="Close" aria-label="Close keypad">×</button>
+          </div>
+        </div>
+
+        <form id="dialer-form" class="rim-dialer-form">
+          <p id="rim-contact-chip" class="rim-contact-chip" hidden></p>
+          <input name="contact_name" id="dialer-name" type="hidden">
+          <div class="rim-number-display">
+            <input name="to_number" id="dialer-number" type="tel" maxlength="40" placeholder="Enter phone number" autocomplete="off" required>
+            <button type="button" id="dialer-backspace" class="rim-back-btn" aria-label="Backspace">⌫</button>
+          </div>
+
+          <div class="rim-keypad-grid" id="dialer-keypad" aria-label="Phone keypad">
+            <button type="button" data-digit="1"><strong>1</strong><span>&nbsp;</span></button>
+            <button type="button" data-digit="2"><strong>2</strong><span>ABC</span></button>
+            <button type="button" data-digit="3"><strong>3</strong><span>DEF</span></button>
+            <button type="button" data-digit="4"><strong>4</strong><span>GHI</span></button>
+            <button type="button" data-digit="5"><strong>5</strong><span>JKL</span></button>
+            <button type="button" data-digit="6"><strong>6</strong><span>MNO</span></button>
+            <button type="button" data-digit="7"><strong>7</strong><span>PQRS</span></button>
+            <button type="button" data-digit="8"><strong>8</strong><span>TUV</span></button>
+            <button type="button" data-digit="9"><strong>9</strong><span>WXYZ</span></button>
+            <button type="button" data-digit="*"><strong>*</strong><span>&nbsp;</span></button>
+            <button type="button" data-digit="0"><strong>0</strong><span>+</span></button>
+            <button type="button" data-digit="#"><strong>#</strong><span>&nbsp;</span></button>
+          </div>
+
+          <div class="rim-call-footer">
+            <button type="button" id="dialer-clear" class="rim-clear-btn">Clear</button>
+            <button type="submit" id="dialer-call-btn" class="rim-call-btn">☎ Call</button>
+          </div>
+        </form>
+
+        <!-- Active / Post-Call State inside the same Rim-Light Card -->
+        <form id="active-call-form" class="rim-active-call stack compact" hidden>
+          <div class="rim-active-head">
+            <div>
+              <strong id="active-call-target">Calling…</strong>
+              <small id="active-call-detail"></small>
+            </div>
+            <span class="active-call-timer" id="active-call-timer">00:00</span>
+          </div>
+          <div class="call-outcome-pills" id="call-outcome-pills">
+            <button type="button" data-outcome="connected">Connected</button>
+            <button type="button" data-outcome="booked">Meeting booked</button>
+            <button type="button" data-outcome="voicemail">Voicemail</button>
+            <button type="button" data-outcome="no_answer">No answer</button>
+            <button type="button" data-outcome="callback">Callback</button>
+            <button type="button" data-outcome="not_interested">Not interested</button>
+            <button type="button" data-outcome="wrong_number">Wrong #</button>
+          </div>
+          <textarea name="notes" rows="3" maxlength="4000" placeholder="Quick call notes…"></textarea>
+          <div class="rim-call-footer">
+            <button type="button" id="active-call-dismiss" class="rim-clear-btn">Dismiss</button>
+            <button type="submit" class="rim-call-btn">Save call log</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </dialog>
   <dialog class="campaign-dialog signature-dialog" id="signature-dialog" aria-labelledby="signature-dialog-title">
     <div class="campaign-dialog-head">
       <div>

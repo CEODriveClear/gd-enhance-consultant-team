@@ -920,6 +920,323 @@ body.rail-expanded #rail-expand-toggle .icon {
   font-size: 0.74rem;
 }
 
+/* ==========================================================================
+   4. Floating Animated Rim-Light Keypad Modal & Clean Connected Banner
+   ========================================================================== */
+@property --rim-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes rimSpin {
+  to {
+    --rim-angle: 360deg;
+  }
+}
+
+.voice-ready-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 16px 20px;
+  border-radius: 16px;
+  border: 1px solid rgba(52, 211, 153, 0.3);
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.12), rgba(16, 14, 30, 0.92));
+}
+.voice-ready-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.voice-ready-left strong {
+  display: block;
+  font-size: 0.95rem;
+  color: #ffffff;
+}
+.voice-ready-left small {
+  color: #a5b4cc;
+  font-size: 0.8rem;
+}
+.cloudtalk-softphone-card {
+  max-width: 480px;
+}
+
+/* Rim-Light Dialog Backdrop & Container */
+dialog.rim-modal {
+  margin: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+  max-width: min(92vw, 376px);
+  width: 100%;
+  box-shadow: none;
+}
+dialog.rim-modal::backdrop {
+  background: rgba(5, 4, 12, 0.72);
+  backdrop-filter: blur(12px);
+}
+
+.rim-keypad-shell {
+  position: relative;
+  border-radius: 26px;
+  padding: 2px;
+  isolation: isolate;
+}
+.rim-keypad-shell::before,
+.rim-keypad-shell::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 26px;
+  background: conic-gradient(
+    from var(--rim-angle),
+    #a855f7 0deg,
+    #e879f9 65deg,
+    #fb923c 130deg,
+    #34d399 205deg,
+    #38bdf8 280deg,
+    #a855f7 360deg
+  );
+  animation: rimSpin 4.6s linear infinite;
+  z-index: -1;
+}
+.rim-keypad-shell::after {
+  inset: -6px;
+  border-radius: 30px;
+  filter: blur(22px);
+  opacity: 0.52;
+  z-index: -2;
+}
+.rim-keypad-shell.is-calling::before,
+.rim-keypad-shell.is-calling::after {
+  background: conic-gradient(
+    from var(--rim-angle),
+    #34d399 0deg,
+    #2dd4bf 110deg,
+    #a855f7 220deg,
+    #34d399 360deg
+  );
+  animation-duration: 2.2s;
+}
+.rim-keypad-shell.is-calling::after {
+  opacity: 0.75;
+}
+
+.rim-keypad-surface {
+  border-radius: 24px;
+  padding: 18px 20px 20px;
+  background:
+    radial-gradient(ellipse 90% 55% at 50% 0%, rgba(168, 85, 247, 0.14), transparent 65%),
+    linear-gradient(180deg, rgba(16, 14, 29, 0.98), rgba(8, 7, 16, 0.99));
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.12), 0 24px 64px rgba(0, 0, 0, 0.65);
+  color: #f8f7ff;
+}
+
+.rim-keypad-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.rim-keypad-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #d6cff4;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.rim-keypad-top-actions {
+  display: inline-flex;
+  gap: 6px;
+}
+.rim-ghost-icon {
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: #c8c1e4;
+  font-size: 0.95rem;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.rim-ghost-icon:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.rim-contact-chip {
+  margin: 0 0 8px;
+  text-align: center;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #c4b5fd;
+}
+
+.rim-number-display {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  margin-bottom: 14px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+.rim-number-display input {
+  flex: 1;
+  min-width: 0;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 4px 2px !important;
+  color: #ffffff;
+  font-size: 1.32rem;
+  font-weight: 650;
+  letter-spacing: 0.03em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.rim-number-display input:focus {
+  outline: none;
+}
+.rim-back-btn {
+  width: 34px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #a199bf;
+  font-size: 1.05rem;
+  cursor: pointer;
+}
+.rim-back-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+.rim-keypad-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.rim-keypad-grid button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 58px;
+  min-height: 58px;
+  padding: 0;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.045);
+  color: #ffffff;
+  cursor: pointer;
+  transition: background-color .14s ease, border-color .14s ease, transform .08s ease, box-shadow .14s ease;
+}
+.rim-keypad-grid button strong {
+  font-size: 1.32rem;
+  font-weight: 620;
+  line-height: 1.1;
+}
+.rim-keypad-grid button span {
+  font-size: 0.58rem;
+  letter-spacing: 0.14em;
+  color: #938bb2;
+  margin-top: 2px;
+}
+.rim-keypad-grid button:hover {
+  background: rgba(168, 85, 247, 0.2);
+  border-color: rgba(196, 168, 255, 0.42);
+  box-shadow: 0 0 16px rgba(168, 85, 247, 0.22);
+}
+.rim-keypad-grid button:active {
+  transform: scale(0.95);
+}
+
+.rim-call-footer {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 10px;
+  align-items: center;
+}
+.rim-clear-btn {
+  min-height: 46px;
+  padding: 0 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: #c7c0e2;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.rim-clear-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+.rim-call-btn {
+  min-height: 46px;
+  padding: 0 20px;
+  border-radius: 14px;
+  border: 1px solid rgba(52, 211, 153, 0.55);
+  background: linear-gradient(135deg, #10b981, #059669);
+  color: #ffffff;
+  font-size: 0.96rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(16, 185, 129, 0.36);
+  transition: filter .15s ease, transform .08s ease;
+}
+.rim-call-btn:hover {
+  filter: brightness(1.08);
+}
+.rim-call-btn:active {
+  transform: scale(0.98);
+}
+
+.rim-active-call {
+  padding-top: 4px;
+}
+.rim-active-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(52, 211, 153, 0.35);
+}
+.rim-active-head strong {
+  display: block;
+  font-size: 0.94rem;
+  color: #ffffff;
+}
+.rim-active-head small {
+  display: block;
+  font-size: 0.74rem;
+  color: #a7f3d0;
+  margin-top: 2px;
+}
+
 /* Responsive Breakpoints */
 @media (max-width: 1120px) {
   .unibox-shell {
