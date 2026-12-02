@@ -593,7 +593,41 @@
       business,
       owner: (sample?.owner || "").trim() || business,
     };
-    return (text || "").replace(/\{([a-z_]+)\}/g, (match, key) => (key in map ? map[key] : match));
+    const aliases = {
+      first_name: "first_name", firstname: "first_name", "first name": "first_name", fname: "first_name",
+      name: "first_name", contact_name: "first_name", "contact name": "first_name",
+      lead_name: "first_name", "lead name": "first_name", prospect_name: "first_name", "prospect name": "first_name",
+      recipient: "first_name", recipient_name: "first_name", "recipient name": "first_name",
+      full_name: "full_name", fullname: "full_name", "full name": "full_name",
+      company: "company", company_name: "company", "company name": "company",
+      business_name: "company", "business name": "company", practice: "company",
+      practice_name: "company", "practice name": "company", firm: "company",
+      firm_name: "company", "firm name": "company", law_firm: "company", "law firm": "company",
+      clinic: "company", clinic_name: "company", "clinic name": "company",
+      office: "company", office_name: "company", "office name": "company",
+      dental_office: "company", "dental office": "company", dental_practice: "company", "dental practice": "company",
+      medspa: "company", med_spa: "company", "med spa": "company", studio: "company", agency: "company",
+      organization: "company", org: "company",
+      city: "city", state: "state", region: "state", location: "location", city_state: "location", "city, state": "location",
+      niche: "niche", industry: "niche", specialty: "niche", vertical: "niche",
+      sub_niche: "sub_niche", subniche: "sub_niche", "sub niche": "sub_niche", "sub-niche": "sub_niche",
+      title: "title", job_title: "title", "job title": "title", role: "title",
+      website: "website", url: "website", domain: "website",
+      headcount: "headcount", team_size: "headcount", "team size": "headcount",
+      business: "business", sender: "business", sender_name: "business", "sender name": "business",
+      owner: "owner", account_owner: "owner", "account owner": "owner",
+    };
+    const resolveTag = (match, raw) => {
+      if (raw.includes("|")) return match;
+      const key = raw.trim().toLowerCase().replace(/\s+/g, " ");
+      const canonical = aliases[key] || aliases[key.replace(/[\s-]+/g, "_")];
+      return canonical && canonical in map ? map[canonical] : match;
+    };
+    return (text || "")
+      .replace(/\{\{\s*([^{}\n]{1,48})\s*\}\}/g, resolveTag)
+      .replace(/\[\s*([^\[\]\n]{2,40})\s*\]/g, resolveTag)
+      .replace(/<\s*([A-Za-z][A-Za-z0-9 _-]{1,36})\s*>/g, resolveTag)
+      .replace(/\{\s*([A-Za-z][A-Za-z0-9 _-]{1,36})\s*\}/g, resolveTag);
   }
 
   function renderInboxPreview() {

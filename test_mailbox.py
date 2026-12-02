@@ -327,6 +327,19 @@ class MailboxIntegrationTest(unittest.TestCase):
 
         sent_msg = fake_smtp.send_message.call_args.args[0]
         self.assertEqual(sent_msg["Subject"], "Quick idea for Sooner Dental")
+        # Stored thread & inbox subjects must also reflect the personalized subject, never raw [Company]
+        alex_inbox = next(row for row in desk.dashboard()["inbox"] if row["address"] == "alex@sooner.example")
+        self.assertEqual(alex_inbox["subject"], "Quick idea for Sooner Dental")
+        alex_thread = desk.thread(alex_inbox["id"])
+        self.assertEqual(alex_thread["messages"][-1]["subject"], "Quick idea for Sooner Dental")
+        # Campaign subjects using [Company] / [company] normalize to canonical {company}
+        camp_subj, camp_body, _, _ = desk.campaign_content({
+            "channel": "email",
+            "subject": "3 videos to help new patients book at [Company]",
+            "body": "Hi [first name], quick idea for [company].",
+        })
+        self.assertEqual(camp_subj, "3 videos to help new patients book at {company}")
+        self.assertEqual(camp_body, "Hi {first_name}, quick idea for {company}.")
         html_part = sent_msg.get_body(preferencelist=("html",)).get_content()
         text_part = sent_msg.get_body(preferencelist=("plain",)).get_content()
         self.assertIn("Hi Alex,", text_part)

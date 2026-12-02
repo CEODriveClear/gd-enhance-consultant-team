@@ -151,6 +151,9 @@ PERSONAL_MERGE_ALIASES = {
     "practice_name": "company", "practice name": "company", "firm": "company",
     "firm_name": "company", "firm name": "company", "law_firm": "company", "law firm": "company",
     "clinic": "company", "clinic_name": "company", "clinic name": "company",
+    "office": "company", "office_name": "company", "office name": "company",
+    "dental_office": "company", "dental office": "company", "dental_practice": "company", "dental practice": "company",
+    "medspa": "company", "med_spa": "company", "med spa": "company", "studio": "company", "agency": "company",
     "organization": "company", "org": "company",
     "city": "city", "state": "state", "region": "state", "location": "location",
     "city_state": "location", "city, state": "location",
@@ -762,7 +765,7 @@ class Desk:
         ).lastrowid
 
     def subject(self, data, required=False):
-        subject = field(data, "subject", 130, required)
+        subject = normalize_inline_merge_tags(field(data, "subject", 130, required))
         if "\n" in subject or "\r" in subject:
             raise Invalid("The email subject must be a single line.")
         if placeholders(subject) - SUBJECT_TOKENS:
@@ -781,7 +784,7 @@ class Desk:
             hours = number(step, "hours", 1, 1440)
             if hours <= previous:
                 raise Invalid("Follow-up delays must increase.")
-            text = field(step, "body", limit)
+            text = normalize_inline_merge_tags(field(step, "body", limit))
             item = {"hours": hours, "body": text}
             if channel == "email" and (subject := self.subject(step)):
                 item["subject"] = subject
@@ -815,7 +818,7 @@ class Desk:
         channel = channel_of(data)
         subject = self.subject(data, required=True) if channel == "email" else ""
         limit = 1000 if channel == "sms" else 12000
-        body = field(data, "body", limit)
+        body = normalize_inline_merge_tags(field(data, "body", limit))
         sequence = self.sequence_data(data, channel)
         tokens = placeholders(body)
         for step in sequence:
@@ -824,7 +827,7 @@ class Desk:
         if variant is not None and not isinstance(variant, dict):
             raise Invalid("Enter a message for variant B.")
         if variant is not None:
-            variant = {"body": field(variant, "body", limit, channel == "sms") or body,
+            variant = {"body": normalize_inline_merge_tags(field(variant, "body", limit, channel == "sms")) or body,
                        "subject": (self.subject(variant) or subject) if channel == "email" else ""}
             tokens |= placeholders(variant["body"])
             if variant == {"body": body, "subject": subject}:
@@ -1074,7 +1077,8 @@ class Desk:
                           COALESCE(ns.sequence_json,cp.sequence_json) AS sequence_json,cp.window_json,
                           p.name AS prospect_name,p.company,
                           COALESCE(pp.title,'') AS title, COALESCE(pp.city,'') AS city,
-                          COALESCE(pp.region,'') AS region, COALESCE(pp.niche,'') AS niche,
+                          COALESCE(pp.region,'') AS region, COALESCE(pp.location,'') AS location,
+                          COALESCE(pp.niche,'') AS niche,
                           COALESCE(pp.sub_niche,'') AS sub_niche, COALESCE(pp.website,'') AS website,
                           COALESCE(pp.headcount,'') AS headcount, COALESCE(pp.owner,'') AS owner
                    FROM messages m JOIN contacts ct ON ct.id=m.contact_id
@@ -1331,8 +1335,8 @@ class Desk:
                 stored_html = outgoing.get("html_body") or ""
                 if stored_html and "cid:gd-signature-banner" in stored_html:
                     stored_html = stored_html.replace("cid:gd-signature-banner", self.mailbox.signature()["banner_url"])
-                db.execute("UPDATE messages SET rendered=?,body_html=?,send_attempted=? WHERE id=?",
-                           (outgoing["body"], stored_html, now(), row["id"]))
+                db.execute("UPDATE messages SET subject=?,rendered=?,body_html=?,send_attempted=? WHERE id=?",
+                           (outgoing["subject"], outgoing["body"], stored_html, now(), row["id"]))
             provider_id = self.providers.send(outgoing)
         except (ProviderError, Invalid) as exc:
             status = "unknown" if isinstance(exc, ProviderError) and exc.uncertain else "failed"
