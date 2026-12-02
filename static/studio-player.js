@@ -52,6 +52,25 @@
     }
   }
 
+  function releaseMediaElements(container) {
+    if (!container) return;
+    for (const media of container.querySelectorAll("video, audio")) {
+      try {
+        media.pause();
+        media.removeAttribute("src");
+        media.load();
+      } catch {}
+    }
+    for (const c of container.querySelectorAll("canvas")) {
+      c.width = 1;
+      c.height = 1;
+    }
+  }
+
+  function isImageItem(item) {
+    return Boolean(item && (item.file_kind === "image" || String(item.mime_type || "").startsWith("image/")));
+  }
+
   let activeCleanup = null;
 
   async function openPlayer(taskId, app) {
@@ -119,6 +138,7 @@
       const prevSib = sibIdx > 0 ? siblings[sibIdx - 1] : null;
       const nextSib = sibIdx >= 0 && sibIdx < siblings.length - 1 ? siblings[sibIdx + 1] : null;
 
+      releaseMediaElements(root);
       root.innerHTML = `<div class="st-player-overlay" role="dialog" aria-label="Task Review Studio">
         <!-- Top Bar -->
         <header class="st-player-top">
@@ -162,7 +182,7 @@
           <aside class="st-filmstrip">
             <button type="button" class="st-icon-btn js-p-sib" data-id="${prevSib ? prevSib.id : ""}" ${prevSib ? "" : "disabled"} title="Previous cut">⌃</button>
             ${siblings.map(s => `<button type="button" class="st-film-item ${s.id === task.id ? "active" : ""} js-p-sib" data-id="${s.id}" title="${esc(s.title)}">
-              ${s.file_id ? `<img src="/api/studio/media/${s.file_id}" alt="">` : `<span style="font-size:18px">🎬</span>`}
+              ${s.file_id && isImageItem(s) ? `<img src="/api/studio/media/${s.file_id}" alt="" loading="lazy" decoding="async">` : `<span style="font-size:18px">${s.task_kind === "document" ? "📄" : "🎬"}</span>`}
               <span class="st-film-v">V${s.active_version_num || 1}</span>
             </button>`).join("")}
             <button type="button" class="st-icon-btn js-p-sib" data-id="${nextSib ? nextSib.id : ""}" ${nextSib ? "" : "disabled"} title="Next cut">⌄</button>
@@ -263,10 +283,10 @@
             ${playable
               ? `<video id="st-video-main" src="${esc(ver.stream_url)}" playsinline preload="metadata"></video>`
               : ver?.stream_url
-                ? `<img class="st-stage-img" src="${esc(ver.stream_url)}" alt="${esc(task.title)}">`
+                ? `<img class="st-stage-img" src="${esc(ver.stream_url)}" alt="${esc(task.title)}" decoding="async">`
                 : `<div style="padding:48px;color:var(--ink-muted);text-align:center"><p style="font-size:32px;margin:0 0 8px">${task.task_kind === "document" ? "📄" : "🎬"}</p><p>No media uploaded yet. Click <strong>↑ V${(ver?.version_num || 0) + 1}</strong> to upload a cut.</p></div>`
             }
-            <canvas id="st-draw-canvas" class="st-draw-canvas ${state.drawMode ? "drawing" : ""}" width="960" height="540"></canvas>
+            <canvas id="st-draw-canvas" class="st-draw-canvas ${state.drawMode ? "drawing" : ""}" width="640" height="360"></canvas>
           </div>
 
           ${showCompare ? `<div class="st-video-box">
@@ -277,7 +297,7 @@
             </span>
             ${isPlayableVideo(cmpVer)
               ? `<video id="st-video-cmp" src="${esc(cmpVer.stream_url)}" muted playsinline preload="metadata"></video>`
-              : `<img class="st-stage-img" src="${esc(cmpVer.stream_url)}" alt="">`
+              : `<img class="st-stage-img" src="${esc(cmpVer.stream_url)}" alt="" decoding="async">`
             }
           </div>` : ""}
         </div>
@@ -835,6 +855,14 @@
     document.addEventListener("keydown", onKey);
     activeCleanup = () => {
       document.removeEventListener("keydown", onKey);
+      if (state.mediaRecorder) {
+        try {
+          if (state.mediaRecorder.state !== "inactive") state.mediaRecorder.stop();
+          state.mediaRecorder.stream?.getTracks().forEach(t => t.stop());
+        } catch {}
+        state.mediaRecorder = null;
+      }
+      releaseMediaElements(root);
       root.innerHTML = "";
       const cleanUrl = new URL(window.location.href);
       cleanUrl.searchParams.delete("task");

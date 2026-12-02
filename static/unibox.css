@@ -451,12 +451,14 @@ body.rail-expanded #rail-expand-toggle .icon {
   border-right: 1px solid rgba(255, 255, 255, 0.075);
   background: rgba(11, 10, 20, 0.88);
   min-width: 0;
+  min-height: 0;
 }
 .unibox-list-head {
   padding: 12px 12px 10px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.07);
   display: grid;
   gap: 8px;
+  flex: 0 0 auto;
 }
 .unibox-list-head strong {
   font-size: 0.92rem;
@@ -473,16 +475,20 @@ body.rail-expanded #rail-expand-toggle .icon {
   color: #f8f7ff;
 }
 .unibox-thread-list {
-  flex: 1;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   max-height: calc(100vh - 245px);
   padding: 8px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 .unibox-thread-card {
+  flex: 0 0 auto;
   width: 100%;
+  height: auto;
+  min-height: auto;
   display: grid;
   grid-template-columns: 24px minmax(0, 1fr);
   gap: 10px;
@@ -494,6 +500,7 @@ body.rail-expanded #rail-expand-toggle .icon {
   text-align: left;
   cursor: pointer;
   color: #ece9fb;
+  overflow: visible;
   transition: background-color .14s ease, border-color .14s ease;
 }
 .unibox-thread-card:hover {
@@ -921,19 +928,8 @@ body.rail-expanded #rail-expand-toggle .icon {
 }
 
 /* ==========================================================================
-   4. Floating Animated Rim-Light Keypad Modal & Clean Connected Banner
+   4. Floating Rim-Light Keypad Modal & Clean Connected Banner
    ========================================================================== */
-@property --rim-angle {
-  syntax: "<angle>";
-  initial-value: 0deg;
-  inherits: false;
-}
-
-@keyframes rimSpin {
-  to {
-    --rim-angle: 360deg;
-  }
-}
 
 .workspace-bar-right {
   display: inline-flex;
@@ -1015,60 +1011,19 @@ body.rail-expanded #rail-expand-toggle .icon {
   position: relative;
   border-radius: 24px;
   padding: 1.5px;
-  isolation: isolate;
+  background: linear-gradient(135deg, hsla(272, 82%, 66%, 0.52), rgba(255, 255, 255, 0.12) 48%, hsla(327, 80%, 66%, 0.44));
 }
-.rim-keypad-shell::before,
-.rim-keypad-shell::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: 24px;
-  background: conic-gradient(
-    from var(--rim-angle),
-    hsla(var(--cursor-hue, 272), 82%, 66%, 0.58) 0deg,
-    rgba(255, 255, 255, 0.14) 55deg,
-    hsla(calc(var(--cursor-hue, 272) + 55), 80%, 66%, 0.44) 125deg,
-    rgba(255, 255, 255, 0.08) 195deg,
-    hsla(calc(var(--cursor-hue, 272) + 120), 78%, 62%, 0.48) 275deg,
-    hsla(var(--cursor-hue, 272), 82%, 66%, 0.58) 360deg
-  );
-  animation: rimSpin 7.5s linear infinite;
-  transition: opacity .25s ease;
-  z-index: -1;
-}
-.rim-keypad-shell::after {
-  inset: -4px;
-  border-radius: 28px;
-  filter: blur(16px);
-  opacity: 0.22;
-  z-index: -2;
-}
-.rim-keypad-shell:hover::after {
-  opacity: 0.36;
-}
-.rim-keypad-shell.is-calling::before,
-.rim-keypad-shell.is-calling::after {
-  background: conic-gradient(
-    from var(--rim-angle),
-    rgba(52, 211, 153, 0.72) 0deg,
-    rgba(45, 212, 191, 0.35) 110deg,
-    hsla(var(--cursor-hue, 272), 82%, 66%, 0.52) 220deg,
-    rgba(52, 211, 153, 0.72) 360deg
-  );
-  animation-duration: 3.6s;
-}
-.rim-keypad-shell.is-calling::after {
-  opacity: 0.42;
+.rim-keypad-shell.is-calling {
+  background: linear-gradient(135deg, rgba(52, 211, 153, 0.72), rgba(45, 212, 191, 0.42) 55%, hsla(272, 82%, 66%, 0.52));
 }
 
 .rim-keypad-surface {
   border-radius: 22.5px;
   padding: 15px 17px 17px;
   background:
-    radial-gradient(ellipse 85% 50% at 50% 0%, hsla(var(--cursor-hue, 272), 75%, 60%, 0.11), transparent 68%),
-    linear-gradient(180deg, rgba(16, 14, 29, 0.96), rgba(8, 7, 16, 0.98));
-  backdrop-filter: blur(22px);
-  box-shadow: inset 0 1px rgba(255, 255, 255, 0.1), 0 22px 54px rgba(0, 0, 0, 0.62);
+    radial-gradient(ellipse 85% 50% at 50% 0%, hsla(272, 75%, 60%, 0.11), transparent 68%),
+    linear-gradient(180deg, rgba(16, 14, 29, 0.98), rgba(8, 7, 16, 0.99));
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.1), 0 18px 40px rgba(0, 0, 0, 0.58);
   color: #f8f7ff;
 }
 #rim-drag-handle {
@@ -1290,7 +1245,7 @@ body.rail-expanded #rail-expand-toggle .icon {
 }
 
 /* ==========================================================================
-   5. Site-Wide Cursor-Reactive Color-Shifting Button Animations
+   5. Lightweight Button Hover Transitions
    ========================================================================== */
 :root {
   --cursor-hue: 272;
@@ -1302,69 +1257,25 @@ a.button,
 .unibox-tab,
 .unibox-status-item,
 .rim-keypad-grid button {
-  position: relative;
   transition:
     transform .16s cubic-bezier(.22, 1, .36, 1),
-    border-color .22s ease,
-    box-shadow .24s ease,
-    background-color .2s ease,
-    color .18s ease;
-}
-
-/* Iridescent cursor-tracking specular sheen across interactive buttons */
-:is(
-  button:not(.rail-icon-btn):not(.rim-ghost-icon):not(.rim-back-btn):not(.link-btn):not(.icon-button),
-  a.button,
-  .rim-keypad-grid button,
-  .unibox-tab,
-  .unibox-status-item
-) {
-  overflow: hidden;
-}
-:is(
-  button:not(.rail-icon-btn):not(.rim-ghost-icon):not(.rim-back-btn):not(.link-btn):not(.icon-button),
-  a.button,
-  .rim-keypad-grid button,
-  .unibox-tab,
-  .unibox-status-item
-)::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  opacity: 0;
-  background: radial-gradient(
-    115px circle at var(--mx, 50%) var(--my, 50%),
-    hsla(var(--cursor-hue, 272), 92%, 72%, 0.28),
-    hsla(calc(var(--cursor-hue, 272) + 48), 88%, 68%, 0.1) 46%,
-    transparent 74%
-  );
-  transition: opacity .22s ease;
-}
-
-:is(
-  button:not(.rim-ghost-icon):not(.rim-back-btn):not(.link-btn):not(.icon-button),
-  a.button,
-  .rim-keypad-grid button,
-  .unibox-tab,
-  .unibox-status-item
-):hover::before {
-  opacity: 1;
+    border-color .18s ease,
+    background-color .18s ease,
+    color .16s ease;
 }
 
 :is(button.secondary, a.button.secondary, .rim-keypad-grid button, .unibox-ai-btn, .rim-clear-btn):hover {
-  border-color: hsla(var(--cursor-hue, 272), 84%, 72%, 0.46) !important;
+  border-color: hsla(272, 84%, 72%, 0.46) !important;
   box-shadow:
-    0 0 0 1px hsla(var(--cursor-hue, 272), 84%, 72%, 0.14),
-    0 6px 20px hsla(var(--cursor-hue, 272), 78%, 54%, 0.18);
+    0 0 0 1px hsla(272, 84%, 72%, 0.14),
+    0 6px 18px hsla(272, 78%, 54%, 0.16);
   transform: translateY(-1px);
 }
 
 :is(button.primary, a.button.primary, .assistant-primary):hover {
   box-shadow:
-    0 0 0 1px hsla(var(--cursor-hue, 272), 90%, 76%, 0.34),
-    0 8px 26px hsla(var(--cursor-hue, 272), 85%, 56%, 0.36);
+    0 0 0 1px hsla(272, 90%, 76%, 0.34),
+    0 8px 22px hsla(272, 85%, 56%, 0.32);
   transform: translateY(-1px);
 }
 
@@ -1373,11 +1284,11 @@ a.button,
 }
 
 .sidebar-rail nav a:hover {
-  border-color: hsla(var(--cursor-hue, 272), 84%, 72%, 0.38);
-  box-shadow: 0 0 16px hsla(var(--cursor-hue, 272), 82%, 60%, 0.22);
+  border-color: hsla(272, 84%, 72%, 0.38);
+  box-shadow: 0 0 14px hsla(272, 82%, 60%, 0.2);
 }
 .sidebar-rail nav a:hover .icon {
-  color: hsl(var(--cursor-hue, 272), 92%, 78%);
+  color: hsl(272, 92%, 78%);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -69,15 +69,13 @@
   display: flex; align-items: center; flex-wrap: wrap; gap: .75rem;
   position: sticky; bottom: .75rem; padding: .8rem 1rem;
   border: 1px solid rgba(196, 168, 255, 0.34); border-radius: 16px;
-  background: rgba(16, 14, 29, 0.94); backdrop-filter: blur(18px);
-  box-shadow: inset 0 1px rgba(255, 255, 255, 0.12), 0 16px 40px rgba(0, 0, 0, 0.56);
+  background: rgba(16, 14, 29, 0.98);
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.12), 0 16px 36px rgba(0, 0, 0, 0.56);
 }
 .people-result-bar strong { flex: 1; color: #ffffff; }
 .people-skeleton {
   display: block; height: .65rem; width: 75%; margin: .4rem 0; border-radius: 999px;
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0.06), rgba(196, 168, 255, 0.16), rgba(255, 255, 255, 0.06));
-  background-size: 200% 100%;
-  animation: snShimmer 1.8s linear infinite;
+  background: rgba(196, 168, 255, 0.12);
 }
 .people-chips { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 6px; }
 .people-chip, .people-suggestion {
@@ -91,11 +89,11 @@
 .people-convert-dialog {
   width: min(38rem, calc(100% - 1.5rem)); max-height: calc(100dvh - 2rem); overflow: auto;
   padding: 22px; color: #f8f7ff;
-  background: rgba(12, 11, 21, 0.96); backdrop-filter: blur(22px);
+  background: rgba(12, 11, 21, 0.98);
   border: 1px solid rgba(196, 168, 255, 0.26); border-radius: 24px;
-  box-shadow: inset 0 1px rgba(255, 255, 255, 0.12), 0 32px 92px rgba(0, 0, 0, 0.72);
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.12), 0 28px 72px rgba(0, 0, 0, 0.72);
 }
-.people-convert-dialog::backdrop { background: rgba(5, 4, 12, 0.72); backdrop-filter: blur(10px); }
+.people-convert-dialog::backdrop { background: rgba(5, 4, 12, 0.76); }
 .people-convert-dialog h2 { margin: 0; color: #ffffff; letter-spacing: -.03em; }
 .people-customization { padding-top: .8rem; }
 .people-convert-dialog summary { cursor: pointer; color: #e9d5ff; font-weight: 600; }

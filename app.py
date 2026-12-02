@@ -581,7 +581,11 @@ class Handler(BaseHTTPRequestHandler):
                 elif re.fullmatch(r"/api/prospects/[0-9]{1,16}", path):
                     self.output(200, self.desk.prospect(int(path.rsplit("/", 1)[-1])))
                 elif re.fullmatch(r"/api/thread/[0-9]{1,12}", path):
-                    self.output(200, self.desk.thread(int(path.rsplit("/", 1)[-1])))
+                    thread = self.desk.thread(int(path.rsplit("/", 1)[-1]))
+                    for msg in thread.get("messages", ()):
+                        if msg.get("body_html"):
+                            msg["body_html"] = "1"
+                    self.output(200, thread)
                 elif (msg_html := re.fullmatch(r"/api/message/([0-9]{1,16})/html", path)):
                     body_html = self.desk.message_html(int(msg_html[1]))
                     doc = (

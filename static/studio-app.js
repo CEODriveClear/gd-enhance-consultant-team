@@ -94,7 +94,18 @@
     return init;
   }
 
+  let activePopoverDismiss = null;
+  let activePopoverTimer = 0;
+
   function closePopovers() {
+    if (activePopoverTimer) {
+      clearTimeout(activePopoverTimer);
+      activePopoverTimer = 0;
+    }
+    if (activePopoverDismiss) {
+      document.removeEventListener("mousedown", activePopoverDismiss);
+      activePopoverDismiss = null;
+    }
     $("#st-popover-root").innerHTML = "";
   }
 
@@ -113,6 +124,7 @@
     $("#st-popover-root").appendChild(pop);
     wireFn(pop);
     requestAnimationFrame(() => {
+      if (!pop.isConnected) return;
       const pr = pop.getBoundingClientRect();
       if (pr.right > window.innerWidth - 12) {
         pop.style.left = Math.max(12, window.innerWidth - pr.width - 12) + "px";
@@ -121,13 +133,15 @@
         pop.style.top = Math.max(12, r.top - pr.height - 6) + "px";
       }
     });
-    setTimeout(() => {
+    activePopoverTimer = setTimeout(() => {
+      activePopoverTimer = 0;
+      if (!pop.isConnected) return;
       const dismiss = ev => {
         if (!pop.contains(ev.target) && !anchorEl.contains(ev.target)) {
           closePopovers();
-          document.removeEventListener("mousedown", dismiss);
         }
       };
+      activePopoverDismiss = dismiss;
       document.addEventListener("mousedown", dismiss);
     }, 0);
   }

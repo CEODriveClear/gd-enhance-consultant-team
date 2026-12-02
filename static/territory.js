@@ -200,7 +200,7 @@ async function territoryData(filters) {
   if (pendingTerritories.has(key)) return pendingTerritories.get(key);
   const pending = api("/api/territory", filters).then(data => {
     if (pendingTerritories.get(key) === pending) {
-      if (territoryCache.size >= 4) territoryCache.delete(territoryCache.keys().next().value);
+      if (territoryCache.size >= 1) territoryCache.clear();
       territoryCache.set(key, data);
     }
     return data;
@@ -455,6 +455,15 @@ document.addEventListener("gd:navigate", event => {
     territoryPageFetch = undefined;
     focusTerritoryHeading = false;
     tooltip.hidden = true;
+    const svg = $("#territory-svg");
+    if (svg && svg.childElementCount) {
+      svg.replaceChildren();
+      atlasMounts.delete(svg);
+    }
+    $("#territory-results")?.replaceChildren();
+    lastTerritoryPaint = undefined;
+    atlasPromise = undefined;
+    if (event.detail !== "mission") invalidateTerritoryData();
     return;
   }
   const region = location.hash.split("/")[1] || "";

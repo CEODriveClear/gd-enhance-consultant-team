@@ -671,6 +671,13 @@
     loadController = new AbortController();
     const {signal} = loadController;
     for (const dialog of [tester, review]) if (dialog.open) dialog.close();
+    if (page !== "campaigns" && page !== "planner") {
+      report = null;
+      for (const elId of ["campaign-rows", "campaign-variant-rows", "campaign-step-rows", "campaign-activity-rows"]) {
+        $("#" + elId)?.replaceChildren();
+      }
+      return;
+    }
     if (page === "campaigns") {
       $("#campaign-home").hidden = route !== "campaigns";
       $("#campaign-setup").hidden = route !== "campaigns/setup";

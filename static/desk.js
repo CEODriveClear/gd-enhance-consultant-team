@@ -106,12 +106,20 @@ function listen(form, action) {
   });
 }
 
+const dateFormatCache = new Map();
 function campaignDate(stamp, timezone = state.timezone) {
   if (!stamp) return "—";
-  return new Intl.DateTimeFormat("en-US", {
-    timeZone: timezone, month: "short", day: "numeric", hour: "numeric",
-    minute: "2-digit", timeZoneName: "short",
-  }).format(new Date(stamp * 1000));
+  const key = timezone || "UTC";
+  let fmt = dateFormatCache.get(key);
+  if (!fmt) {
+    if (dateFormatCache.size >= 8) dateFormatCache.clear();
+    fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone: key, month: "short", day: "numeric", hour: "numeric",
+      minute: "2-digit", timeZoneName: "short",
+    });
+    dateFormatCache.set(key, fmt);
+  }
+  return fmt.format(new Date(stamp * 1000));
 }
 
 function channelName(value) {
@@ -137,8 +145,22 @@ function navigate() {
   if (page !== activeWorkspacePage) {
     window.scrollTo(0, 0);
     if (page === "mission" && mission) mission.scrollTop = 0;
+    if (activeWorkspacePage === "lists") {
+      window.clearTimeout(importPoll);
+      $("#list-rows")?.replaceChildren();
+      $("#imports")?.replaceChildren();
+    } else if (activeWorkspacePage === "appointments") {
+      $("#slots")?.replaceChildren();
+    } else if (activeWorkspacePage === "inbox") {
+      const msgEl = $("#messages");
+      if (msgEl) {
+        for (const frame of msgEl.querySelectorAll("iframe")) frame.src = "about:blank";
+        msgEl.replaceChildren();
+      }
+    }
     activeWorkspacePage = page;
   }
+  if (state) renderPageTables(page);
   if (page === "inbox" && contactId) void run(null, () => openThread(contactId));
   if (page === "lists" && state) void run(null, refreshImports);
   document.dispatchEvent(new CustomEvent("gd:navigate", {detail:page}));
@@ -249,6 +271,28 @@ function openPalette() {
   $("#command-input").focus();
 }
 
+function renderPageTables(page = activeWorkspacePage) {
+  if (!state || state.mode === "locked") return;
+  if (page === "lists") {
+    rows("list-rows", state.lists.map(list => [list.name, list.email_total, list.email, list.sms_total, list.sms]), 5, "No lists imported.");
+  } else if (page === "appointments") {
+    rows("slots", state.slots.map(slot => [
+      campaignDate(slot.starts), slot.booked ? "Booked" : "Available", slot.name || "—",
+      slot.booked ? (slot.contact_id ? control("Open conversation", async () => {
+        contactId = slot.contact_id;
+        location.hash = "inbox";
+        await openThread(contactId);
+      }) : "—") : control("Remove", async () => {
+        await api("/api/remove-slot", {slot_id: slot.id});
+        await refresh();
+      }),
+    ]), 4, "No appointment times yet.");
+  } else if (page === "inbox") {
+    renderMailbox();
+    renderConversations();
+  }
+}
+
 function render() {
   const locked = state.mode === "locked";
   document.body.dataset.mode = state.mode;
@@ -264,20 +308,7 @@ function render() {
     [state.channels.email ? "Email connected" : "Email offline", state.channels.sms ? "SMS connected" : "SMS offline",
       (state.ai_ready || state.claude_ready) ? "AI enabled" : "AI offline"].join(" · ");
   $("#demo-import").hidden = state.mode !== "demo";
-  rows("list-rows", state.lists.map(list => [list.name, list.email_total, list.email, list.sms_total, list.sms]), 5, "No lists imported.");
-  rows("slots", state.slots.map(slot => [
-    campaignDate(slot.starts), slot.booked ? "Booked" : "Available", slot.name || "—",
-    slot.booked ? (slot.contact_id ? control("Open conversation", async () => {
-      contactId = slot.contact_id;
-      location.hash = "inbox";
-      await openThread(contactId);
-    }) : "—") : control("Remove", async () => {
-      await api("/api/remove-slot", {slot_id: slot.id});
-      await refresh();
-    }),
-  ]), 4, "No appointment times yet.");
-  renderMailbox();
-  renderConversations();
+  renderPageTables();
   const discSel = $("#discovery-save-list");
   if (discSel) {
     const prev = discSel.value;
@@ -301,10 +332,14 @@ function updatePulseBadges(pulse) {
   }
 }
 
-function schedulePulse() {
+function schedulePulse(delayMs = 15000) {
   window.clearTimeout(pulseTimer);
+  pulseTimer = 0;
+  if (document.hidden) return;
   pulseTimer = window.setTimeout(async () => {
-    if (document.visibilityState === "visible" && state && state.mode !== "locked") {
+    pulseTimer = 0;
+    if (document.hidden) return;
+    if (state && state.mode !== "locked") {
       try {
         const pulse = await api("/api/pulse");
         const changed = lastPulseRev > 0 && pulse.rev > lastPulseRev;
@@ -318,8 +353,17 @@ function schedulePulse() {
       } catch {}
     }
     schedulePulse();
-  }, 8000);
+  }, delayMs);
 }
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    window.clearTimeout(pulseTimer);
+    pulseTimer = 0;
+  } else {
+    schedulePulse(1500);
+  }
+});
 
 function renderMailbox() {
   const mb = state.mailbox;
@@ -456,6 +500,7 @@ function buildEmailFrame(messageId) {
   const shell = node("div", undefined, "email-html-shell");
   const frame = document.createElement("iframe");
   frame.className = "email-html-frame";
+  frame.loading = "lazy";
   frame.setAttribute("sandbox", "allow-same-origin allow-popups allow-popups-to-escape-sandbox");
   frame.setAttribute("referrerpolicy", "no-referrer");
   frame.setAttribute("title", "Email content");
@@ -498,8 +543,8 @@ function buildEmailFrame(messageId) {
       // Ignore cross-origin restrictions.
     }
     resize();
-    window.setTimeout(resize, 200);
-    window.setTimeout(resize, 600);
+    window.setTimeout(() => { if (frame.isConnected) resize(); }, 200);
+    window.setTimeout(() => { if (frame.isConnected) resize(); }, 600);
   });
   shell.append(frame);
   return shell;
@@ -522,7 +567,9 @@ async function openThread(id) {
     (contact.suppressed ? " · Opted out" : contact.opted_in ? " · Opted in" : " · Direct email")));
   head.replaceChildren(group, control("Refresh", async () => { await refresh(); await openThread(id); }));
   const kinds = {inbound: "Customer", initial: "Initial outreach", followup: "Follow-up", auto_reply: "Automatic reply", manual: "You"};
-  $("#messages").replaceChildren(...messages.map(entry => {
+  const msgEl = $("#messages");
+  for (const frame of msgEl.querySelectorAll("iframe")) frame.src = "about:blank";
+  msgEl.replaceChildren(...messages.map(entry => {
     const hasHtml = contact.channel === "email" && Boolean(entry.body_html);
     const box = node("div", undefined, "message " + (entry.kind === "inbound" ? "inbound" : "outbound") + (hasHtml ? " has-email-html" : ""));
     const suffix = entry.kind === "inbound" ? "" : " · " + (entry.delivery || entry.status);
@@ -971,6 +1018,12 @@ listen($("#signature-form"), async e => {
   const dialog = $("#signature-dialog");
   if (dialog?.open) dialog.close();
   flash("Email signature & banner saved.");
+});
+
+$("#signature-dialog")?.addEventListener("close", () => {
+  pendingBannerDataUrl = "";
+  pendingResetBanner = false;
+  $("#signature-live-preview")?.replaceChildren();
 });
 
 listen($("#simulate"), async e => {

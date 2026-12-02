@@ -12,6 +12,10 @@
     invalid:"Invalid", unavailable:"Verification unavailable",
   };
   const active = new Set(["queued","running"]);
+  const rowFingerprints = new WeakMap();
+  function itemFingerprint(item) {
+    return `${item.id}|${item.name}|${item.email || ""}|${item.email_status || ""}|${item.enrichment || ""}|${item.enrichment_detail || ""}|${item.known ? 1 : 0}|${item.phone || ""}|${item.website || ""}`;
+  }
   let config, report, runId = 0, timer, pendingQuote, sequence = 0;
   let reportRequest, configRequest;
   const visible = () => !view.hidden && location.hash.startsWith("#leads/businesses") && !document.hidden && state?.mode !== "locked";
@@ -167,13 +171,13 @@
     const rendered = new Map([...rows.rows].map(row => [row.dataset.leadRow,row]));
     for (const item of items) {
       const previous = rendered.get(String(item.id));
-      const fingerprint = JSON.stringify(item);
-      if (previous?.dataset.fingerprint === fingerprint) {
+      const fingerprint = itemFingerprint(item);
+      if (previous && rowFingerprints.get(previous) === fingerprint) {
         rendered.delete(String(item.id));
         continue;
       }
       const row = leadRow(item);
-      row.dataset.fingerprint = fingerprint;
+      rowFingerprints.set(row, fingerprint);
       if (previous) previous.replaceWith(row);
       else rows.append(row);
       rendered.delete(String(item.id));
@@ -328,7 +332,13 @@
   });
   document.addEventListener("gd:navigate",event => {
     if (event.detail === "leads" && visible()) void activate();
-    else pausePolling();
+    else {
+      pausePolling();
+      if (event.detail !== "leads") {
+        report = null;
+        $("#lead-results")?.replaceChildren();
+      }
+    }
   });
   document.addEventListener("visibilitychange", () => {
     if (!visible()) pausePolling();

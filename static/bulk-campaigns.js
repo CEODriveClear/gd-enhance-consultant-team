@@ -18,6 +18,22 @@
   let generation = 0;
   let reviewVersion = 0;
   let reportRequest = 0;
+  let reportPollTimer = 0;
+
+  function stopReportPoll() {
+    window.clearTimeout(reportPollTimer);
+    reportPollTimer = 0;
+  }
+
+  function scheduleReportPoll() {
+    stopReportPoll();
+    if (!dialog.open || view !== "report" || document.hidden) return;
+    reportPollTimer = window.setTimeout(() => {
+      reportPollTimer = 0;
+      if (!dialog.open || view !== "report" || document.hidden) return;
+      void refreshReport().catch(error => notice(error.message, true)).finally(scheduleReportPoll);
+    }, 5000);
+  }
 
   const count = value => Number(value).toLocaleString();
   const date = stamp => new Date(stamp * 1000).toLocaleString();
@@ -55,6 +71,7 @@
     view = name;
     for (const section of ["home", "compose", "report"]) $("#bulk-" + section).hidden = section !== name;
     notice();
+    if (name !== "report") stopReportPoll();
   }
 
   function showConnection(status) {
@@ -248,6 +265,7 @@
     for (const selector of ["#bulk-pause", "#bulk-cancel", "#bulk-next", "#bulk-previous"]) $(selector).hidden = true;
     await refreshReport();
     $("#bulk-next").hidden = $("#bulk-previous").hidden = false;
+    scheduleReportPoll();
   }
 
   function suggestionOptions(data) {
@@ -354,7 +372,17 @@
       await refreshReport();
     });
   });
-  setInterval(() => {
-    if (dialog.open && view === "report") void refreshReport().catch(error => notice(error.message, true));
-  }, 5000);
+  dialog.addEventListener("close", () => {
+    stopReportPoll();
+    report = null;
+    review = null;
+    suggestion = null;
+    for (const id of ["bulk-runs", "bulk-batches", "bulk-activity", "bulk-ai-options", "bulk-variant-rows"]) {
+      $("#" + id)?.replaceChildren();
+    }
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) stopReportPoll();
+    else scheduleReportPoll();
+  });
 })();

@@ -40,8 +40,8 @@
   100% { background-position: 0% 50%; }
 }
 @keyframes studioStageIn {
-  from { opacity: 0; transform: translateY(14px) scale(0.992); filter: blur(3px); }
-  to { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 @keyframes studioPulseDot {
   0%, 100% { box-shadow: 0 0 0 0 rgba(94, 234, 212, 0.65); }
@@ -154,7 +154,6 @@
   height: 6px;
   border-radius: 50%;
   background: var(--studio-mint);
-  animation: studioPulseDot 2.2s infinite;
 }
 .studio-pill.is-amber {
   border-color: rgba(251, 146, 60, 0.34);
@@ -299,7 +298,6 @@
   width: 390px;
   height: 390px;
   pointer-events: none;
-  animation: studioBreathe 8s ease-in-out infinite;
 }
 .studio-ring {
   position: absolute;
@@ -311,35 +309,32 @@
     from 190deg,
     transparent 0deg,
     rgba(139, 92, 246, 0.15) 60deg,
-    rgba(232, 121, 249, 0.62) 150deg,
-    rgba(251, 146, 60, 0.85) 215deg,
-    rgba(253, 230, 138, 0.92) 245deg,
-    rgba(168, 85, 247, 0.35) 310deg,
+    rgba(232, 121, 249, 0.52) 150deg,
+    rgba(251, 146, 60, 0.72) 215deg,
+    rgba(253, 230, 138, 0.78) 245deg,
+    rgba(168, 85, 247, 0.3) 310deg,
     transparent 360deg
   );
   -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 26px), #000 calc(100% - 14px), transparent 100%);
   mask: radial-gradient(farthest-side, transparent calc(100% - 26px), #000 calc(100% - 14px), transparent 100%);
-  filter: blur(4px);
-  animation: studioSpinSlow 26s linear infinite;
 }
 .studio-ring-mid {
   inset: 28px;
   border: 1.5px solid rgba(253, 230, 138, 0.34);
-  box-shadow: 0 0 38px rgba(232, 121, 249, 0.45), inset 0 0 28px rgba(251, 146, 60, 0.45);
+  box-shadow: 0 0 28px rgba(232, 121, 249, 0.36), inset 0 0 22px rgba(251, 146, 60, 0.36);
   transform: rotate(-28deg) scaleX(0.84);
 }
 .studio-ring-core {
   inset: 68px;
   border-radius: 50%;
-  background: radial-gradient(circle at 28% 58%, rgba(253, 230, 138, 0.8), rgba(249, 115, 22, 0.55) 35%, rgba(168, 85, 247, 0.2) 62%, transparent 74%);
-  filter: blur(10px);
+  background: radial-gradient(circle at 28% 58%, rgba(253, 230, 138, 0.55), rgba(249, 115, 22, 0.35) 38%, rgba(168, 85, 247, 0.16) 64%, transparent 78%);
 }
 .studio-eclipse {
   position: absolute;
   inset: 96px;
   border-radius: 50%;
   background: radial-gradient(circle at 60% 45%, #050409 62%, #180c24 94%, rgba(253, 230, 138, 0.9) 100%);
-  box-shadow: -8px 4px 28px rgba(251, 146, 60, 0.6), -18px 0 54px rgba(192, 132, 252, 0.4);
+  box-shadow: -8px 4px 24px rgba(251, 146, 60, 0.5), -14px 0 38px rgba(192, 132, 252, 0.32);
 }
 
 /* Horizontal luminous beam inspired by Superneon */
@@ -349,10 +344,9 @@
   left: 0;
   right: 76px;
   bottom: 58px;
-  height: 4px;
+  height: 3px;
   background: linear-gradient(90deg, rgba(139, 92, 246, 0.12), rgba(192, 132, 252, 0.72) 42%, rgba(251, 146, 60, 0.92) 84%, rgba(253, 230, 138, 1));
-  filter: blur(2.5px);
-  opacity: 0.75;
+  opacity: 0.7;
   overflow: hidden;
   pointer-events: none;
 }
@@ -360,8 +354,8 @@
   display: block;
   width: 38%;
   height: 100%;
+  margin-left: 34%;
   background: linear-gradient(90deg, transparent, #ffffff, #fde68a, transparent);
-  animation: studioBeamFlow 4.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
 .assistant-hero-content { position: relative; z-index: 1; max-width: 960px; }
@@ -372,8 +366,7 @@
   padding: 4px 12px 4px 6px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(15, 13, 27, 0.74);
-  backdrop-filter: blur(10px);
+  background: rgba(15, 13, 27, 0.92);
   color: #efe7ff;
   font-size: .75rem;
   font-weight: 640;
@@ -408,9 +401,8 @@
   overflow: hidden;
   border: 1px solid rgba(207, 182, 255, 0.28);
   border-radius: 18px;
-  background: rgba(9, 8, 17, 0.92);
-  backdrop-filter: blur(20px);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55), inset 0 1px rgba(255, 255, 255, 0.08);
+  background: rgba(9, 8, 17, 0.96);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.5), inset 0 1px rgba(255, 255, 255, 0.08);
   transition: border-color .22s var(--studio-ease), box-shadow .22s var(--studio-ease);
 }
 .assistant-composer:focus-within {
@@ -430,7 +422,6 @@
 .assistant-composer.is-thinking .studio-composer-glow {
   opacity: 1;
   height: 3px;
-  animation: studioShimmerBorder 2.2s linear infinite;
 }
 #campaign-assistant .assistant-composer textarea {
   width: 100%;
@@ -509,8 +500,7 @@
   margin-bottom: 16px;
   border-radius: 16px;
   border: 1px solid var(--studio-line);
-  background: rgba(10, 9, 18, 0.88);
-  backdrop-filter: blur(14px);
+  background: rgba(10, 9, 18, 0.96);
 }
 .studio-stage-tab {
   display: flex;
@@ -581,8 +571,7 @@
   border-radius: 20px;
   padding: clamp(18px, 2.3vw, 26px);
   background: var(--studio-panel);
-  backdrop-filter: blur(18px);
-  box-shadow: inset 0 1px rgba(255, 255, 255, 0.08), 0 16px 44px rgba(0, 0, 0, 0.42);
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.08), 0 14px 36px rgba(0, 0, 0, 0.42);
 }
 .studio-stage-panel:not([hidden]) {
   animation: studioStageIn .34s var(--studio-ease);
@@ -1035,7 +1024,6 @@
   margin-inline-end: 6px;
   border-radius: 50%;
   background: var(--studio-mint);
-  animation: studioPulseDot 2.2s infinite;
 }
 .studio-preview-controls { display: flex; align-items: center; gap: 4px; }
 .studio-mini-btn {

@@ -52,14 +52,16 @@
   });
 
   // ---- Helpers ----
+  const shortTimeFmt = new Intl.DateTimeFormat(undefined, {hour: "numeric", minute: "2-digit"});
+  const shortDayFmt = new Intl.DateTimeFormat(undefined, {month: "short", day: "numeric"});
   function shortDate(ts) {
     if (!ts) return "";
     const d = new Date(ts * 1000);
     const now = new Date();
-    if (d.toDateString() === now.toDateString()) {
-      return d.toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
+    if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()) {
+      return shortTimeFmt.format(d);
     }
-    return d.toLocaleDateString([], {month: "short", day: "numeric"});
+    return shortDayFmt.format(d);
   }
 
   function formatDuration(sec) {
@@ -215,6 +217,15 @@
     if (settingsClose) settingsClose.hidden = !isConnected;
     if (readyBanner) readyBanner.hidden = !isConnected || voiceSettingsOpen;
     if (softphonePanel) softphonePanel.hidden = !softphoneOpen;
+    const phoneFrame = $("#cloudtalk-phone-frame");
+    if (phoneFrame) {
+      const targetSrc = phoneFrame.dataset.src || "";
+      if (softphoneOpen) {
+        if (targetSrc && phoneFrame.getAttribute("src") !== targetSrc) phoneFrame.src = targetSrc;
+      } else if (!activeCallStarted && phoneFrame.getAttribute("src") !== "about:blank") {
+        phoneFrame.src = "about:blank";
+      }
+    }
 
     if (form && !voicePrefilled) {
       if (voice.agent_phone) form.elements.agent_phone.value = voice.agent_phone;
@@ -520,6 +531,7 @@
       if (entry.detail || entry.delivery_detail) box.append(node("div", entry.delivery_detail || entry.detail, "pill"));
       elements.push(box);
     }
+    for (const frame of msgContainer.querySelectorAll("iframe")) frame.src = "about:blank";
     msgContainer.replaceChildren(...elements);
 
     // Bottom action bar + prefilled reply subject
@@ -665,35 +677,7 @@
     });
   })();
 
-  // Site-Wide 60fps Cursor-Reactive Color Shift & Button Spotlight
-  (() => {
-    if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    let rafId = 0;
-    let lastEvent = null;
-    const root = document.documentElement;
-    const BTN_SEL = "button, a.button, .unibox-tab, .unibox-status-item";
-
-    window.addEventListener("pointermove", e => {
-      lastEvent = e;
-      if (rafId) return;
-      rafId = window.requestAnimationFrame(() => {
-        rafId = 0;
-        const ev = lastEvent;
-        if (!ev) return;
-        const nx = ev.clientX / Math.max(1, window.innerWidth);
-        const ny = ev.clientY / Math.max(1, window.innerHeight);
-        // Smooth iridescent drift across Superneon spectrum (violet -> magenta -> coral -> cyan -> mint)
-        const hue = Math.round((252 + nx * 135 + ny * 48) % 360);
-        root.style.setProperty("--cursor-hue", String(hue));
-        const btn = ev.target && ev.target.closest ? ev.target.closest(BTN_SEL) : null;
-        if (btn) {
-          const rect = btn.getBoundingClientRect();
-          btn.style.setProperty("--mx", Math.round(ev.clientX - rect.left) + "px");
-          btn.style.setProperty("--my", Math.round(ev.clientY - rect.top) + "px");
-        }
-      });
-    }, {passive: true});
-  })();
+  // Cursor hue stays static on :root (defined in CSS) to avoid 60fps full-DOM style recalcs on mousemove.
 
   $("#rim-open-settings")?.addEventListener("click", () => {
     voiceSettingsOpen = true;
@@ -1167,8 +1151,40 @@
     }
   });
 
+  function releaseUniboxDom() {
+    const msgEl = $("#messages");
+    if (msgEl) {
+      for (const frame of msgEl.querySelectorAll("iframe")) frame.src = "about:blank";
+      msgEl.replaceChildren();
+    }
+    $("#conversations")?.replaceChildren();
+    $("#unibox-calls-list")?.replaceChildren();
+    if (!softphoneOpen && !activeCallStarted) {
+      const phoneFrame = $("#cloudtalk-phone-frame");
+      if (phoneFrame && phoneFrame.getAttribute("src") !== "about:blank") {
+        phoneFrame.src = "about:blank";
+      }
+    }
+  }
+
+  document.addEventListener("gd:navigate", ev => {
+    if (ev.detail === "inbox") {
+      if (state && state.mode !== "locked") {
+        renderStatusRail();
+        renderUniboxList();
+      }
+    } else {
+      releaseUniboxDom();
+    }
+  });
+
   document.addEventListener("gd:refresh", () => {
-    renderStatusRail();
-    renderUniboxList();
+    const inboxView = $('[data-view="inbox"]');
+    if (inboxView && !inboxView.hidden) {
+      renderStatusRail();
+      renderUniboxList();
+    } else {
+      renderVoiceStatus();
+    }
   });
 })();

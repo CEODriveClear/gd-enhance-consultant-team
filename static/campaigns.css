@@ -94,7 +94,7 @@
   white-space: nowrap;
 }
 .campaign-badge-teal { color: #5eead4; background: rgba(13, 38, 36, 0.88); border-color: rgba(94, 234, 212, 0.34); }
-.campaign-badge-teal::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #5eead4; animation: snPulseDot 2.2s infinite; }
+.campaign-badge-teal::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #5eead4; }
 .campaign-badge-violet { color: #e9d5ff; background: rgba(44, 24, 78, 0.88); border-color: rgba(192, 132, 252, 0.4); }
 .campaign-badge-warn { color: #fdba74; background: rgba(48, 28, 16, 0.88); border-color: rgba(251, 146, 60, 0.38); }
 .campaign-empty {
@@ -265,16 +265,15 @@
   padding: 0;
   border: 1px solid rgba(196, 168, 255, 0.26);
   border-radius: 24px;
-  background: rgba(12, 11, 21, 0.96);
-  backdrop-filter: blur(22px);
+  background: rgba(12, 11, 21, 0.98);
   color: #f8f7ff;
-  box-shadow: inset 0 1px rgba(255, 255, 255, 0.12), 0 32px 96px rgba(0, 0, 0, 0.74);
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.12), 0 28px 72px rgba(0, 0, 0, 0.74);
 }
 .campaign-dialog[open] { display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); overflow: hidden; }
 .campaign-test-dialog { width: min(475px, calc(100% - 26px)); }
 .campaign-test-dialog[open] { grid-template-rows: auto minmax(0, 1fr); }
 .campaign-test-dialog > form { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; }
-.campaign-dialog::backdrop { background: rgba(5, 4, 12, 0.72); backdrop-filter: blur(10px); }
+.campaign-dialog::backdrop { background: rgba(5, 4, 12, 0.76); }
 .campaign-dialog-head, .campaign-dialog-footer {
   display: flex; justify-content: space-between; align-items: center; gap: 10px;
   padding: 15px 20px;

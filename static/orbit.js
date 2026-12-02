@@ -4,10 +4,11 @@ let orbitTexture;
 
 function makeOrbitTexture() {
   const texture = document.createElement("canvas");
-  texture.width = 768;
-  texture.height = 640;
+  texture.width = 512;
+  texture.height = 426;
   const ctx = texture.getContext("2d");
   if (!ctx) return texture;
+  ctx.scale(512 / 768, 426 / 640);
   const centerX = 384, centerY = 320, radius = 216;
 
   let light = ctx.createRadialGradient(centerX-60,centerY-20,12,centerX,centerY,radius*1.58);
@@ -16,7 +17,7 @@ function makeOrbitTexture() {
   light.addColorStop(.79,"#5833ce10");
   light.addColorStop(1,"#5833ce00");
   ctx.fillStyle = light;
-  ctx.fillRect(0,0,texture.width,texture.height);
+  ctx.fillRect(0,0,768,640);
 
   function orbit(rx,ry,angle,color) {
     ctx.beginPath();
@@ -89,11 +90,18 @@ function drawOrbit(context, x, y, radius, opacity = 1) {
   if (radius < 1) return;
   orbitTexture ||= makeOrbitTexture();
   const scale = radius / 216;
-  const width = orbitTexture.width * scale, height = orbitTexture.height * scale;
+  const width = 768 * scale, height = 640 * scale;
   const previousAlpha = context.globalAlpha;
   context.globalAlpha = opacity;
   context.drawImage(orbitTexture,x-width/2,y-height/2,width,height);
   context.globalAlpha = previousAlpha;
+}
+
+function releaseOrbitTexture() {
+  if (orbitTexture) {
+    orbitTexture.width = orbitTexture.height = 1;
+    orbitTexture = undefined;
+  }
 }
 
 for (const canvas of document.querySelectorAll("[data-orbit]")) {
@@ -102,9 +110,10 @@ for (const canvas of document.querySelectorAll("[data-orbit]")) {
     if (!width || !height) {
       if (frame) canvas.width = canvas.height = 1;
       frame = undefined;
+      releaseOrbitTexture();
       return;
     }
-    const ratio = Math.min(devicePixelRatio || 1, 2, Math.sqrt(1_000_000 / (width * height)));
+    const ratio = Math.min(devicePixelRatio || 1, 1.5, Math.sqrt(450_000 / (width * height)));
     if (frame?.width === width && frame?.height === height && frame?.ratio === ratio) return;
     const context = canvas.getContext("2d");
     if (!context) return;

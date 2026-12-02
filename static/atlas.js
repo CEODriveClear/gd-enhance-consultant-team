@@ -93,8 +93,15 @@ class AtlasPoints {
   }
 
   destroy() {
-    this.gl.deleteBuffer(this.buffer);
-    this.gl.deleteProgram(this.program);
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, 0, gl.STATIC_DRAW);
+    gl.deleteBuffer(this.buffer);
+    gl.deleteProgram(this.program);
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    this.gl = null;
+    this.buffer = null;
+    this.program = null;
   }
 
   draw(view, camera, ratio) {
@@ -171,13 +178,21 @@ class ProspectAtlas {
     this.events.abort();
     if (this.drag && this.view.hasPointerCapture(this.drag.pointerId)) this.view.releasePointerCapture(this.drag.pointerId);
     this.observer.disconnect();
+    this.worker.onmessage = null;
+    this.worker.onerror = null;
     this.worker.terminate();
     this.points.destroy();
     cancelAnimationFrame(this.frame);
+    this.rows = [];
+    this.layout = null;
+    this.visible = null;
+    this.clusterCounts = null;
+    this.index.clear();
     this.layer.replaceChildren();
     this.view.classList.remove("panning");
     for (const key of ["points","focused","renderer"]) delete this.view.dataset[key];
     for (const canvas of [this.field,this.ink,this.marks]) canvas.width = canvas.height = 1;
+    if (typeof releaseOrbitTexture === "function") releaseOrbitTexture();
   }
 
   updateProspect(record, group, listNames) {
@@ -313,16 +328,19 @@ class ProspectAtlas {
 
   resize() {
     const width = this.view.clientWidth, height = this.view.clientHeight;
-    const ratio = Math.min(2,devicePixelRatio || 1);
-    if (!width || !height || (width === this.width && height === this.height && ratio === this.ratio)) return;
+    if (!width || !height) return;
+    const ratio = Math.min(1.5, devicePixelRatio || 1, Math.sqrt(700_000 / (width * height)));
+    if (width === this.width && height === this.height && ratio === this.ratio) return;
     const first = !this.width;
     const fitted = this.camera.x === 0 && this.camera.y === 0 && Math.abs(this.camera.zoom-this.fitZoom()) < .001;
     this.width = width;
     this.height = height;
     this.ratio = ratio;
+    const pxW = Math.max(1, Math.round(width * this.ratio));
+    const pxH = Math.max(1, Math.round(height * this.ratio));
     for (const canvas of [this.field,this.ink,this.marks]) {
-      canvas.width = width * this.ratio;
-      canvas.height = height * this.ratio;
+      canvas.width = pxW;
+      canvas.height = pxH;
     }
     if ((first && !this.selected) || fitted) this.camera.zoom = this.fitZoom();
     this.refresh();

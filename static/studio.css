@@ -721,7 +721,7 @@ a { color: inherit; text-decoration: none; }
 .st-create-opt small { display: block; color: var(--ink-muted); font-size: 11.5px; }
 
 .st-modal-backdrop {
-  position: fixed; inset: 0; z-index: 95; background: rgba(0, 0, 0, 0.68); backdrop-filter: blur(4px);
+  position: fixed; inset: 0; z-index: 95; background: rgba(0, 0, 0, 0.76);
   display: grid; place-items: center; padding: 18px;
 }
 .st-modal {

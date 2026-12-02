@@ -33,9 +33,8 @@
     radial-gradient(ellipse 56% 85% at 92% 18%, rgba(251, 146, 60, 0.18), transparent 48%),
     radial-gradient(ellipse 64% 92% at 72% 10%, rgba(168, 85, 247, 0.24), transparent 58%),
     radial-gradient(ellipse 46% 70% at 4% -30%, rgba(232, 121, 249, 0.16), transparent 60%),
-    linear-gradient(155deg, rgba(16, 13, 29, 0.94), rgba(9, 8, 17, 0.96) 66%);
-  backdrop-filter: blur(18px);
-  box-shadow: inset 0 1px rgba(255, 255, 255, 0.12), 0 18px 48px rgba(0, 0, 0, 0.48);
+    linear-gradient(155deg, rgba(16, 13, 29, 0.97), rgba(9, 8, 17, 0.98) 66%);
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.12), 0 16px 40px rgba(0, 0, 0, 0.46);
 }
 
 .workspace [data-view] .page-head h1 {
@@ -83,8 +82,7 @@
   border-color: var(--work-edge);
   border-radius: var(--work-radius);
   background: var(--work-panel);
-  backdrop-filter: blur(18px);
-  box-shadow: inset 0 1px rgba(255, 255, 255, 0.085), 0 16px 44px rgba(0, 0, 0, 0.44);
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.085), 0 14px 36px rgba(0, 0, 0, 0.42);
 }
 
 .workspace :is([data-view="lists"], [data-view="leads"], [data-view="discovery"], [data-view="appointments"]) .search-panel {
@@ -291,7 +289,7 @@
 }
 .auth-shell .login-return { color: var(--work-violet); }
 .public-page { width: calc(100% - 32px); }
-:is(.prospect-drawer, .command-palette)::backdrop { background: rgba(5, 4, 12, 0.7); backdrop-filter: blur(10px); }
+:is(.prospect-drawer, .command-palette)::backdrop { background: rgba(5, 4, 12, 0.76); }
 .prospect-drawer .drawer-head { border-color: var(--work-edge); }
 .prospect-drawer :is(.detail-method, .call-form) { border-color: var(--work-edge); background: rgba(16, 14, 28, 0.88); }
 .prospect-drawer .detail-history li { border-color: var(--work-line); }

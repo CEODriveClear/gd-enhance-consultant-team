@@ -2,10 +2,12 @@
 
 (() => {
   const fmtMoney = cents => "$" + Math.round((Number(cents) || 0) / 100).toLocaleString("en-US");
+  const dueDateFmt = new Intl.DateTimeFormat(undefined, {month: "short", day: "numeric"});
+  const dueTimeFmt = new Intl.DateTimeFormat(undefined, {hour: "numeric", minute: "2-digit"});
   const fmtDue = ts => {
     if (!ts) return "";
     const d = new Date(ts * 1000);
-    return d.toLocaleDateString([], {month: "short", day: "numeric"}) + " " + d.toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
+    return dueDateFmt.format(d) + " " + dueTimeFmt.format(d);
   };
 
   async function quickScheduleTask({title, kind = "call", prospectId = 0, contactId = 0, dueDays = 2, note = ""}) {
@@ -192,7 +194,15 @@
   }
 
   document.addEventListener("gd:navigate", ev => {
-    if (ev.detail === "mission") void loadTodayMission();
+    if (ev.detail === "mission") {
+      void loadTodayMission();
+    } else {
+      const strip = $("#mission-today");
+      if (strip) {
+        strip.replaceChildren();
+        strip.hidden = true;
+      }
+    }
   });
   document.addEventListener("gd:refresh", () => {
     if (!$("#mission")?.hidden) void loadTodayMission();

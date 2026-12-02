@@ -72,6 +72,21 @@
     render();
   }
 
+  function releaseMediaElements(container) {
+    if (!container) return;
+    for (const media of container.querySelectorAll("video, audio")) {
+      try {
+        media.pause();
+        media.removeAttribute("src");
+        media.load();
+      } catch {}
+    }
+    for (const c of container.querySelectorAll("canvas")) {
+      c.width = 1;
+      c.height = 1;
+    }
+  }
+
   function render() {
     const { agency, share, tasks } = state.payload;
     const task = tasks[state.activeIdx] || tasks[0];
@@ -80,6 +95,7 @@
     const durSec = Number(ver?.duration_sec || 0);
     const approved = ["approved", "planned", "posted"].includes(task.status);
 
+    releaseMediaElements(root);
     root.innerHTML = `
       <header class="st-player-top">
         <div class="st-player-top-left">
@@ -111,7 +127,7 @@
       <div class="st-player-body" style="height:calc(100vh - 54px)">
         ${tasks.length > 1 ? `<aside class="st-filmstrip">
           ${tasks.map((t, idx) => `<button type="button" class="st-film-item ${idx === state.activeIdx ? "active" : ""} js-r-pick" data-idx="${idx}" title="${esc(t.title)}">
-            ${t.versions[0]?.stream_url ? `<img src="${esc(t.versions[0].stream_url)}" alt="">` : "🎬"}
+            ${t.versions[0]?.stream_url && String(t.versions[0]?.mime_type || "").startsWith("image/") ? `<img src="${esc(t.versions[0].stream_url)}" alt="" loading="lazy" decoding="async">` : "🎬"}
             <span class="st-film-v">V${t.active_version_num || 1}</span>
           </button>`).join("")}
         </aside>` : ""}
@@ -122,10 +138,10 @@
               ${isVideo
                 ? `<video id="r-video" src="${esc(ver.stream_url)}" controls playsinline preload="metadata"></video>`
                 : ver?.stream_url
-                  ? `<img class="st-stage-img" src="${esc(ver.stream_url)}" alt="${esc(task.title)}">`
+                  ? `<img class="st-stage-img" src="${esc(ver.stream_url)}" alt="${esc(task.title)}" decoding="async">`
                   : `<div style="padding:40px;color:var(--ink-muted)">No preview file attached.</div>`
               }
-              <canvas id="r-canvas" class="st-draw-canvas ${state.drawMode ? "drawing" : ""}" width="960" height="540"></canvas>
+              <canvas id="r-canvas" class="st-draw-canvas ${state.drawMode ? "drawing" : ""}" width="640" height="360"></canvas>
             </div>
           </div>
           <div class="st-player-controls">

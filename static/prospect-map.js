@@ -132,7 +132,10 @@
       prepareAtlas();
     }
     if (isBoard && window.GDKanban) {
+      clearDirectory();
       void window.GDKanban.load(prospectCriteria());
+    } else if (window.GDKanban?.clear) {
+      window.GDKanban.clear();
     }
   }
 
@@ -184,6 +187,7 @@
     facetRequest?.abort();
     filterMenus.close();
     results.replaceChildren();
+    lastRecords = [];
   }
 
   function prospectCriteria() {
@@ -232,6 +236,8 @@
       listRequest = null;
       releaseAtlas();
       clearDirectory();
+      window.GDKanban?.clear?.();
+      views = [];
       if (state?.mode === "locked") {
         camera = null;
         selectedProspect = null;

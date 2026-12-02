@@ -154,5 +154,11 @@
     boardContainer.replaceChildren(wrap);
   }
 
-  window.GDKanban = {load: loadBoard};
+  function clearBoard() {
+    boardRequest?.abort();
+    boardRequest = null;
+    boardContainer.replaceChildren();
+  }
+
+  window.GDKanban = {load: loadBoard, clear: clearBoard};
 })();

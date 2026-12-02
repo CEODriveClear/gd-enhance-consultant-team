@@ -34,8 +34,7 @@ body.mission-mode .workspace-shell { display: none; }
 .mission-top > button { justify-self: end; }
 .mission-kicker {
   margin: 0; padding: 5px 14px; border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(16, 14, 28, 0.78);
-  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(16, 14, 28, 0.94);
   color: #dfd6fa; font-size: .72rem; font-weight: 600; letter-spacing: .1em; text-align: center; text-transform: uppercase;
 }
 .mission-hero {
@@ -44,10 +43,9 @@ body.mission-mode .workspace-shell { display: none; }
   align-items: stretch;
 }
 .glass {
-  background: rgba(12, 11, 21, 0.9);
+  background: rgba(12, 11, 21, 0.95);
   border: 1px solid rgba(255, 255, 255, 0.09);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.54), inset 0 1px rgba(255, 255, 255, 0.12);
-  backdrop-filter: blur(20px) saturate(1.2);
+  box-shadow: 0 20px 52px rgba(0, 0, 0, 0.52), inset 0 1px rgba(255, 255, 255, 0.12);
 }
 .mission-copy, .mission-map, .territory-stage, .territory-panel {
   border-radius: 24px; min-width: 0;
@@ -217,10 +215,9 @@ html:not(.booting) body.mission-mode .mission-hero { animation: mission-rise .46
   max-width: 100%; min-height: 52px;
   display: flex; align-items: center; gap: 4px; padding: 6px;
   overflow-x: auto; overflow-y: hidden; scrollbar-width: none; border-radius: 999px;
-  background: rgba(11, 10, 20, 0.94);
+  background: rgba(11, 10, 20, 0.98);
   border: 1px solid rgba(255, 255, 255, 0.14);
-  backdrop-filter: blur(22px);
-  box-shadow: inset 0 1px rgba(255, 255, 255, 0.12), 0 18px 46px rgba(0, 0, 0, 0.72);
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.12), 0 16px 40px rgba(0, 0, 0, 0.7);
 }
 .mission-dock::-webkit-scrollbar { display: none; }
 .mission-dock a {
@@ -243,11 +240,10 @@ html:not(.booting) body.mission-mode .mission-hero { animation: mission-rise .46
 /* Goal Settings & Command Palette Dialogs */
 .goal-dialog, .command-palette {
   width: min(560px, calc(100% - 28px)); margin: auto; padding: 24px; color: var(--sn-ink, #f8f7ff);
-  background: rgba(12, 11, 21, 0.96); border: 1px solid rgba(196, 168, 255, 0.24); border-radius: 24px;
-  backdrop-filter: blur(22px);
-  box-shadow: inset 0 1px rgba(255, 255, 255, 0.12), 0 32px 90px rgba(0, 0, 0, 0.72);
+  background: rgba(12, 11, 21, 0.98); border: 1px solid rgba(196, 168, 255, 0.24); border-radius: 24px;
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.12), 0 28px 72px rgba(0, 0, 0, 0.72);
 }
-.goal-dialog::backdrop, .command-palette::backdrop { background: rgba(5, 4, 12, 0.72); backdrop-filter: blur(10px); }
+.goal-dialog::backdrop, .command-palette::backdrop { background: rgba(5, 4, 12, 0.76); }
 .goal-dialog .section-head { align-items: center; }
 .error-text { color: #fecdd3; }
 #manual-revenue[hidden] { display: none !important; }
@@ -272,8 +268,7 @@ html:not(.booting) body.mission-mode .mission-hero { animation: mission-rise .46
 
 .map-tooltip {
   position: fixed; top: 0; left: 0; z-index: 50; display: grid; gap: 2px; padding: 9px 12px; pointer-events: none;
-  border-radius: 13px; background: rgba(10, 9, 19, 0.95); border: 1px solid rgba(196, 168, 255, 0.3);
-  backdrop-filter: blur(12px);
+  border-radius: 13px; background: rgba(10, 9, 19, 0.97); border: 1px solid rgba(196, 168, 255, 0.3);
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58); font-size: .78rem;
 }
 .map-tooltip span { color: #e2d5ff; }
@@ -284,9 +279,8 @@ html:not(.booting) body.mission-mode .mission-hero { animation: mission-rise .46
   border: 1px solid rgba(255, 255, 255, 0.085);
   background:
     radial-gradient(ellipse at 0% 0%, rgba(168, 85, 247, 0.14), transparent 58%),
-    rgba(12, 11, 21, 0.92);
-  backdrop-filter: blur(18px);
-  box-shadow: inset 0 1px rgba(255, 255, 255, 0.085), 0 18px 48px rgba(0, 0, 0, 0.46);
+    rgba(12, 11, 21, 0.96);
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.085), 0 18px 44px rgba(0, 0, 0, 0.46);
 }
 .territory-stage { display: grid; gap: 13px; padding: clamp(14px, 1.5vw, 22px); }
 .territory-map-head, .territory-panel-head { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 9px; }
@@ -296,7 +290,7 @@ html:not(.booting) body.mission-mode .mission-hero { animation: mission-rise .46
 .territory-filters {
   min-width: 0; display: grid; grid-template-columns: minmax(0, 2fr) repeat(4, minmax(0, 1fr)); align-items: center; gap: 8px;
   padding: 11px 13px; margin-bottom: 15px; border: 1px solid rgba(255, 255, 255, 0.085); border-radius: 16px;
-  background: rgba(12, 11, 21, 0.9); backdrop-filter: blur(16px);
+  background: rgba(12, 11, 21, 0.96);
   box-shadow: inset 0 1px rgba(255, 255, 255, 0.07);
 }
 .territory-filters label { min-width: 0; }

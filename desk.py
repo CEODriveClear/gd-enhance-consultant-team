@@ -2282,7 +2282,7 @@ class Desk:
                                     JOIN contacts c2 ON c2.id=pc2.contact_id AND c2.channel='sms'
                                     WHERE pc1.contact_id=c.id LIMIT 1),
                                    CASE WHEN c.channel='sms' THEN c.address ELSE '' END) AS phone,
-                          m.campaign_id,m.subject,m.body,m.created,m.updated,m.status,m.detail,m.kind
+                          m.campaign_id,m.subject,SUBSTR(m.body,1,300) AS body,m.created,m.updated,m.status,m.detail,m.kind
                    FROM (SELECT contact_id,MAX(id) AS id FROM messages
                          WHERE kind='inbound' OR status IN ('accepted','failed','unknown','queued') GROUP BY contact_id) latest
                    JOIN messages m ON m.id=latest.id JOIN contacts c ON c.id=latest.contact_id

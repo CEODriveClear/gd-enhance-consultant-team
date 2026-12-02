@@ -6,8 +6,8 @@
   const home = {lon: -97 * radians, lat: 37 * radians, scale: 1};
   const minScale = .62;
   const maxScale = 1.55;
-  const maxCanvasPixels = 1_400_000;
-  const idleFrameInterval = 1000 / 30;
+  const maxCanvasPixels = 640_000;
+  const idleFrameInterval = 1000 / 20;
   const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
   const shortest = angle => Math.atan2(Math.sin(angle), Math.cos(angle));
   let geography;
@@ -92,8 +92,8 @@
     let last = 0;
     let active = false;
     let visible = true;
-    let spinning = !motion.matches;
-    let spinAfter = performance.now() + 2800;
+    let spinning = false;
+    let spinAfter = 0;
     let drag;
     let pinchDistance;
     let offset = {lon: 0, lat: 0};
@@ -149,7 +149,7 @@
       width = nextWidth;
       height = nextHeight;
       if (!active || !width || !height) return;
-      ratio = Math.min(devicePixelRatio || 1, 2, Math.sqrt(maxCanvasPixels / (width * height)));
+      ratio = Math.min(devicePixelRatio || 1, 1.5, Math.sqrt(maxCanvasPixels / (width * height)));
       const pixelsWide = Math.max(1, Math.round(width * ratio));
       const pixelsTall = Math.max(1, Math.round(height * ratio));
       if (canvas.width !== pixelsWide || canvas.height !== pixelsTall) {
@@ -183,9 +183,18 @@
         pauseFrames();
         canvas.width = canvas.height = 1;
         backdrop.width = backdrop.height = 1;
+        if (sprite) {
+          sprite.width = sprite.height = 1;
+          sprite = undefined;
+        }
+        land = undefined;
+        geography = undefined;
+        cities = [];
         cachedBackdrop = cachedProjection = undefined;
         hits = [];
         visibleDots = [];
+        glowTiles.clear();
+        dotTiles.clear();
         clearHover();
       }
     }
@@ -472,7 +481,7 @@
       projectCities(transform, x, y, radius);
       drawCities(now);
       if (moving && !rotating && !drag) schedule();
-      else if (rotating || (!motion.matches && hits.length)) {
+      else if (rotating) {
         schedule(Math.max(1, idleFrameInterval - (performance.now() - now) - 8));
       } else if (spinning) schedule(Math.max(1, spinAfter - performance.now()));
     }

@@ -65,10 +65,10 @@
     return m + ":" + String(r).padStart(2, "0");
   }
 
+  const shortDateFmt = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
   function fmtDateShort(ts) {
     if (!ts) return "";
-    const d = new Date(Number(ts) * 1000);
-    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    return shortDateFmt.format(new Date(Number(ts) * 1000));
   }
 
   function fmtUpdatedRelative(ts) {
@@ -96,9 +96,15 @@
     return ((parts[0]?.[0] || "") + (parts[1]?.[0] || "")).toUpperCase() || "?";
   }
 
+  function isImageMedia(media) {
+    if (!media) return false;
+    return media.file_kind === "image" || String(media.mime_type || "").startsWith("image/");
+  }
+
   function thumbUrl(task) {
-    const fid = task?.media?.file_id;
-    return fid ? `/api/studio/media/${fid}` : "";
+    const media = task?.media;
+    const fid = media?.file_id;
+    return fid && isImageMedia(media) ? `/api/studio/media/${fid}` : "";
   }
 
   /* --------------------------------------------------------------------
@@ -357,7 +363,7 @@
           <input type="checkbox" class="st-chk js-row-check" data-id="${t.id}" ${selectedIds.has(t.id) ? "checked" : ""}>
           ${hasVariants ? `<button type="button" class="st-tree-caret js-expand-parent" data-id="${t.id}" title="Toggle child cuts">${expandedParents[t.id] ? ICONS.chevDown : ICONS.chevRight}</button>` : ""}
           <div class="st-thumb-sm js-open-task" data-id="${t.id}">
-            ${tUrl ? `<img src="${esc(tUrl)}" alt="">` : (t.task_kind === "document" ? ICONS.doc : ICONS.film)}
+            ${tUrl ? `<img src="${esc(tUrl)}" alt="" loading="lazy" decoding="async">` : (t.task_kind === "document" ? ICONS.doc : ICONS.film)}
           </div>
           <div class="st-flex-1">
             <button type="button" class="st-task-title-btn js-open-task js-inline-title" data-id="${t.id}" title="Click to review · Double-click to rename">${esc(t.title)}${hasVariants ? ` <span class="st-count-chip">${t.variants.length} cuts</span>` : ""}</button>
@@ -557,7 +563,7 @@
     const isPlanned = t.status === "planned";
     return `<article class="st-card ${isPlanned ? "planned-card" : ""}" draggable="true" data-task-id="${t.id}">
       <div class="st-card-thumb js-card-open" data-id="${t.id}">
-        ${tUrl ? `<img src="${esc(tUrl)}" alt="">` : (t.task_kind === "document" ? ICONS.doc : ICONS.film)}
+        ${tUrl ? `<img src="${esc(tUrl)}" alt="" loading="lazy" decoding="async">` : (t.task_kind === "document" ? ICONS.doc : ICONS.film)}
         ${dur ? `<span class="st-card-dur">${esc(dur)}</span>` : ""}
         ${cm.total ? `<span class="st-card-cmt-badge">${ICONS.chat} ${cm.total}</span>` : ""}
       </div>
@@ -699,7 +705,7 @@
         ${cards.map(c => `<article class="st-folder-card js-files-brand" data-bid="${c.id}">
           <div class="st-collage">
             ${[0, 1].map(i => c.thumb_file_ids[i]
-              ? `<div class="st-collage-slot"><img src="/api/studio/media/${c.thumb_file_ids[i]}" alt=""></div>`
+              ? `<div class="st-collage-slot"><img src="/api/studio/media/${c.thumb_file_ids[i]}" alt="" loading="lazy" decoding="async"></div>`
               : `<div class="st-collage-slot">${ICONS.film}</div>`
             ).join("")}
           </div>
@@ -717,7 +723,7 @@
           <thead><tr><th>File</th><th>Scope</th><th>Brand</th><th>Type</th><th>Size</th><th>Uploaded</th><th></th></tr></thead>
           <tbody>
             ${files.map(f => `<tr class="st-list-row">
-              <td><div class="st-row tight"><div class="st-thumb-sm"><img src="/api/studio/media/${f.id}" alt=""></div><strong>${esc(f.original_name)}</strong></div></td>
+              <td><div class="st-row tight"><div class="st-thumb-sm">${isImageMedia(f) ? `<img src="/api/studio/media/${f.id}" alt="" loading="lazy" decoding="async">` : (f.file_kind === "video" ? ICONS.film : ICONS.doc)}</div><strong>${esc(f.original_name)}</strong></div></td>
               <td><span class="st-count-chip">${esc(f.asset_scope.replace("_", " "))}</span></td>
               <td>${esc(f.brand_name || "Workspace")}</td>
               <td>${esc(f.file_kind)}</td>

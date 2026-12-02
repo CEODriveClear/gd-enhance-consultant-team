@@ -1219,8 +1219,11 @@ class StudioService:
                 dict(s)
                 for s in db.execute(
                     """SELECT t.id, t.title, t.status, t.active_version_num, t.task_kind,
-                              (SELECT v.file_id FROM studio_task_versions v WHERE v.task_id=t.id ORDER BY v.version_num DESC LIMIT 1) AS file_id
+                              v.file_id AS file_id, f.file_kind AS file_kind, f.mime_type AS mime_type
                        FROM studio_tasks t
+                       LEFT JOIN studio_task_versions v
+                         ON v.id = (SELECT v2.id FROM studio_task_versions v2 WHERE v2.task_id=t.id ORDER BY v2.version_num DESC LIMIT 1)
+                       LEFT JOIN studio_files f ON f.id = v.file_id
                        WHERE t.project_id=? AND t.deleted_at IS NULL AND t.parent_task_id IS NULL
                        ORDER BY t.sort_order, t.id
                        LIMIT 60""",
@@ -1640,7 +1643,7 @@ class StudioService:
                 thumbs = [
                     r["id"]
                     for r in db.execute(
-                        "SELECT id FROM studio_files WHERE brand_id=? ORDER BY created DESC LIMIT 4",
+                        "SELECT id FROM studio_files WHERE brand_id=? AND file_kind='image' ORDER BY created DESC LIMIT 4",
                         (b["id"],),
                     ).fetchall()
                 ]

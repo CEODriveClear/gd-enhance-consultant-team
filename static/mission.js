@@ -31,10 +31,10 @@ function inputFromCents(cents) {
   return remainder ? `${Math.floor(absolute / 100)}.${String(remainder).padStart(2, "0")}` : String(Math.floor(absolute / 100));
 }
 
+const missionDayFmt = new Intl.DateTimeFormat("en-US", {month: "short", day: "numeric", year: "numeric", timeZone: "UTC"});
 function formatDay(iso) {
   const [year, month, day] = iso.split("-").map(Number);
-  return new Intl.DateTimeFormat("en-US", {month: "short", day: "numeric", year: "numeric", timeZone: "UTC"})
-    .format(new Date(Date.UTC(year, month - 1, day)));
+  return missionDayFmt.format(new Date(Date.UTC(year, month - 1, day)));
 }
 
 function animateFigure(element, cents, digits) {
@@ -297,8 +297,11 @@ document.addEventListener("gd:navigate", event => {
   const active = event.detail === "mission";
   missionGlobe?.setActive(active);
   if (!active) {
+    cancelAnimationFrame(countFrame);
     missionMapRequest += 1;
     tooltip.hidden = true;
+    $("#mission-hotspots")?.replaceChildren();
+    $("#mission-kpis")?.replaceChildren();
     return;
   }
   renderMission(!paintedMission);
