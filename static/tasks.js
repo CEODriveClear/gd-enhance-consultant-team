@@ -22,16 +22,27 @@
     return res;
   }
 
-  async function loadTodayMission() {
+  let todayInFlight = null;
+  let todayLastMs = 0;
+
+  async function loadTodayMission(force = false) {
     const strip = $("#mission-today");
     if (!strip || !state || state.mode === "locked") return;
-    try {
-      const data = await api("/api/today");
-      renderTodayStrip(strip, data);
-      renderMissionPipelineBar(data.mission);
-    } catch {
-      // Non-fatal on initial load
-    }
+    if (todayInFlight) return todayInFlight;
+    if (!force && Date.now() - todayLastMs < 1500) return;
+    todayInFlight = (async () => {
+      try {
+        const data = await api("/api/today");
+        todayLastMs = Date.now();
+        renderTodayStrip(strip, data);
+        renderMissionPipelineBar(data.mission);
+      } catch {
+        // Non-fatal on initial load
+      } finally {
+        todayInFlight = null;
+      }
+    })();
+    return todayInFlight;
   }
 
   function renderMissionPipelineBar(mission) {

@@ -1229,10 +1229,23 @@ def prospect_index_worker(desk, stop):
                     stop.wait(3)
     if not stop.is_set():
         try:
+            t0 = time.monotonic()
             with desk.db() as db:
                 prospect_scale.warm_caches(db)
+            print(f"Prospect caches warm in {time.monotonic() - t0:.2f}s.", flush=True)
         except Exception as exc:
             print(f"Prospect cache warmup skipped ({type(exc).__name__}).", flush=True)
+    if not stop.is_set():
+        try:
+            with desk.db() as db:
+                has_idx = db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='index' AND name='contacts_phone'"
+                ).fetchone()
+            if not has_idx:
+                with desk.db(True) as db:
+                    db.execute("CREATE INDEX IF NOT EXISTS contacts_phone ON contacts(phone) WHERE phone != ''")
+        except Exception:
+            pass
 
 
 def lead_worker(leads, stop):

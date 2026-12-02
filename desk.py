@@ -317,27 +317,36 @@ class Desk:
             self._event_last = kind
             return self._event_rev
 
-    def pulse(self):
+    def pulse(self, db=None):
         with self._event_lock:
             rev = self._event_rev
             last_event = self._event_last
         stamp = now()
-        with self.db() as db:
-            unread_replies = db.execute(
+
+        def _query(conn):
+            unread_replies = conn.execute(
                 """SELECT COUNT(DISTINCT contact_id) FROM messages
                    WHERE kind='inbound' AND status IN ('review','pending_ai','classifying')"""
             ).fetchone()[0]
-            interested_count = db.execute(
-                "SELECT COUNT(*) FROM contacts WHERE lead_status='interested' AND suppressed=0"
+            # Explicit lead_status!='lead' allows SQLite to use partial covering index contacts_lead_status.
+            interested_count = conn.execute(
+                "SELECT COUNT(*) FROM contacts WHERE lead_status!='lead' AND suppressed=0 AND lead_status='interested'"
             ).fetchone()[0]
-            due_tasks = db.execute(
+            due_tasks = conn.execute(
                 "SELECT COUNT(*) FROM tasks WHERE completed_at IS NULL AND due_at<=?",
                 (stamp + 86400,),
             ).fetchone()[0]
-            overdue_tasks = db.execute(
+            overdue_tasks = conn.execute(
                 "SELECT COUNT(*) FROM tasks WHERE completed_at IS NULL AND due_at<?",
                 (stamp,),
             ).fetchone()[0]
+            return unread_replies, interested_count, due_tasks, overdue_tasks
+
+        if db is not None:
+            unread_replies, interested_count, due_tasks, overdue_tasks = _query(db)
+        else:
+            with self.db() as conn:
+                unread_replies, interested_count, due_tasks, overdue_tasks = _query(conn)
         return {
             "rev": rev,
             "last_event": last_event,
@@ -2088,8 +2097,10 @@ class Desk:
             return prospects.territory_prospects(db, region, list_id, search, niche, call_filter, requested, after, slug)
 
     def dashboard(self):
+        t0 = time.monotonic()
         with self.db() as db:
             db.execute("BEGIN")
+            t_lists = time.monotonic()
             if prospect_scale.ready(db):
                 totals_by_list = prospect_scale.list_totals(db)
                 lists = [
@@ -2115,6 +2126,7 @@ class Desk:
                        FROM lists l LEFT JOIN list_members lm ON lm.list_id=l.id
                        LEFT JOIN contacts c ON c.id=lm.contact_id GROUP BY l.id ORDER BY l.name""",
                 ).fetchall()
+            t_camp = time.monotonic()
             campaigns = db.execute(
                 """SELECT p.id,p.name,p.channel,p.paused,p.created,p.starts,p.next_batch,
                           MIN(CASE WHEN m.status='queued' THEN m.due END) AS next_send,
@@ -2140,6 +2152,7 @@ class Desk:
                           (SELECT COUNT(*) FROM payments) AS paid
                    FROM messages""",
             ).fetchone())
+            t_inbox = time.monotonic()
             inbox = db.execute(
                 """SELECT c.id,c.name,c.address,c.channel,c.opted_in,c.suppressed,
                           c.lead_status,c.lead_status_source,c.lead_status_reason,
@@ -2160,8 +2173,12 @@ class Desk:
                    LEFT JOIN contacts c ON c.id=s.contact_id WHERE s.starts>? OR s.booked IS NOT NULL
                    ORDER BY s.starts DESC LIMIT 100""", (now(),),
             ).fetchall()
+            t_mission = time.monotonic()
             mission = self._mission_payload(db)
-        return {
+            t_pulse = time.monotonic()
+            pulse_data = self.pulse(db=db)
+            t_db_end = time.monotonic()
+        res = {
             "mode": "live" if self.s.live else "demo", "business": self.s.business,
             "channels": {"sms": not self.s.live or self.s.sms_ready, "email": not self.s.live or self.email_is_ready()},
             "mailbox": self.mailbox.status(),
@@ -2172,11 +2189,21 @@ class Desk:
             "timezone": self.s.timezone.key, "ai_ready": not self.s.live or bool(self.s.openai_key or self.s.anthropic_key),
             "claude_ready": not self.s.live or bool(self.s.anthropic_key), "payments_ready": self.s.payments_ready,
             "mailboxes": self.mailbox.list_mailboxes() if hasattr(self.mailbox, "list_mailboxes") else [],
-            "pulse": self.pulse(),
+            "pulse": pulse_data,
             "totals": totals, "lists": [dict(x) for x in lists], "campaigns": [dict(x) for x in campaigns],
             "inbox": [dict(x) for x in inbox], "slots": [dict(x) for x in slots],
             "mission": mission,
         }
+        elapsed_ms = (time.monotonic() - t0) * 1000
+        if elapsed_ms >= 500:
+            print(
+                f"[perf] /api/state {elapsed_ms:.0f}ms "
+                f"(lists={(t_camp - t_lists) * 1000:.0f}ms, camp+tot={(t_inbox - t_camp) * 1000:.0f}ms, "
+                f"inbox={(t_mission - t_inbox) * 1000:.0f}ms, mission={(t_pulse - t_mission) * 1000:.0f}ms, "
+                f"pulse={(t_db_end - t_pulse) * 1000:.0f}ms, extra={(time.monotonic() - t_db_end) * 1000:.0f}ms)",
+                flush=True,
+            )
+        return res
 
     def thread(self, contact_id):
         with self.db() as db:

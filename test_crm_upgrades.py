@@ -322,6 +322,18 @@ class CRMUpgradesTest(unittest.TestCase):
         migrated = Desk(legacy_settings, Providers(legacy_settings))
         self.assertIn("rev", migrated.pulse())
 
+    def test_pulse_interested_query_uses_partial_covering_index(self):
+        with self.desk.db() as db:
+            plan = " ".join(
+                row[3]
+                for row in db.execute(
+                    "EXPLAIN QUERY PLAN SELECT COUNT(*) FROM contacts "
+                    "WHERE lead_status!='lead' AND suppressed=0 AND lead_status='interested'"
+                ).fetchall()
+            )
+        self.assertIn("contacts_lead_status", plan)
+        self.assertNotIn("SCAN contacts", plan)
+
 
 if __name__ == "__main__":
     unittest.main()

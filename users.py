@@ -174,19 +174,24 @@ def leaderboard(db):
         deals_by_rep[drow["rep"].lower()] = (int(drow["won_cents"] or 0), int(drow["pipeline_cents"] or 0))
 
     if scale.ready(db):
-        rows = db.execute(
-            """SELECT COALESCE(NULLIF(TRIM(d.owner),''), 'Unassigned') AS rep,
-                      SUM(t.total) AS prospects,
-                      SUM(CASE WHEN t.called=1 THEN t.total ELSE 0 END) AS calls,
-                      SUM(CASE WHEN t.stage='booked' THEN t.total ELSE 0 END) AS booked,
-                      SUM(CASE WHEN t.stage='won' THEN t.total ELSE 0 END) AS won
-               FROM scale_totals t
-               JOIN scale_dimensions d ON d.id=t.dimension
-               WHERE t.list_id=0
-               GROUP BY lower(COALESCE(NULLIF(TRIM(d.owner),''), 'Unassigned'))
-               ORDER BY won DESC, booked DESC, calls DESC, prospects DESC
-               LIMIT 12"""
-        ).fetchall()
+        def _load_scale_rows():
+            return [
+                dict(r)
+                for r in db.execute(
+                    """SELECT COALESCE(NULLIF(TRIM(d.owner),''), 'Unassigned') AS rep,
+                              SUM(t.total) AS prospects,
+                              SUM(CASE WHEN t.called=1 THEN t.total ELSE 0 END) AS calls,
+                              SUM(CASE WHEN t.stage='booked' THEN t.total ELSE 0 END) AS booked,
+                              SUM(CASE WHEN t.stage='won' THEN t.total ELSE 0 END) AS won
+                       FROM scale_totals t
+                       JOIN scale_dimensions d ON d.id=t.dimension
+                       WHERE t.list_id=0
+                       GROUP BY lower(COALESCE(NULLIF(TRIM(d.owner),''), 'Unassigned'))
+                       ORDER BY won DESC, booked DESC, calls DESC, prospects DESC
+                       LIMIT 12"""
+                ).fetchall()
+            ]
+        rows = scale.cached(db, "leaderboard_scale", (), _load_scale_rows)
         out = []
         for r in rows:
             if r["rep"] == "Unassigned" and len(rows) > 1:

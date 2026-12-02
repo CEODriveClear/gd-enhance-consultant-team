@@ -589,8 +589,10 @@ def warm_caches(db):
     if not ready(db):
         return
     import prospects
+    import users
     list_totals(db)
     total(db, stage="won")
+    users.leaderboard(db)
     _all_facet_tallies(db, 0, "", "")
     top_niches(db)
     prospects.territory(db, 0, "", "", "", "", "", include_options=False)
