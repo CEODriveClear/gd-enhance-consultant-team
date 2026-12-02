@@ -23,7 +23,7 @@
     keepFilters: true,
     filters: { editor: "", deadline: "", file_type: "", task_kind: "", versions: "" },
     display: {
-      showEmptyGroups: false,
+      showEmptyGroups: true,
       columns: {
         chat: true, brand: true, project: true, subfolder: true, deadline: true,
         assignees: true, pricing: true, revisions: true, posting: true, priority: true, time_est: false,
@@ -108,10 +108,19 @@
     const pop = document.createElement("div");
     pop.className = "st-popover";
     pop.innerHTML = html;
-    pop.style.top = Math.min(window.innerHeight - 120, r.bottom + 6) + "px";
-    pop.style.left = Math.max(12, Math.min(window.innerWidth - 360, r.left)) + "px";
+    pop.style.top = (r.bottom + 6) + "px";
+    pop.style.left = Math.max(12, r.left) + "px";
     $("#st-popover-root").appendChild(pop);
     wireFn(pop);
+    requestAnimationFrame(() => {
+      const pr = pop.getBoundingClientRect();
+      if (pr.right > window.innerWidth - 12) {
+        pop.style.left = Math.max(12, window.innerWidth - pr.width - 12) + "px";
+      }
+      if (pr.bottom > window.innerHeight - 12) {
+        pop.style.top = Math.max(12, r.top - pr.height - 6) + "px";
+      }
+    });
     setTimeout(() => {
       const dismiss = ev => {
         if (!pop.contains(ev.target) && !anchorEl.contains(ev.target)) {
@@ -145,7 +154,7 @@
     const b = state.boot;
     $("#st-workspace-name").textContent = (b.business || "GD Studio").toUpperCase();
     const badge = $("#st-mode-badge");
-    badge.hidden = false;
+    badge.hidden = b.mode === "live";
     badge.textContent = b.mode === "live" ? "Live" : "Demo";
 
     $("#st-crm-switch").hidden = !b.user.can_access_crm;
@@ -201,6 +210,7 @@
       brandsByFolder.get(fk).push(br);
     }
 
+    const I = V().ICONS;
     let html = "";
     const renderBrandNode = br => {
       const projs = projectsByBrand.get(br.id) || [];
@@ -210,28 +220,30 @@
       const isBActive = state.section === "workspace" && state.scope.type === "brand" && state.scope.id === br.id;
       let s = `<div>
         <div class="st-tree-item brand ${isBActive ? "active" : ""}" data-scope-type="brand" data-scope-id="${br.id}">
-          <span class="js-toggle-brand" data-bid="${br.id}">${bCollapsed ? "▸" : "▾"}</span>
-          <span class="st-avatar xs" style="background:${esc(br.avatar_color)}">${esc(V().initials(br.name))}</span>
+          <span class="st-tree-caret js-toggle-brand" data-bid="${br.id}">${bCollapsed ? I.chevRight : I.chevDown}</span>
+          <span class="st-avatar xs" style="background:${esc(br.avatar_color || V().avatarColor(br.name))}">${esc(V().initials(br.name))}</span>
           <span class="st-tree-label">${esc(br.name)}</span>
-          ${b.user.can_manage ? `<button type="button" class="st-tree-act js-brand-gear" data-bid="${br.id}" title="Brand Brain & ACLs">⋯</button>` : ""}
+          ${b.user.can_manage ? `<button type="button" class="st-tree-act js-brand-gear" data-bid="${br.id}" title="Brand Brain & ACLs">${I.more}</button>` : ""}
         </div>`;
       if (!bCollapsed) {
-        s += `<div class="st-tree-item asset js-open-brand-assets" data-bid="${br.id}">📁 <span class="st-tree-label">Brand assets</span></div>`;
+        s += `<div class="st-tree-children">`;
+        s += `<div class="st-tree-item asset js-open-brand-assets" data-bid="${br.id}"><span style="color:var(--ink-muted);display:inline-flex">${I.folder}</span><span class="st-tree-label">Brand assets</span></div>`;
         for (const p of projs) {
           if (q && !br.name.toLowerCase().includes(q) && !p.name.toLowerCase().includes(q)) continue;
           const isPActive = state.section === "workspace" && state.scope.type === "project" && state.scope.id === p.id;
           s += `<div class="st-tree-item project ${isPActive ? "active" : ""}" data-scope-type="project" data-scope-id="${p.id}">
-            <span>📁</span>
+            <span style="color:var(--ink-muted);display:inline-flex">${I.folder}</span>
             <span class="st-tree-label">${esc(p.name)}</span>
-            <span class="st-tree-count">${p.counts?.total || 0}</span>
+            ${p.counts?.total ? `<span class="st-tree-count">${p.counts.total}</span>` : ""}
           </div>`;
           for (const sf of (sfByProj.get(p.id) || [])) {
             const isSActive = state.section === "workspace" && state.scope.type === "subfolder" && state.scope.id === sf.id;
             s += `<div class="st-tree-item subfolder ${isSActive ? "active" : ""}" data-scope-type="subfolder" data-scope-id="${sf.id}">
-              <span>↳</span><span class="st-tree-label">${esc(sf.name)}</span>
+              <span style="color:var(--ink-muted)">↳</span><span class="st-tree-label">${esc(sf.name)}</span>
             </div>`;
           }
         }
+        s += `</div>`;
       }
       s += `</div>`;
       return s;
@@ -244,8 +256,8 @@
       const fCollapsed = !!state.collapsedFolders[f.id];
       html += `<div>
         <div class="st-tree-folder-hdr" data-fid="${f.id}">
-          <span>${fCollapsed ? "▸" : "▾"}</span>
-          <span>📂</span>
+          <span class="st-tree-caret">${fCollapsed ? I.chevRight : I.chevDown}</span>
+          <span style="color:var(--ink-muted);display:inline-flex">${I.folderOpen}</span>
           <span class="st-tree-label">${esc(f.name)}</span>
         </div>
         ${fCollapsed ? "" : body}
@@ -325,20 +337,25 @@
     $("#st-ws-header").hidden = !inWs;
     $("#st-toolbar").hidden = !inWs || state.level === "project";
     $("#st-bulk-bar").hidden = !inWs || state.selectedIds.size === 0;
+    const storageBox = $("#st-storage-box");
+    if (storageBox) storageBox.hidden = !(inWs && state.view === "files");
 
-    // Header title, counters & context actions
+    // Header title, icon, counters & context actions
+    const I = V().ICONS;
     let title = "All brands";
+    let scopeIco = I.building;
     let meta = `${b.counts.brands} brands · ${b.counts.tasks} tasks`;
     let actionsHtml = "";
     if (state.scope.type === "brand") {
       const br = b.brands.find(x => x.id === state.scope.id);
       if (br) {
         title = br.name;
+        scopeIco = `<span class="st-avatar xs" style="background:${esc(br.avatar_color || V().avatarColor(br.name))}">${esc(V().initials(br.name))}</span>`;
         const pCount = b.projects.filter(p => p.brand_id === br.id).length;
         meta = `${pCount} projects · ${br.kind} brand`;
         if (b.user.can_manage) {
-          actionsHtml = `<button type="button" class="st-pill-btn sm js-hdr-brand-brain">Brand Brain & ACL</button>
-            <button type="button" class="st-pill-btn sm js-hdr-share" data-scope="brand" data-id="${br.id}">🔗 Share Client Portal</button>`;
+          actionsHtml = `<button type="button" class="st-pill-btn sm js-hdr-brand-brain">${I.building} Brand Brain & ACL</button>
+            <button type="button" class="st-pill-btn sm js-hdr-share" data-scope="brand" data-id="${br.id}">${I.link} Share Client Portal</button>`;
         }
       }
     } else if (state.scope.type === "project") {
@@ -346,17 +363,20 @@
       const br = pr ? b.brands.find(x => x.id === pr.brand_id) : null;
       if (pr) {
         title = pr.name;
+        scopeIco = I.folder;
         meta = `${br ? br.name + " · " : ""}${pr.counts?.total || 0} tasks`;
         if (b.user.can_manage) {
-          actionsHtml = `<button type="button" class="st-pill-btn sm js-hdr-share" data-scope="project" data-id="${pr.id}">🔗 Share Project Portal</button>`;
+          actionsHtml = `<button type="button" class="st-pill-btn sm js-hdr-share" data-scope="project" data-id="${pr.id}">${I.link} Share Project Portal</button>`;
         }
       }
     } else if (state.scope.type === "subfolder") {
       const sf = b.subfolders.find(x => x.id === state.scope.id);
-      if (sf) { title = sf.name; meta = "Sub-folder"; }
+      if (sf) { title = sf.name; scopeIco = I.folderOpen; meta = "Sub-folder"; }
     }
+    const icoEl = $("#st-scope-ico");
+    if (icoEl) icoEl.innerHTML = scopeIco;
     $("#st-scope-title").textContent = title;
-    $("#st-scope-meta").innerHTML = `<span>${esc(meta)}</span>` + (b.counts.overdue ? `<span class="st-overdue-pill">⚠ ${b.counts.overdue} overdue</span>` : "");
+    $("#st-scope-meta").innerHTML = `<span>${esc(meta)}</span>` + (b.counts.overdue ? `<span class="st-overdue-pill">${I.clock} ${b.counts.overdue} overdue</span>` : "");
     $("#st-scope-actions").innerHTML = actionsHtml;
     $("#st-scope-actions .js-hdr-brand-brain")?.addEventListener("click", () => openBrandModal(state.scope.id));
     $("#st-scope-actions .js-hdr-share")?.addEventListener("click", ev => {
@@ -475,6 +495,7 @@
       boot: state.boot,
       tasks: state.tasks,
       display: state.display,
+      sort: state.sort,
       selectedIds: state.selectedIds,
       collapsedGroups: state.collapsedGroups,
       expandedParents: state.expandedParents,
@@ -484,6 +505,17 @@
       onNewBrand: () => openNewBrandModal(),
       onOpenTeamSettings: () => openSettingsModal("team"),
       onQuickAdd: status => openNewTaskModal({ status }),
+      onSortColumn: colKey => {
+        state.sort = state.sort === colKey ? "custom" : colKey;
+        const sel = $("#st-sort-select");
+        if (sel) sel.value = state.sort;
+        loadActiveView();
+      },
+      onEditDeadline: (anchor, task) => openCellDeadlinePopover(anchor, task),
+      onEditAssignees: (anchor, task) => openCellAssigneesPopover(anchor, task),
+      onEditPriority: (anchor, task) => openCellPriorityPopover(anchor, task),
+      onEditPricing: (anchor, task) => openCellPricingPopover(anchor, task),
+      onEditPosting: (anchor, task) => openCellPostingPopover(anchor, task),
       onToggleSelect: (id, checked, silent) => {
         if (checked) state.selectedIds.add(id); else state.selectedIds.delete(id);
         if (!silent) renderBulkBar();
@@ -558,19 +590,185 @@
   }
 
   /* --------------------------------------------------------------------
+     Inline List-Cell Popovers (Deadline, Assignees, Priority, Pricing, Posting)
+     -------------------------------------------------------------------- */
+  async function patchTaskQuiet(taskId, patch, msg) {
+    try {
+      await api(`/api/studio/tasks/${taskId}`, "PATCH", patch);
+      closePopovers();
+      if (msg) toast(msg);
+      await refreshBootstrapAndTasks();
+    } catch (err) { toast(err.message); }
+  }
+
+  function isoDaysFromNow(days) {
+    const d = new Date();
+    d.setDate(d.getDate() + days);
+    return d.toISOString().slice(0, 10);
+  }
+
+  function openCellDeadlinePopover(anchor, task) {
+    const val = task.deadline_at ? new Date(task.deadline_at * 1000).toISOString().slice(0, 10) : "";
+    openPopover(anchor, `
+      <div style="font-size:11.5px;font-weight:600;color:var(--ink-dim);margin-bottom:8px">Deadline</div>
+      <div class="st-row" style="gap:6px;margin-bottom:10px">
+        <button type="button" class="st-pill-btn sm js-dl-q" data-days="0">Today</button>
+        <button type="button" class="st-pill-btn sm js-dl-q" data-days="1">Tomorrow</button>
+        <button type="button" class="st-pill-btn sm js-dl-q" data-days="3">+3 days</button>
+        <button type="button" class="st-pill-btn sm js-dl-q" data-days="7">Next week</button>
+      </div>
+      <div class="st-field" style="margin-bottom:10px">
+        <input type="date" class="js-dl-inp" value="${esc(val)}">
+      </div>
+      <div class="st-row" style="justify-content:space-between">
+        <button type="button" class="st-pill-btn sm danger js-dl-clear">Clear</button>
+        <button type="button" class="st-pill-btn sm primary js-dl-save">Save</button>
+      </div>
+    `, pop => {
+      const inp = pop.querySelector(".js-dl-inp");
+      pop.querySelectorAll(".js-dl-q").forEach(b => b.addEventListener("click", () => {
+        patchTaskQuiet(task.id, { deadline_at: isoDaysFromNow(Number(b.dataset.days)) });
+      }));
+      pop.querySelector(".js-dl-clear").addEventListener("click", () => patchTaskQuiet(task.id, { deadline_at: null }));
+      pop.querySelector(".js-dl-save").addEventListener("click", () => patchTaskQuiet(task.id, { deadline_at: inp.value || null }));
+    });
+  }
+
+  function openCellAssigneesPopover(anchor, task) {
+    const current = new Set((task.assignees || []).map(a => a.user_id != null ? a.user_id : a.id));
+    const members = (state.boot.members || []).filter(m => m.role !== "rep");
+    openPopover(anchor, `
+      <div style="font-size:11.5px;font-weight:600;color:var(--ink-dim);margin-bottom:8px">Assign Team</div>
+      <div style="max-height:220px;overflow-y:auto;display:flex;flex-direction:column;gap:2px;margin-bottom:10px">
+        ${members.length ? members.map(m => `<label class="st-filter-opt">
+          <input type="checkbox" class="st-chk js-asg-cb" value="${m.id}" ${current.has(m.id) ? "checked" : ""}>
+          <span class="st-avatar xs" style="background:${V().avatarColor(m.name)}">${esc(V().initials(m.name))}</span>
+          <span style="flex:1">${esc(m.name)}</span>
+          <span style="font-size:10.5px;color:var(--ink-muted)">${esc(m.role)}</span>
+        </label>`).join("") : `<div style="font-size:12px;color:var(--ink-muted);padding:6px">Invite editors in Settings → Team</div>`}
+      </div>
+      <div class="st-row" style="justify-content:flex-end">
+        <button type="button" class="st-pill-btn sm primary js-asg-save">Apply</button>
+      </div>
+    `, pop => {
+      pop.querySelector(".js-asg-save").addEventListener("click", () => {
+        const ids = [...pop.querySelectorAll(".js-asg-cb:checked")].map(x => Number(x.value));
+        patchTaskQuiet(task.id, { assignee_ids: ids });
+      });
+    });
+  }
+
+  function openCellPriorityPopover(anchor, task) {
+    const opts = [
+      ["urgent", "Urgent"],
+      ["high", "High"],
+      ["medium", "Medium"],
+      ["low", "Low"],
+      ["none", "None"],
+    ];
+    openPopover(anchor, `
+      <div style="font-size:11.5px;font-weight:600;color:var(--ink-dim);margin-bottom:6px">Priority</div>
+      <div style="display:flex;flex-direction:column;gap:2px">
+        ${opts.map(([val, lbl]) => `<button type="button" class="st-cell-pop-item ${(task.priority || "none") === val ? "active" : ""} js-pr-opt" data-val="${val}">
+          <span class="st-prio-pill st-prio-${val}">${lbl}</span>
+          ${(task.priority || "none") === val ? `<span style="font-size:11px;color:var(--accent-bright)">✓</span>` : ""}
+        </button>`).join("")}
+      </div>
+    `, pop => {
+      pop.querySelectorAll(".js-pr-opt").forEach(b => b.addEventListener("click", () => {
+        patchTaskQuiet(task.id, { priority: b.dataset.val });
+      }));
+    });
+  }
+
+  function openCellPricingPopover(anchor, task) {
+    const price = task.price_cents != null ? (Number(task.price_cents) / 100) : "";
+    const pay = task.editor_pay_cents != null ? (Number(task.editor_pay_cents) / 100) : "";
+    openPopover(anchor, `
+      <div style="font-size:11.5px;font-weight:600;color:var(--ink-dim);margin-bottom:8px">Pricing</div>
+      <div class="st-field" style="margin-bottom:8px">
+        <label>Client Price ($)</label>
+        <input type="number" step="1" min="0" class="js-prc-client" value="${esc(price)}" placeholder="350">
+      </div>
+      <div class="st-field" style="margin-bottom:10px">
+        <label>Editor Pay ($)</label>
+        <input type="number" step="1" min="0" class="js-prc-editor" value="${esc(pay)}" placeholder="75">
+      </div>
+      <div class="st-row" style="justify-content:flex-end">
+        <button type="button" class="st-pill-btn sm primary js-prc-save">Save</button>
+      </div>
+    `, pop => {
+      pop.querySelector(".js-prc-save").addEventListener("click", () => {
+        const cp = pop.querySelector(".js-prc-client").value;
+        const ep = pop.querySelector(".js-prc-editor").value;
+        patchTaskQuiet(task.id, {
+          price_cents: cp === "" ? 0 : Math.round(Number(cp) * 100),
+          editor_pay_cents: ep === "" ? 0 : Math.round(Number(ep) * 100),
+        });
+      });
+    });
+  }
+
+  function openCellPostingPopover(anchor, task) {
+    const val = task.posting_at ? new Date(task.posting_at * 1000).toISOString().slice(0, 10) : "";
+    const platforms = [
+      ["", "Select platform"],
+      ["instagram", "Instagram"],
+      ["tiktok", "TikTok"],
+      ["youtube", "YouTube"],
+      ["linkedin", "LinkedIn"],
+      ["facebook", "Facebook"],
+      ["x", "X"],
+    ];
+    openPopover(anchor, `
+      <div style="font-size:11.5px;font-weight:600;color:var(--ink-dim);margin-bottom:8px">Posting Schedule</div>
+      <div class="st-field" style="margin-bottom:8px">
+        <label>Platform</label>
+        <select class="js-post-plat">
+          ${platforms.map(([k, lbl]) => `<option value="${esc(k)}" ${(task.posted_platform || "").toLowerCase() === k ? "selected" : ""}>${esc(lbl)}</option>`).join("")}
+        </select>
+      </div>
+      <div class="st-field" style="margin-bottom:8px">
+        <label>Posting Date</label>
+        <input type="date" class="js-post-date" value="${esc(val)}">
+      </div>
+      <div class="st-field" style="margin-bottom:10px">
+        <label>Live Post URL (optional)</label>
+        <input type="url" class="js-post-url" value="${esc(task.posted_url || "")}" placeholder="https://…">
+      </div>
+      <div class="st-row" style="justify-content:space-between">
+        <button type="button" class="st-pill-btn sm danger js-post-clear">Clear</button>
+        <button type="button" class="st-pill-btn sm primary js-post-save">Save</button>
+      </div>
+    `, pop => {
+      pop.querySelector(".js-post-clear").addEventListener("click", () => {
+        patchTaskQuiet(task.id, { posting_at: null, posted_platform: "", posted_url: "" });
+      });
+      pop.querySelector(".js-post-save").addEventListener("click", () => {
+        patchTaskQuiet(task.id, {
+          posted_platform: pop.querySelector(".js-post-plat").value,
+          posting_at: pop.querySelector(".js-post-date").value || null,
+          posted_url: pop.querySelector(".js-post-url").value.trim(),
+        });
+      });
+    });
+  }
+
+  /* --------------------------------------------------------------------
      Popovers: New Task +, 2-Pane Filter, Display (Columns/Sort/Saved Views)
      -------------------------------------------------------------------- */
   function openNewTaskPopover(anchor) {
+    const I = V().ICONS;
     openPopover(anchor, `
       <div style="font-size:11.5px;color:var(--ink-muted);margin-bottom:8px">Drop footage or pick a deliverable type</div>
       <div class="st-dropzone js-nt-drop">
-        <div style="font-size:20px;margin-bottom:4px">⬆</div>
-        <strong>Drop files here, or click to browse</strong>
+        <div style="display:inline-flex;color:var(--accent-bright);margin-bottom:6px">${I.upload}</div>
+        <div style="font-weight:600;font-size:12.5px">Drop files here, or click to browse</div>
         <input type="file" class="js-nt-file" hidden accept="video/*,audio/*,image/*,.pdf,.txt,.md">
       </div>
-      <button type="button" class="st-create-opt js-nt-kind" data-kind="media"><span>🎬</span><div><strong>Media</strong><small>Videos, images & audio</small></div></button>
-      <button type="button" class="st-create-opt js-nt-kind" data-kind="document"><span>📄</span><div><strong>Document</strong><small>Scripts, captions & text posts</small></div></button>
-      <button type="button" class="st-create-opt js-nt-kind" data-kind="variant_parent"><span>⧉</span><div><strong>Task with variants</strong><small>Several cuts, sizes or slides in one task</small></div></button>
+      <button type="button" class="st-create-opt js-nt-kind" data-kind="media"><span style="color:var(--ink-dim);display:inline-flex">${I.film}</span><div><strong>Media</strong><small>Videos, images & audio</small></div></button>
+      <button type="button" class="st-create-opt js-nt-kind" data-kind="document"><span style="color:var(--ink-dim);display:inline-flex">${I.doc}</span><div><strong>Document</strong><small>Scripts, captions & text posts</small></div></button>
+      <button type="button" class="st-create-opt js-nt-kind" data-kind="variant_parent"><span style="color:var(--ink-dim);display:inline-flex">${I.layers}</span><div><strong>Task with variants</strong><small>Several cuts, sizes or slides in one task</small></div></button>
     `, pop => {
       const finp = pop.querySelector(".js-nt-file");
       pop.querySelector(".js-nt-drop").addEventListener("click", () => finp.click());
@@ -694,13 +892,14 @@
   }
 
   function openFilterPopover(anchor) {
+    const I = V().ICONS;
     let activeCat = "editor";
     const cats = [
-      ["editor", "👥 Editor"],
-      ["deadline", "📅 Deadline"],
-      ["file_type", "🎞 File Type"],
-      ["task_kind", "🏷 Task Type"],
-      ["versions", "📚 Versions"],
+      ["editor", `${I.users} <span>Editor</span>`],
+      ["deadline", `${I.calendar} <span>Deadline</span>`],
+      ["file_type", `${I.film} <span>File Type</span>`],
+      ["task_kind", `${I.tag} <span>Task Type</span>`],
+      ["versions", `${I.layers} <span>Versions</span>`],
     ];
     function renderBody(pop) {
       const opts = {
@@ -718,7 +917,7 @@
         <div class="st-filter-grid">
           <div style="border-right:1px solid var(--line);padding-right:8px">
             ${cats.map(([k, lbl]) => `<button type="button" class="st-filter-cat ${activeCat === k ? "active" : ""} js-fcat" data-cat="${k}">
-              <span>${lbl}</span>${state.filters[k] ? '<span class="st-dot" style="background:var(--accent)"></span>' : "<span>›</span>"}
+              <span class="st-row" style="gap:7px">${lbl}</span>${state.filters[k] ? '<span class="st-dot" style="background:var(--accent)"></span>' : I.chevRight}
             </button>`).join("")}
           </div>
           <div style="max-height:260px;overflow-y:auto">
@@ -780,7 +979,7 @@
             <button type="button" class="st-pill-btn sm primary js-save-view">+ Save current view</button>
           </div>
           ${views.map(v => `<div class="st-row" style="justify-content:space-between;font-size:12px">
-            <button type="button" class="js-apply-view" data-id="${v.id}" style="color:var(--ink)">🔖 ${esc(v.name)} (${esc(v.view_mode)})</button>
+            <button type="button" class="st-row js-apply-view" data-id="${v.id}" style="color:var(--ink);gap:6px">${V().ICONS.bookmark} ${esc(v.name)} <span style="color:var(--ink-muted)">(${esc(v.view_mode)})</span></button>
             <button type="button" class="st-icon-btn js-del-view" data-id="${v.id}" style="width:22px;height:22px">×</button>
           </div>`).join("") || `<span style="font-size:11.5px;color:var(--ink-muted)">No saved views yet.</span>`}
         </div>`;
@@ -830,10 +1029,11 @@
      Modals: Add Brand/Project/Folder, Brand Brain & ACL, Share Link, Settings, Cmd+K
      -------------------------------------------------------------------- */
   function openTreeAddPopover(anchor) {
+    const I = V().ICONS;
     openPopover(anchor, `
-      <button type="button" class="st-create-opt js-ta-brand"><span>🏷</span><div><strong>New Brand (Client)</strong><small>Onboard a new client brand + Shoot 1 project</small></div></button>
-      <button type="button" class="st-create-opt js-ta-proj"><span>📁</span><div><strong>New Project</strong><small>Add a shoot or campaign under a brand</small></div></button>
-      <button type="button" class="st-create-opt js-ta-folder"><span>📂</span><div><strong>New Folder Group</strong><small>Group internal vs client brands</small></div></button>
+      <button type="button" class="st-create-opt js-ta-brand"><span style="color:var(--ink-dim);display:inline-flex">${I.building}</span><div><strong>New Brand (Client)</strong><small>Onboard a new client brand + Shoot 1 project</small></div></button>
+      <button type="button" class="st-create-opt js-ta-proj"><span style="color:var(--ink-dim);display:inline-flex">${I.folder}</span><div><strong>New Project</strong><small>Add a shoot or campaign under a brand</small></div></button>
+      <button type="button" class="st-create-opt js-ta-folder"><span style="color:var(--ink-dim);display:inline-flex">${I.folderOpen}</span><div><strong>New Folder Group</strong><small>Group internal vs client brands</small></div></button>
     `, pop => {
       pop.querySelector(".js-ta-brand").addEventListener("click", () => { closePopovers(); openNewBrandModal(); });
       pop.querySelector(".js-ta-proj").addEventListener("click", () => { closePopovers(); openNewProjectModal(); });
@@ -978,7 +1178,7 @@
         <div class="st-row" style="gap:16px;font-size:12.5px">
           <label class="st-row" style="gap:6px"><input type="checkbox" name="allow_comments" checked> Allow comments</label>
           <label class="st-row" style="gap:6px"><input type="checkbox" name="allow_approval" checked> Allow Approve / Revisions</label>
-          <label class="st-row" style="gap:6px"><input type="checkbox" name="lock_download_until_approved" checked> 🔒 Lock download until approved</label>
+          <label class="st-row" style="gap:6px"><input type="checkbox" name="lock_download_until_approved" checked> Lock download until approved</label>
           <label class="st-row" style="gap:6px"><input type="checkbox" name="show_previous_versions"> Show previous versions</label>
         </div>
         <button type="submit" class="st-pill-btn primary" style="align-self:flex-start">+ Generate Client Review Link</button>
@@ -986,8 +1186,8 @@
       <div id="st-sh-list" style="display:flex;flex-direction:column;gap:8px">
         ${links.map(l => `<div class="st-auto-row" style="padding:10px 12px">
           <div style="min-width:0;flex:1">
-            <a href="${esc(l.url)}" target="_blank" rel="noopener" style="font-weight:600;color:var(--accent);word-break:break-all">${esc(l.url)}</a>
-            <div style="font-size:11px;color:var(--ink-muted)">${l.lock_download_until_approved ? "🔒 Download locked until approved" : "Downloads open"}</div>
+            <a href="${esc(l.url)}" target="_blank" rel="noopener" style="font-weight:600;color:var(--accent-bright);word-break:break-all">${esc(l.url)}</a>
+            <div style="font-size:11px;color:var(--ink-muted)">${l.lock_download_until_approved ? "Download locked until approved" : "Downloads open"}</div>
           </div>
           <div class="st-row">
             <button type="button" class="st-pill-btn sm js-copy-sh" data-url="${esc(l.url)}">Copy</button>
@@ -1139,7 +1339,7 @@
               </div>
               <div class="st-row">
                 <button type="button" class="st-pill-btn sm js-copy-ci" data-url="${esc(intakeUrl)}">Copy Intake</button>
-                <button type="button" class="st-pill-btn sm primary js-share-br" data-bid="${br.id}" data-name="${esc(br.name)}">🔗 Review Portal</button>
+                <button type="button" class="st-pill-btn sm primary js-share-br" data-bid="${br.id}" data-name="${esc(br.name)}">${V().ICONS.link} Review Portal</button>
               </div>
             </div>`;
           }).join("")}`;
@@ -1168,13 +1368,14 @@
       }
     }
 
+    const I = V().ICONS;
     openModal("Studio Settings", `
       <div class="st-settings-grid">
         <nav class="st-settings-nav">
-          <button type="button" data-tab="profile">👤 Profile</button>
-          <button type="button" data-tab="team">👥 Team & permissions</button>
-          <button type="button" data-tab="clients">🤝 Clients & portal</button>
-          <button type="button" data-tab="workflow">🔀 Workflow</button>
+          <button type="button" data-tab="profile">${I.user} Profile</button>
+          <button type="button" data-tab="team">${I.users} Team & permissions</button>
+          <button type="button" data-tab="clients">${I.building} Clients & portal</button>
+          <button type="button" data-tab="workflow">${I.workflow} Workflow</button>
         </nav>
         <div class="st-settings-pane"></div>
       </div>
@@ -1325,15 +1526,17 @@
   window.GDStudio = appBridge;
 
   async function init() {
-    // Theme restore
-    const savedTheme = localStorage.getItem("gd_studio_theme");
-    if (savedTheme === "light") document.documentElement.dataset.studioTheme = "light";
-
-    $("#st-theme-toggle").addEventListener("click", () => {
-      const next = document.documentElement.dataset.studioTheme === "light" ? "dark" : "light";
-      document.documentElement.dataset.studioTheme = next === "light" ? "light" : "";
-      localStorage.setItem("gd_studio_theme", next);
-    });
+    // Theme restore & segmented Dark/Light pill
+    function applyTheme(mode) {
+      const isLight = mode === "light";
+      document.documentElement.dataset.studioTheme = isLight ? "light" : "";
+      $("#st-theme-dark")?.classList.toggle("active", !isLight);
+      $("#st-theme-light")?.classList.toggle("active", isLight);
+      localStorage.setItem("gd_studio_theme", isLight ? "light" : "dark");
+    }
+    applyTheme(localStorage.getItem("gd_studio_theme") || "dark");
+    $("#st-theme-dark")?.addEventListener("click", () => applyTheme("dark"));
+    $("#st-theme-light")?.addEventListener("click", () => applyTheme("light"));
 
     $("#st-signout-btn").addEventListener("click", async () => {
       await api("/logout", "POST", {});
@@ -1353,6 +1556,18 @@
     // Tree controls
     $("#st-all-brands").addEventListener("click", () => selectScope("all", null));
     $("#st-tree-add").addEventListener("click", ev => openTreeAddPopover(ev.currentTarget));
+    $("#st-tree-search-toggle")?.addEventListener("click", () => {
+      const wrap = $("#st-tree-search-wrap");
+      if (!wrap) return;
+      wrap.hidden = !wrap.hidden;
+      if (!wrap.hidden) $("#st-tree-search")?.focus();
+      else {
+        state.treeSearch = "";
+        const inp = $("#st-tree-search");
+        if (inp) inp.value = "";
+        renderTree();
+      }
+    });
     $("#st-tree-search").addEventListener("input", ev => { state.treeSearch = ev.target.value; renderTree(); });
     $("#st-tree-collapse").addEventListener("click", () => {
       $("#st-tree").classList.add("collapsed");
@@ -1375,7 +1590,7 @@
       loadActiveView();
     });
 
-    // View tabs
+    // View tabs & quick save view
     document.querySelectorAll(".st-view-tab").forEach(btn => {
       btn.addEventListener("click", () => {
         state.section = "workspace";
@@ -1384,6 +1599,18 @@
         syncChrome();
         loadActiveView();
       });
+    });
+    $("#st-save-view-quick")?.addEventListener("click", async () => {
+      const name = prompt("Name this custom view:");
+      if (!name?.trim()) return;
+      await api("/api/studio/views", "POST", {
+        name: name.trim(),
+        view_mode: state.view,
+        filters: state.filters,
+        display: state.display,
+      });
+      await loadBootstrap();
+      toast(`Saved view "${name.trim()}".`);
     });
 
     // Toolbar

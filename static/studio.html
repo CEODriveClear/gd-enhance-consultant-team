@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#09090f">
+  <meta name="theme-color" content="#08080c">
   <title>GD Studio · Production Pipeline</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="stylesheet" href="/studio.css">
@@ -14,40 +14,71 @@
 </head>
 <body>
   <div class="st-shell" id="studio-app">
-    <!-- Top Header Bar -->
+    <!-- Seamless Top Header Bar -->
     <header class="st-topbar">
       <div class="st-topbar-left">
         <a href="/studio" class="st-logo">
-          <span class="st-logo-mark">GD</span>
-          <span id="st-workspace-name">GD STUDIO</span>
+          <span class="st-logo-waves" aria-hidden="true">
+            <svg width="26" height="18" viewBox="0 0 26 18" fill="none">
+              <circle cx="8" cy="9" r="6.5" fill="#9333ea"/>
+              <path d="M13 3.2A6.5 6.5 0 0 1 13 14.8" stroke="#a855f7" stroke-width="2.4" stroke-linecap="round"/>
+              <path d="M17.5 3.2A6.5 6.5 0 0 1 17.5 14.8" stroke="#c084fc" stroke-width="2.2" stroke-linecap="round"/>
+            </svg>
+          </span>
+          <span id="st-workspace-name">GD ENHANCE</span>
         </a>
         <span id="st-mode-badge" class="st-mode-badge" hidden>Demo</span>
       </div>
       <div class="st-topbar-right">
-        <button type="button" class="st-pill-btn sm" id="st-cmd-open" title="Quick search (Cmd+K)">🔍 Search <kbd style="opacity:.6;font-size:11px">⌘K</kbd></button>
-        <button type="button" class="st-icon-btn" id="st-notif-btn" title="Notifications">
-          🔔<span id="st-notif-badge" class="st-notif-dot" hidden>0</span>
+        <button type="button" class="st-icon-btn" id="st-cmd-open" title="Quick search (⌘K)" aria-label="Search">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
         </button>
-        <button type="button" class="st-icon-btn" id="st-theme-toggle" title="Toggle Dark / Light mode">◐</button>
-        <a href="/" class="st-pill-btn sm" id="st-crm-switch" hidden title="Switch to Sales CRM">⊞ Sales CRM</a>
-        <button type="button" class="st-pill-btn sm" id="st-signout-btn" hidden>Sign out</button>
+        <button type="button" class="st-icon-btn" id="st-notif-btn" title="Notifications" aria-label="Notifications">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          <span id="st-notif-badge" class="st-notif-dot" hidden>0</span>
+        </button>
+        <div class="st-theme-pill" role="group" aria-label="Color theme">
+          <button type="button" class="st-theme-opt active" id="st-theme-dark" title="Dark mode" aria-label="Dark mode">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          </button>
+          <button type="button" class="st-theme-opt" id="st-theme-light" title="Light mode" aria-label="Light mode">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></svg>
+          </button>
+        </div>
+        <a href="/" class="st-icon-btn st-crm-grid-btn" id="st-crm-switch" hidden title="Switch to Sales CRM" aria-label="Switch to Sales CRM">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+        </a>
+        <button type="button" class="st-icon-btn" id="st-signout-btn" hidden title="Sign out" aria-label="Sign out">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+        </button>
       </div>
     </header>
 
     <div class="st-body">
-      <!-- Far-Left 56px Icon Rail -->
+      <!-- Far-Left 56px Monochrome Icon Rail -->
       <aside class="st-rail" aria-label="Studio Navigation">
         <div class="st-rail-group">
-          <button type="button" class="st-rail-btn active" data-section="workspace" title="Workspace Pipeline">⊞</button>
-          <button type="button" class="st-rail-btn" data-section="hq" title="HQ · Internal SOPs & Style Guides">🏢</button>
-          <button type="button" class="st-rail-btn" data-section="intake" title="Client Intake Queue" id="st-rail-intake" hidden>📥</button>
+          <button type="button" class="st-rail-btn active" data-section="workspace" title="Workspace Pipeline" aria-label="Workspace">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+          </button>
+          <button type="button" class="st-rail-btn" data-section="hq" title="HQ · Internal SOPs & Style Guides" aria-label="HQ">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z"/><path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/><path d="M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2"/><path d="M10 6h4M10 10h4M10 14h4M10 18h4"/></svg>
+          </button>
+          <button type="button" class="st-rail-btn" data-section="intake" title="Client Intake Requests" id="st-rail-intake" hidden aria-label="Client Intake">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+          </button>
         </div>
         <div class="st-rail-group">
-          <button type="button" class="st-rail-btn" data-section="automations" title="Pipeline Automations">⚡</button>
-          <button type="button" class="st-rail-btn" data-section="trash" title="Trash">
-            🗑<span class="st-rail-badge" id="st-trash-badge" hidden>0</span>
+          <button type="button" class="st-rail-btn" data-section="automations" title="Pipeline Automations" aria-label="Automations">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
           </button>
-          <button type="button" class="st-rail-btn" id="st-settings-btn" title="Settings · Team, Clients & Workflow">⚙</button>
+          <button type="button" class="st-rail-btn" data-section="trash" title="Trash" aria-label="Trash">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+            <span class="st-rail-badge" id="st-trash-badge" hidden>0</span>
+          </button>
+          <button type="button" class="st-rail-btn" id="st-settings-btn" title="Settings · Team, Clients & Workflow" aria-label="Settings">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
           <div class="st-avatar" id="st-user-avatar" title="Account">A</div>
         </div>
       </aside>
@@ -55,19 +86,28 @@
       <!-- Secondary Collapsible Brand / Project Tree Sidebar -->
       <aside class="st-tree" id="st-tree" aria-label="Brands and Projects">
         <div class="st-tree-top">
+          <button type="button" class="st-icon-btn st-tree-search-toggle" id="st-tree-search-toggle" title="Filter brands & projects" aria-label="Filter brands">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          </button>
           <button type="button" class="st-all-brands-btn active" id="st-all-brands">All brands</button>
-          <button type="button" class="st-add-btn" id="st-tree-add" title="Add Brand, Folder or Project">+</button>
+          <button type="button" class="st-add-btn" id="st-tree-add" title="Add Brand, Folder or Project" aria-label="Add">+</button>
         </div>
-        <div class="st-tree-search">
+        <div class="st-tree-search" id="st-tree-search-wrap" hidden>
           <input id="st-tree-search" type="search" placeholder="Filter brands & projects…">
         </div>
         <div class="st-tree-list" id="st-tree-list"></div>
         <div class="st-tree-foot">
           <div class="st-level-toggle" role="tablist" aria-label="Pipeline Level">
-            <button type="button" class="active" data-level="task">Task level</button>
-            <button type="button" data-level="project">Project level</button>
+            <button type="button" class="active" data-level="task">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>
+              <span>Task level</span>
+            </button>
+            <button type="button" data-level="project">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><path d="M10 6.5h4a2 2 0 0 1 2 2V14"/></svg>
+              <span>Project level</span>
+            </button>
           </div>
-          <div class="st-storage-box">
+          <div class="st-storage-box" id="st-storage-box" hidden>
             <div style="display:flex;justify-content:space-between">
               <span id="st-storage-label">0 GB used</span>
               <span id="st-storage-backend">Local</span>
@@ -75,72 +115,117 @@
             <div class="st-storage-bar"><span id="st-storage-fill" style="width:2%"></span></div>
           </div>
           <div class="st-tree-foot-row">
-            <select id="st-sort-select" class="st-pill-btn sm" style="flex:1">
-              <option value="custom">Sort: Custom</option>
-              <option value="deadline">Sort: Deadline</option>
-              <option value="updated">Sort: Recently updated</option>
-              <option value="newest">Sort: Newest</option>
-              <option value="priority">Sort: Priority</option>
-              <option value="title">Sort: Title A–Z</option>
-            </select>
-            <button type="button" class="st-icon-btn" id="st-tree-collapse" title="Collapse sidebar">◧</button>
+            <label class="st-sort-ghost">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="4" y1="6" x2="14" y2="6"/><line x1="4" y1="12" x2="11" y2="12"/><line x1="4" y1="18" x2="8" y2="18"/><path d="m17 8 3-3 3 3M20 5v14"/></svg>
+              <select id="st-sort-select" aria-label="Sort tasks">
+                <option value="custom">Custom</option>
+                <option value="deadline">Deadline</option>
+                <option value="updated">Updated</option>
+                <option value="newest">Newest</option>
+                <option value="priority">Priority</option>
+                <option value="title">Title A–Z</option>
+              </select>
+            </label>
+            <button type="button" class="st-icon-btn" id="st-tree-collapse" title="Collapse sidebar" aria-label="Collapse sidebar">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/><polyline points="15 9 12 12 15 15"/></svg>
+            </button>
           </div>
         </div>
       </aside>
 
-      <!-- Main Workspace Canvas -->
-      <main class="st-main">
-        <!-- Context Header -->
-        <div class="st-ws-header" id="st-ws-header">
-          <div class="st-ws-title-row">
-            <button type="button" class="st-icon-btn" id="st-tree-expand" hidden title="Expand sidebar">◧</button>
-            <h1 class="st-ws-title" id="st-scope-title">All brands</h1>
-            <div class="st-ws-meta" id="st-scope-meta"></div>
-          </div>
-          <div class="st-ws-header-right" id="st-scope-actions"></div>
-        </div>
-
-        <!-- Pipeline Toolbar -->
-        <div class="st-toolbar" id="st-toolbar">
-          <div class="st-toolbar-left">
-            <button type="button" class="st-pill-btn primary" id="st-new-task-btn">New Task +</button>
-            <div class="st-search-wrap">
-              <span class="st-search-ico">🔍</span>
-              <input type="search" id="st-task-search" placeholder="Search tasks…">
+      <!-- Main Rounded Workspace Frame -->
+      <main class="st-main-wrap">
+        <div class="st-main">
+          <!-- Context Header -->
+          <div class="st-ws-header" id="st-ws-header">
+            <div class="st-ws-title-row">
+              <button type="button" class="st-icon-btn" id="st-tree-expand" hidden title="Expand sidebar" aria-label="Expand sidebar">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/><polyline points="13 9 16 12 13 15"/></svg>
+              </button>
+              <span class="st-scope-ico" id="st-scope-ico">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z"/><path d="M10 6h4M10 10h4M10 14h4"/></svg>
+              </span>
+              <h1 class="st-ws-title" id="st-scope-title">All brands</h1>
+              <span class="st-ws-divider" aria-hidden="true"></span>
+              <div class="st-ws-meta" id="st-scope-meta"></div>
             </div>
-            <button type="button" class="st-pill-btn" id="st-filter-btn">Filter <span class="st-count-chip" id="st-filter-count" hidden>0</span></button>
-            <button type="button" class="st-pill-btn" id="st-display-btn">Display <span class="st-count-chip" id="st-display-count">3</span></button>
+            <div class="st-ws-header-right" id="st-scope-actions"></div>
           </div>
-          <div class="st-toolbar-right">
-            <div class="st-view-tabs" id="st-view-tabs" role="tablist">
-              <button type="button" class="st-view-tab active" data-view="list">☰ List</button>
-              <button type="button" class="st-view-tab" data-view="board">▥ Board</button>
-              <button type="button" class="st-view-tab" data-view="files">📁 Files</button>
-              <button type="button" class="st-view-tab" data-view="workload">≡ Workload</button>
-              <button type="button" class="st-view-tab" data-view="calendar">📅 Calendar</button>
-              <button type="button" class="st-view-tab" data-view="analytics">📊 Analytics</button>
+
+          <!-- Pipeline Toolbar -->
+          <div class="st-toolbar" id="st-toolbar">
+            <div class="st-toolbar-left">
+              <button type="button" class="st-new-task-btn" id="st-new-task-btn">
+                <span>New Task</span>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              </button>
+              <div class="st-search-wrap" id="st-search-wrap">
+                <svg class="st-search-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                <input type="search" id="st-task-search" placeholder="Search">
+              </div>
+              <button type="button" class="st-tool-btn" id="st-filter-btn">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="10" y1="18" x2="14" y2="18"/></svg>
+                <span>Filter</span>
+                <span class="st-count-chip" id="st-filter-count" hidden>0</span>
+              </button>
+              <button type="button" class="st-tool-btn" id="st-display-btn">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="4" y1="8" x2="14" y2="8"/><circle cx="17" cy="8" r="2"/><line x1="4" y1="16" x2="10" y2="16"/><circle cx="13" cy="16" r="2"/><line x1="15" y1="16" x2="20" y2="16"/></svg>
+                <span>Display</span>
+                <span class="st-count-chip" id="st-display-count">3</span>
+              </button>
+            </div>
+            <div class="st-toolbar-right">
+              <div class="st-view-tabs" id="st-view-tabs" role="tablist">
+                <button type="button" class="st-view-tab active" data-view="list" title="List view">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>
+                  <span class="st-vtab-lbl">List</span>
+                </button>
+                <button type="button" class="st-view-tab" data-view="board" title="Board (Kanban)">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="5" height="16" rx="1"/><rect x="10" y="4" width="5" height="11" rx="1"/><rect x="17" y="4" width="4" height="14" rx="1"/></svg>
+                  <span class="st-vtab-lbl">Board</span>
+                </button>
+                <button type="button" class="st-view-tab" data-view="files" title="Files & Brand Assets">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                  <span class="st-vtab-lbl">Files</span>
+                </button>
+                <button type="button" class="st-view-tab" data-view="workload" title="Editor Workload">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="4" y1="7" x2="14" y2="7"/><line x1="8" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="12" y2="17"/></svg>
+                  <span class="st-vtab-lbl">Workload</span>
+                </button>
+                <button type="button" class="st-view-tab" data-view="calendar" title="Calendar">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                  <span class="st-vtab-lbl">Calendar</span>
+                </button>
+                <button type="button" class="st-view-tab" data-view="analytics" title="Analytics">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+                  <span class="st-vtab-lbl">Analytics</span>
+                </button>
+              </div>
+              <button type="button" class="st-icon-btn" id="st-save-view-quick" title="Save custom view" aria-label="Add view">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              </button>
             </div>
           </div>
-        </div>
 
-        <!-- Bulk Selection Action Bar -->
-        <div class="st-bulk-bar" id="st-bulk-bar" hidden>
-          <div class="st-bulk-bar-left">
-            <span id="st-bulk-count">0 selected</span>
-            <button type="button" class="st-pill-btn sm" id="st-bulk-clear">Clear</button>
+          <!-- Bulk Selection Action Bar -->
+          <div class="st-bulk-bar" id="st-bulk-bar" hidden>
+            <div class="st-bulk-bar-left">
+              <span id="st-bulk-count">0 selected</span>
+              <button type="button" class="st-pill-btn sm" id="st-bulk-clear">Clear</button>
+            </div>
+            <div class="st-bulk-bar-right">
+              <select id="st-bulk-status" class="st-pill-btn sm"></select>
+              <button type="button" class="st-pill-btn sm" id="st-bulk-status-apply">Move status</button>
+              <select id="st-bulk-assignee" class="st-pill-btn sm"></select>
+              <button type="button" class="st-pill-btn sm" id="st-bulk-assign-apply">Assign</button>
+              <button type="button" class="st-pill-btn sm danger" id="st-bulk-delete">Move to Trash</button>
+            </div>
           </div>
-          <div class="st-bulk-bar-right">
-            <select id="st-bulk-status" class="st-pill-btn sm"></select>
-            <button type="button" class="st-pill-btn sm" id="st-bulk-status-apply">Move status</button>
-            <select id="st-bulk-assignee" class="st-pill-btn sm"></select>
-            <button type="button" class="st-pill-btn sm" id="st-bulk-assign-apply">Assign</button>
-            <button type="button" class="st-pill-btn sm danger" id="st-bulk-delete">Move to Trash</button>
-          </div>
-        </div>
 
-        <!-- Active View Canvas -->
-        <div class="st-canvas" id="st-canvas">
-          <p style="color:var(--ink-muted);padding:24px">Loading Studio workspace…</p>
+          <!-- Active View Canvas -->
+          <div class="st-canvas" id="st-canvas">
+            <p style="color:var(--ink-muted);padding:24px">Loading Studio workspace…</p>
+          </div>
         </div>
       </main>
     </div>

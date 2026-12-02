@@ -296,6 +296,13 @@ def on_new_supervisor_created(db, user_id):
 def process_due_timers(desk, current_time=None):
     """Execute any pending automation timers whose fires_at <= current_time."""
     ts = int(current_time if current_time is not None else now())
+    with desk.db() as rdb:
+        has_due = rdb.execute(
+            "SELECT 1 FROM studio_automation_timers WHERE status='pending' AND fires_at<=? LIMIT 1",
+            (ts,),
+        ).fetchone()
+    if not has_due:
+        return 0
     fired = 0
     with desk.db(True) as db:
         due = db.execute(
