@@ -14,7 +14,9 @@
   <script defer src="/orbit.js"></script>
   <link rel="stylesheet" href="/campaigns.css">
   <link rel="stylesheet" href="/campaign-assistant.css">
+  <link rel="stylesheet" href="/unibox.css">
   <script defer src="/desk.js"></script>
+  <script defer src="/unibox.js"></script>
   <script defer src="/segments.js"></script>
   <script defer src="/campaigns.js"></script>
   <script defer src="/bulk-campaigns.js"></script>
@@ -129,35 +131,38 @@
     </dialog>
   </div>
   <div id="map-tooltip" class="map-tooltip" role="tooltip" hidden></div>
-  <aside class="sidebar">
+  <aside class="sidebar sidebar-rail" id="app-sidebar">
     <div class="sidebar-header">
-      <a class="brand" href="#overview"><span class="monogram" aria-hidden="true"><span class="icon i-orbit"></span></span><span><strong>GD Enhance</strong><small>Consultant Team</small></span></a>
+      <a class="brand" href="#overview" data-tooltip="GD Enhance"><span class="monogram" aria-hidden="true"><span class="icon i-orbit"></span></span><span class="brand-copy"><strong>GD Enhance</strong><small>Consultant Team</small></span></a>
       <button type="button" class="icon-button" id="nav-toggle" aria-label="Toggle navigation" aria-controls="workspace-nav" aria-expanded="false"><span class="icon i-menu" aria-hidden="true"></span></button>
     </div>
     <nav id="workspace-nav" aria-label="CRM workspace">
       <div class="nav-group">
         <p class="nav-label">Command</p>
-        <a href="#mission" data-page="mission" data-private hidden><span class="icon i-orbit" aria-hidden="true"></span>Mission</a>
-        <a href="#territory" data-page="territory" data-private hidden><span class="icon i-map" aria-hidden="true"></span>Territory</a>
+        <a href="#mission" data-page="mission" data-tooltip="Mission" data-private hidden><span class="icon i-orbit" aria-hidden="true"></span><span class="nav-text">Mission</span></a>
+        <a href="#territory" data-page="territory" data-tooltip="Territory" data-private hidden><span class="icon i-map" aria-hidden="true"></span><span class="nav-text">Territory</span></a>
       </div>
       <div class="nav-group">
         <p class="nav-label">Pipeline</p>
-        <a href="#overview" data-page="overview"><span class="icon i-layers" aria-hidden="true"></span>Prospects</a>
-        <a href="#lists" data-page="lists" data-private hidden><span class="icon i-users-round" aria-hidden="true"></span>Customer lists</a>
-        <a href="#leads" data-page="leads" data-private hidden><span class="icon i-scan-search" aria-hidden="true"></span>Lead Finder</a>
-        <a href="#discovery" data-page="discovery" data-private hidden><span class="icon i-mail-search" aria-hidden="true"></span>Email finder</a>
+        <a href="#overview" data-page="overview" data-tooltip="Prospects"><span class="icon i-layers" aria-hidden="true"></span><span class="nav-text">Prospects</span></a>
+        <a href="#lists" data-page="lists" data-tooltip="Customer lists" data-private hidden><span class="icon i-users-round" aria-hidden="true"></span><span class="nav-text">Customer lists</span></a>
+        <a href="#leads" data-page="leads" data-tooltip="Lead Finder" data-private hidden><span class="icon i-scan-search" aria-hidden="true"></span><span class="nav-text">Lead Finder</span></a>
+        <a href="#discovery" data-page="discovery" data-tooltip="Email finder" data-private hidden><span class="icon i-mail-search" aria-hidden="true"></span><span class="nav-text">Email finder</span></a>
       </div>
       <div class="nav-group" data-private hidden>
         <p class="nav-label">Outreach</p>
-        <a href="#inbox" data-page="inbox"><span class="icon i-inbox" aria-hidden="true"></span>Inbox</a>
-        <a href="#campaigns" data-page="campaigns"><span class="icon i-send" aria-hidden="true"></span>Campaigns</a>
-        <a href="#planner" data-page="planner"><span class="icon i-workflow" aria-hidden="true"></span>Sequence builder</a>
-        <a href="#appointments" data-page="appointments"><span class="icon i-calendar-days" aria-hidden="true"></span>Appointments</a>
+        <a href="#inbox" data-page="inbox" data-tooltip="Unibox · Email & Calls"><span class="icon i-inbox" aria-hidden="true"></span><span class="nav-text">Unibox</span></a>
+        <a href="#campaigns" data-page="campaigns" data-tooltip="Campaigns"><span class="icon i-send" aria-hidden="true"></span><span class="nav-text">Campaigns</span></a>
+        <a href="#planner" data-page="planner" data-tooltip="Sequence builder"><span class="icon i-workflow" aria-hidden="true"></span><span class="nav-text">Sequence builder</span></a>
+        <a href="#appointments" data-page="appointments" data-tooltip="Appointments"><span class="icon i-calendar-days" aria-hidden="true"></span><span class="nav-text">Appointments</span></a>
       </div>
     </nav>
     <div class="connection">
-      <strong id="mode">Connecting…</strong><small id="connection"></small>
-      <button type="button" id="sign-out" hidden><span class="icon i-log-out" aria-hidden="true"></span>Sign out</button>
+      <div class="connection-meta" data-tooltip="Workspace status"><strong id="mode">Connecting…</strong><small id="connection"></small></div>
+      <div class="rail-footer-actions">
+        <button type="button" id="rail-expand-toggle" class="rail-icon-btn" data-tooltip="Expand sidebar" aria-label="Expand or collapse sidebar"><span class="icon i-chevron-right" aria-hidden="true"></span><span class="nav-text">Collapse</span></button>
+        <button type="button" id="sign-out" class="rail-icon-btn" data-tooltip="Sign out" hidden><span class="icon i-log-out" aria-hidden="true"></span><span class="nav-text">Sign out</span></button>
+      </div>
     </div>
   </aside>
   <div class="workspace-shell">
@@ -1222,21 +1227,39 @@
         <div class="table-wrap"><table><thead><tr><th>Email</th><th>Domain check</th><th>List status</th><th>Source</th></tr></thead><tbody id="discovered"></tbody></table></div>
       </section>
     </section>
-    <section data-view="inbox" hidden>
-      <header class="page-head inbox-head">
-        <div>
-          <p class="eyebrow">Email &amp; Conversations</p>
-          <h1>Inbox</h1>
-          <p id="mailbox-summary">Read incoming emails and send replies directly from your address.</p>
+    <section data-view="inbox" class="unibox-view" hidden>
+      <!-- Unibox Top Channel Bar (Instantly-inspired in Superneon Dark) -->
+      <header class="unibox-topbar">
+        <div class="unibox-topbar-left">
+          <div class="unibox-brand-title">
+            <span class="unibox-title-text">Unibox</span>
+            <span id="mailbox-summary" class="unibox-sub-status">Connecting…</span>
+          </div>
+          <nav class="unibox-channel-tabs" role="tablist" aria-label="Unibox channels">
+            <button type="button" class="unibox-tab is-active" data-unibox-tab="email" role="tab" aria-selected="true">
+              Email <span class="unibox-tab-count" id="unibox-count-email">0</span>
+            </button>
+            <button type="button" class="unibox-tab" data-unibox-tab="calls" role="tab" aria-selected="false">
+              Calls <span class="unibox-tab-count" id="unibox-count-calls">0</span>
+            </button>
+            <button type="button" class="unibox-tab" data-unibox-tab="sms" role="tab" aria-selected="false">
+              SMS <span class="unibox-tab-count" id="unibox-count-sms">0</span>
+            </button>
+            <button type="button" class="unibox-tab" data-unibox-tab="all" role="tab" aria-selected="false">
+              All <span class="unibox-tab-count" id="unibox-count-all">0</span>
+            </button>
+          </nav>
         </div>
-        <div class="actions inbox-head-actions">
-          <button type="button" id="inbox-compose-toggle" class="primary">New email</button>
-          <button type="button" id="inbox-sync-btn" class="secondary">Sync inbox</button>
-          <button type="button" id="inbox-signature-open" class="secondary">Signature &amp; banner</button>
-          <button type="button" id="inbox-settings-toggle" class="secondary">Email settings</button>
+        <div class="unibox-topbar-actions">
+          <button type="button" id="inbox-compose-toggle" class="primary unibox-btn-sm">+ New email</button>
+          <button type="button" id="unibox-open-dialer" class="secondary unibox-btn-sm unibox-call-pill">☎ Call</button>
+          <button type="button" id="inbox-sync-btn" class="secondary unibox-btn-sm">Sync</button>
+          <button type="button" id="inbox-signature-open" class="secondary unibox-btn-sm">Signature</button>
+          <button type="button" id="inbox-settings-toggle" class="secondary unibox-btn-sm">Settings</button>
         </div>
       </header>
 
+      <!-- PrivateEmail Setup Card (auto-hidden once connected) -->
       <section id="mailbox-setup-card" class="panel mailbox-card stack compact" hidden>
         <div class="section-head">
           <div>
@@ -1269,6 +1292,7 @@
         </form>
       </section>
 
+      <!-- Compose New Email Panel -->
       <section id="compose-email-panel" class="panel mailbox-card stack compact" hidden>
         <div class="section-head">
           <div>
@@ -1294,24 +1318,217 @@
         </form>
       </section>
 
-      <div class="inbox-layout">
-        <section id="conversations" class="panel conversations" aria-label="Conversations"></section>
-        <section class="panel thread" aria-label="Selected conversation">
-          <div id="thread-head" class="section-head"><h2>Choose a conversation</h2></div>
-          <div id="messages" class="stack compact"></div>
-          <form id="reply" class="stack compact" hidden>
-            <label id="reply-subject">Subject<input name="subject" maxlength="130"></label>
-            <label>Your reply<textarea name="body" rows="3" maxlength="12000" required></textarea></label>
-            <div class="signature-attach-bar" id="reply-sig-bar">
-              <span>Signature &amp; GD Enhance banner will be added automatically.</span>
-              <button type="button" class="link-btn" data-open-signature>Edit signature &amp; banner</button>
+      <!-- 3-Pane Superneon Unibox Workspace -->
+      <div class="unibox-shell" id="unibox-shell">
+        <!-- Pane 1: Status & AI Filters -->
+        <aside class="unibox-filters" id="unibox-filters" aria-label="Status and inbox filters">
+          <div class="unibox-filter-head">
+            <span>Status</span>
+            <button type="button" id="unibox-ai-classify-all" class="unibox-ai-btn" title="Auto-tag all conversations with Claude AI">✦ AI tag all</button>
+          </div>
+          <div class="unibox-status-list" id="unibox-status-list" role="listbox" aria-label="Lead status filters"></div>
+
+          <div class="unibox-filter-section">
+            <label class="unibox-filter-select">
+              <span>Campaigns</span>
+              <select id="unibox-campaign-filter"><option value="">All campaigns</option></select>
+            </label>
+          </div>
+
+          <div class="unibox-filter-section unibox-ai-card">
+            <div class="unibox-ai-card-head">
+              <span class="unibox-ai-dot" aria-hidden="true"></span>
+              <strong id="unibox-ai-state">Claude AI active</strong>
             </div>
-            <div class="actions"><button type="submit" class="primary">Send reply</button><button type="button" id="suppress" class="secondary">Record opt-out</button></div>
-          </form>
-          <form id="simulate" class="stack compact" hidden>
-            <label>Simulate a customer reply<textarea name="body" rows="2" required maxlength="4000" placeholder="Send me the details"></textarea></label>
-            <button type="submit" class="secondary">Simulate reply</button>
-          </form>
+            <p class="unibox-ai-card-copy">Automatically reads every incoming reply and tags Interested, Meeting booked, OOO, Wrong person, or Not interested.</p>
+          </div>
+
+          <div class="unibox-filter-section unibox-phone-mini">
+            <div class="unibox-ai-card-head">
+              <span class="unibox-phone-dot" id="unibox-phone-dot" aria-hidden="true"></span>
+              <strong id="unibox-phone-mini-label">Phone line</strong>
+            </div>
+            <p class="unibox-ai-card-copy" id="unibox-phone-mini-copy">Set up a business number or call from your device.</p>
+            <button type="button" class="secondary unibox-btn-xs" id="unibox-setup-phone-btn">Manage phone &amp; calls</button>
+          </div>
+        </aside>
+
+        <!-- Pane 2: Thread / Call List -->
+        <section class="unibox-list-pane" aria-label="Conversations list">
+          <div class="unibox-list-head">
+            <strong id="unibox-list-title">Inbox</strong>
+            <div class="unibox-search-wrap">
+              <input type="search" id="unibox-search" placeholder="Search name, email, subject…" aria-label="Search inbox">
+            </div>
+          </div>
+          <div id="conversations" class="unibox-thread-list" aria-label="Conversations"></div>
+          <div id="unibox-calls-list" class="unibox-thread-list" aria-label="Call log" hidden></div>
+        </section>
+
+        <!-- Pane 3: Reading Pane + Integrated Calling Workspace -->
+        <section class="unibox-detail-pane" aria-label="Conversation and calling workspace">
+          <!-- Email / SMS Reading View -->
+          <div id="unibox-thread-view" class="unibox-thread-view">
+            <div id="thread-head" class="unibox-thread-head">
+              <div class="unibox-empty-head"><h2>Choose a conversation</h2><p>Select a thread from the list, or click <strong>+ New email</strong> or <strong>☎ Call</strong>.</p></div>
+            </div>
+
+            <!-- Inline Quick Forward Bar (hidden until Forward clicked) -->
+            <form id="unibox-forward-form" class="unibox-inline-bar" hidden>
+              <input name="to" type="email" maxlength="254" placeholder="Forward to email address…" required>
+              <input name="note" maxlength="500" placeholder="Optional note…">
+              <button type="submit" class="primary unibox-btn-sm">Send forward</button>
+              <button type="button" id="unibox-forward-cancel" class="secondary unibox-btn-sm">Cancel</button>
+            </form>
+
+            <!-- Inline Add/Edit Contact Phone Bar (hidden until Add phone clicked) -->
+            <form id="unibox-phone-edit-form" class="unibox-inline-bar" hidden>
+              <input name="phone" type="tel" maxlength="40" placeholder="Enter phone number (e.g. 918-555-0123)" required>
+              <button type="submit" class="primary unibox-btn-sm">Save &amp; Call</button>
+              <button type="button" id="unibox-phone-edit-cancel" class="secondary unibox-btn-sm">Cancel</button>
+            </form>
+
+            <div id="messages" class="unibox-messages stack compact"></div>
+
+            <!-- Bottom Action Bar (Instantly-style) -->
+            <div id="unibox-action-bar" class="unibox-action-bar" hidden>
+              <button type="button" id="unibox-reply-btn" class="primary">↩ Reply</button>
+              <button type="button" id="unibox-forward-btn" class="secondary">↪ Forward</button>
+              <button type="button" id="unibox-call-contact-btn" class="secondary unibox-call-pill">☎ Call</button>
+              <button type="button" id="suppress" class="secondary unibox-optout-btn">Opt-out</button>
+            </div>
+
+            <form id="reply" class="unibox-reply-box stack compact" hidden>
+              <label id="reply-subject">Subject<input name="subject" maxlength="130"></label>
+              <label>Your reply<textarea name="body" rows="4" maxlength="12000" placeholder="Write your reply…" required></textarea></label>
+              <div class="signature-attach-bar" id="reply-sig-bar">
+                <span>Signature &amp; GD Enhance banner will be added automatically.</span>
+                <button type="button" class="link-btn" data-open-signature>Edit signature &amp; banner</button>
+              </div>
+              <div class="actions">
+                <button type="submit" class="primary">Send reply</button>
+                <button type="button" id="unibox-reply-cancel" class="secondary">Cancel</button>
+              </div>
+            </form>
+
+            <form id="simulate" class="unibox-reply-box stack compact" hidden>
+              <label>Simulate a customer reply<textarea name="body" rows="2" required maxlength="4000" placeholder="Send me the details"></textarea></label>
+              <button type="submit" class="secondary">Simulate reply</button>
+            </form>
+          </div>
+
+          <!-- Integrated Calling & Phone Number Provisioning View -->
+          <div id="unibox-dialer-view" class="unibox-dialer-view" hidden>
+            <div class="unibox-dialer-head">
+              <div>
+                <p class="eyebrow">Direct Calling</p>
+                <h2 id="dialer-title">Call Dialer &amp; Business Phone</h2>
+                <p id="dialer-subtitle" class="hint">Dial any prospect directly from Unibox, log outcomes to your CRM, or buy a local business number.</p>
+              </div>
+              <button type="button" id="dialer-back-btn" class="secondary unibox-btn-sm">← Back to email</button>
+            </div>
+
+            <div class="unibox-dialer-grid">
+              <!-- Card 1: Keypad Dialer & Live Call Logger -->
+              <section class="panel unibox-dialer-card stack compact">
+                <div class="section-head">
+                  <h3>Dialer</h3>
+                  <span id="dialer-mode-badge" class="pill">Device / CRM mode</span>
+                </div>
+                <form id="dialer-form" class="stack compact">
+                  <div class="dialer-target-row">
+                    <label>Phone number<input name="to_number" id="dialer-number" type="tel" maxlength="40" placeholder="+1 (918) 555-0199" required></label>
+                    <label>Contact name (optional)<input name="contact_name" id="dialer-name" maxlength="120" placeholder="Alex Rivera"></label>
+                  </div>
+                  <div class="dialer-keypad" id="dialer-keypad" aria-label="Phone keypad">
+                    <button type="button" data-digit="1">1<span>&nbsp;</span></button>
+                    <button type="button" data-digit="2">2<span>ABC</span></button>
+                    <button type="button" data-digit="3">3<span>DEF</span></button>
+                    <button type="button" data-digit="4">4<span>GHI</span></button>
+                    <button type="button" data-digit="5">5<span>JKL</span></button>
+                    <button type="button" data-digit="6">6<span>MNO</span></button>
+                    <button type="button" data-digit="7">7<span>PQRS</span></button>
+                    <button type="button" data-digit="8">8<span>TUV</span></button>
+                    <button type="button" data-digit="9">9<span>WXYZ</span></button>
+                    <button type="button" data-digit="*">*<span>&nbsp;</span></button>
+                    <button type="button" data-digit="0">0<span>+</span></button>
+                    <button type="button" data-digit="#">#<span>&nbsp;</span></button>
+                  </div>
+                  <div class="dialer-call-actions">
+                    <button type="submit" id="dialer-call-btn" class="unibox-dial-start-btn">☎ Call now</button>
+                    <button type="button" id="dialer-backspace" class="secondary" aria-label="Backspace">⌫</button>
+                    <button type="button" id="dialer-clear" class="secondary">Clear</button>
+                  </div>
+                </form>
+
+                <!-- Active / Post-Call Logger -->
+                <form id="active-call-form" class="active-call-box stack compact" hidden>
+                  <div class="active-call-head">
+                    <div>
+                      <strong id="active-call-target">Calling…</strong>
+                      <small id="active-call-detail"></small>
+                    </div>
+                    <span class="active-call-timer" id="active-call-timer">00:00</span>
+                  </div>
+                  <div class="call-outcome-pills" id="call-outcome-pills">
+                    <button type="button" data-outcome="connected">Connected</button>
+                    <button type="button" data-outcome="booked">Meeting booked</button>
+                    <button type="button" data-outcome="voicemail">Voicemail</button>
+                    <button type="button" data-outcome="no_answer">No answer</button>
+                    <button type="button" data-outcome="callback">Call back later</button>
+                    <button type="button" data-outcome="not_interested">Not interested</button>
+                    <button type="button" data-outcome="wrong_number">Wrong number</button>
+                  </div>
+                  <label>Call notes<textarea name="notes" rows="3" maxlength="4000" placeholder="Key takeaways, next steps, pricing discussed…"></textarea></label>
+                  <div class="actions">
+                    <button type="submit" class="primary">Save call log</button>
+                    <button type="button" id="active-call-dismiss" class="secondary">Done</button>
+                  </div>
+                </form>
+              </section>
+
+              <!-- Card 2: Buy or Connect a Business Phone Number (Twilio Voice) -->
+              <section class="panel unibox-voice-setup stack compact">
+                <div class="section-head">
+                  <div>
+                    <h3>Business Phone Number</h3>
+                    <p class="hint">Connect Twilio once to call with a dedicated GD Enhance number and auto-forward incoming calls to your phone.</p>
+                  </div>
+                  <span id="voice-status-badge" class="pill">Not connected</span>
+                </div>
+
+                <form id="voice-config-form" class="stack compact">
+                  <div class="mailbox-grid">
+                    <label>Twilio Account SID<input name="account_sid" maxlength="60" placeholder="ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"></label>
+                    <label>Twilio Auth Token<input name="auth_token" type="password" autocomplete="off" placeholder="Enter Auth Token"></label>
+                  </div>
+                  <div class="mailbox-grid">
+                    <label>Your phone (rings you to connect calls)<input name="agent_phone" type="tel" maxlength="40" placeholder="+19187798971"></label>
+                    <label>GD Enhance business number<input name="from_number" type="tel" maxlength="40" placeholder="Pick or buy below"></label>
+                  </div>
+                  <label class="check"><input type="checkbox" name="record_calls"> Record calls automatically</label>
+                  <div class="actions">
+                    <button type="submit" id="voice-save-btn" class="primary">Save &amp; Connect Twilio</button>
+                    <button type="button" id="voice-disconnect-btn" class="secondary" hidden>Disconnect</button>
+                  </div>
+                </form>
+
+                <!-- Pick existing OR Search & Buy a new local number -->
+                <div id="voice-numbers-section" class="voice-numbers-box stack compact">
+                  <div class="section-head">
+                    <h4>Buy or pick a phone number</h4>
+                    <button type="button" id="voice-load-owned-btn" class="secondary unibox-btn-xs">Load my Twilio numbers</button>
+                  </div>
+                  <div id="voice-owned-list" class="voice-number-list" hidden></div>
+                  <form id="voice-search-form" class="voice-search-row">
+                    <input name="area_code" maxlength="3" inputmode="numeric" placeholder="Area code (e.g. 918)">
+                    <button type="submit" id="voice-search-btn" class="secondary">Search available numbers</button>
+                  </form>
+                  <div id="voice-search-results" class="voice-number-list"></div>
+                </div>
+              </section>
+            </div>
+          </div>
         </section>
       </div>
     </section>

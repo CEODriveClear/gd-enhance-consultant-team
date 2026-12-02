@@ -8,6 +8,10 @@ CREATE TABLE IF NOT EXISTS contacts (
     consent_source TEXT NOT NULL,
     consent_at TEXT NOT NULL,
     suppressed INTEGER NOT NULL DEFAULT 0,
+    lead_status TEXT NOT NULL DEFAULT 'lead',
+    lead_status_source TEXT NOT NULL DEFAULT '',
+    lead_status_reason TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT '',
     UNIQUE(channel,address)
 );
 CREATE TABLE IF NOT EXISTS campaigns (
@@ -481,3 +485,32 @@ CREATE TABLE IF NOT EXISTS signature_config (
     include_in_campaigns INTEGER NOT NULL DEFAULT 1,
     updated INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS voice_config (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    account_sid TEXT NOT NULL DEFAULT '',
+    auth_token TEXT NOT NULL DEFAULT '',
+    from_number TEXT NOT NULL DEFAULT '',
+    agent_phone TEXT NOT NULL DEFAULT '',
+    record_calls INTEGER NOT NULL DEFAULT 0,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    updated INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS calls (
+    id INTEGER PRIMARY KEY,
+    contact_id INTEGER REFERENCES contacts(id),
+    direction TEXT NOT NULL CHECK (direction IN ('outbound','inbound')),
+    from_number TEXT NOT NULL DEFAULT '',
+    to_number TEXT NOT NULL DEFAULT '',
+    contact_name TEXT NOT NULL DEFAULT '',
+    provider_sid TEXT UNIQUE,
+    mode TEXT NOT NULL DEFAULT 'twilio',
+    status TEXT NOT NULL DEFAULT 'initiated',
+    outcome TEXT NOT NULL DEFAULT '',
+    duration_sec INTEGER NOT NULL DEFAULT 0,
+    notes TEXT NOT NULL DEFAULT '',
+    recording_url TEXT NOT NULL DEFAULT '',
+    created INTEGER NOT NULL,
+    updated INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS calls_recent ON calls(created DESC, id DESC);
+CREATE INDEX IF NOT EXISTS calls_contact ON calls(contact_id, id DESC);

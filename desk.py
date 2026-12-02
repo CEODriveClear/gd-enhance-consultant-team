@@ -149,6 +149,8 @@ class Settings:
         self.twilio_sid = get("TWILIO_ACCOUNT_SID", "")
         self.twilio_token = get("TWILIO_AUTH_TOKEN", "")
         self.twilio_service = get("TWILIO_MESSAGING_SERVICE_SID", "")
+        self.twilio_voice_number = get("TWILIO_VOICE_NUMBER", "").strip()
+        self.agent_phone = get("AGENT_PHONE", "").strip()
         self.postmark_token = get("POSTMARK_SERVER_TOKEN", "")
         self.postmark_secret = get("POSTMARK_WEBHOOK_PASSWORD", "")
         self.smtp_user = get("SMTP_USER", "").strip().lower()
@@ -249,7 +251,9 @@ class Desk:
             prospect_scale.install(db)
         self.scale_installed = True
         from mailbox import MailboxManager
+        from unibox import VoiceManager
         self.mailbox = MailboxManager(self)
+        self.voice = VoiceManager(self)
         if hasattr(self.providers, "attach_mailbox"):
             self.providers.attach_mailbox(self.mailbox)
 
@@ -269,6 +273,10 @@ class Desk:
     def migrate(self):
         with self.db(True) as db:
             for table, columns in {
+                "contacts": {"lead_status": "TEXT NOT NULL DEFAULT 'lead'",
+                             "lead_status_source": "TEXT NOT NULL DEFAULT ''",
+                             "lead_status_reason": "TEXT NOT NULL DEFAULT ''",
+                             "phone": "TEXT NOT NULL DEFAULT ''"},
                 "campaigns": {"offer_json": "TEXT NOT NULL DEFAULT '{}'",
                               "sequence_json": "TEXT NOT NULL DEFAULT '[]'",
                               "starts": "INTEGER NOT NULL DEFAULT 0", "next_batch": "INTEGER",
@@ -1466,12 +1474,19 @@ class Desk:
                    FROM messages""",
             ).fetchone())
             inbox = db.execute(
-                """SELECT c.id,c.name,c.address,c.channel,c.opted_in,c.suppressed,m.subject,m.body,m.created,m.updated,m.status,m.detail,m.kind
+                """SELECT c.id,c.name,c.address,c.channel,c.opted_in,c.suppressed,
+                          c.lead_status,c.lead_status_source,c.lead_status_reason,
+                          COALESCE(NULLIF(c.phone,''),
+                                   (SELECT c2.address FROM prospect_channels pc1
+                                    JOIN prospect_channels pc2 ON pc2.prospect_id=pc1.prospect_id
+                                    JOIN contacts c2 ON c2.id=pc2.contact_id AND c2.channel='sms'
+                                    WHERE pc1.contact_id=c.id LIMIT 1),
+                                   CASE WHEN c.channel='sms' THEN c.address ELSE '' END) AS phone,
+                          m.campaign_id,m.subject,m.body,m.created,m.updated,m.status,m.detail,m.kind
                    FROM (SELECT contact_id,MAX(id) AS id FROM messages
                          WHERE kind='inbound' OR status IN ('accepted','failed','unknown','queued') GROUP BY contact_id) latest
                    JOIN messages m ON m.id=latest.id JOIN contacts c ON c.id=latest.contact_id
-                   ORDER BY EXISTS(SELECT 1 FROM messages WHERE contact_id=c.id AND status='review') DESC,
-                            m.created DESC, m.id DESC LIMIT 100""",
+                   ORDER BY m.created DESC, m.id DESC LIMIT 250""",
             ).fetchall()
             slots = db.execute(
                 """SELECT s.id,s.starts,s.booked,c.name,c.channel,c.id AS contact_id FROM slots s
@@ -1484,6 +1499,8 @@ class Desk:
             "channels": {"sms": not self.s.live or self.s.sms_ready, "email": not self.s.live or self.email_is_ready()},
             "mailbox": self.mailbox.status(),
             "signature": self.mailbox.signature(),
+            "voice": self.voice.status(),
+            "calls": self.voice.list_calls(limit=80),
             "open_tracking": not self.s.live or self.s.track_opens, "click_tracking": self.s.track_clicks,
             "timezone": self.s.timezone.key, "ai_ready": not self.s.live or bool(self.s.openai_key),
             "claude_ready": not self.s.live or bool(self.s.anthropic_key), "payments_ready": self.s.payments_ready,
@@ -1494,14 +1511,111 @@ class Desk:
 
     def thread(self, contact_id):
         with self.db() as db:
-            c = db.execute("SELECT * FROM contacts WHERE id=?", (contact_id,)).fetchone()
+            c = db.execute(
+                """SELECT c.*,
+                          COALESCE(NULLIF(c.phone,''),
+                                   (SELECT c2.address FROM prospect_channels pc1
+                                    JOIN prospect_channels pc2 ON pc2.prospect_id=pc1.prospect_id
+                                    JOIN contacts c2 ON c2.id=pc2.contact_id AND c2.channel='sms'
+                                    WHERE pc1.contact_id=c.id LIMIT 1),
+                                   CASE WHEN c.channel='sms' THEN c.address ELSE '' END) AS resolved_phone
+                   FROM contacts c WHERE c.id=?""",
+                (contact_id,),
+            ).fetchone()
             if c is None:
                 raise Invalid("Contact was not found.")
             values = db.execute(
                 """SELECT id,kind,COALESCE(rendered,body) AS body,body_html,subject,status,detail,delivery,delivery_detail,created,opened
                    FROM messages WHERE contact_id=? ORDER BY id DESC LIMIT 100""", (contact_id,),
             ).fetchall()
-        return {"contact": dict(c), "messages": [dict(row) for row in reversed(values)]}
+        contact_dict = dict(c)
+        contact_dict["phone"] = contact_dict.pop("resolved_phone", "") or contact_dict.get("phone", "")
+        calls = self.voice.list_calls(contact_id=contact_id, limit=50)
+        return {"contact": contact_dict, "messages": [dict(row) for row in reversed(values)], "calls": calls}
+
+    def set_lead_status(self, data):
+        from unibox import LEAD_STATUS_SET, STATUS_TO_STAGE
+        contact_id = number(data, "contact_id")
+        status = field(data, "status", 40).strip().lower()
+        if status not in LEAD_STATUS_SET:
+            raise Invalid("Choose a valid lead status.")
+        reason = field(data, "reason", 140, False) or "Updated manually"
+        with self.db(True) as db:
+            if not db.execute("UPDATE contacts SET lead_status=?, lead_status_source='manual', lead_status_reason=? WHERE id=?",
+                              (status, reason, contact_id)).rowcount:
+                raise Invalid("Contact was not found.")
+            mapped = STATUS_TO_STAGE.get(status)
+            if mapped:
+                db.execute(
+                    """UPDATE prospects SET stage=?
+                       WHERE id IN (SELECT prospect_id FROM prospect_channels WHERE contact_id=?)""",
+                    (mapped, contact_id),
+                )
+        return {"contact_id": contact_id, "lead_status": status, "lead_status_source": "manual", "lead_status_reason": reason}
+
+    def set_contact_phone(self, data):
+        from unibox import normalize_phone
+        contact_id = number(data, "contact_id")
+        raw = field(data, "phone", 40, False)
+        phone = normalize_phone(raw, Invalid) if raw else ""
+        with self.db(True) as db:
+            if not db.execute("UPDATE contacts SET phone=? WHERE id=?", (phone, contact_id)).rowcount:
+                raise Invalid("Contact was not found.")
+        return {"contact_id": contact_id, "phone": phone}
+
+    def forward_email(self, data):
+        to_addr = address_for("email", field(data, "to", 254))
+        contact_id = number(data, "contact_id")
+        note = field(data, "note", 4000, False)
+        request_id = "forward:" + field(data, "request_id", 80)
+        with self.db() as db:
+            contact = db.execute("SELECT name, address FROM contacts WHERE id=?", (contact_id,)).fetchone()
+            msg = db.execute(
+                "SELECT subject, COALESCE(rendered, body) AS body FROM messages WHERE contact_id=? ORDER BY id DESC LIMIT 1",
+                (contact_id,),
+            ).fetchone()
+        if not contact or not msg:
+            raise Invalid("No message available to forward.")
+        orig_subject = msg["subject"] or "Message"
+        fwd_subject = orig_subject if orig_subject.lower().startswith("fwd:") else f"Fwd: {orig_subject}"
+        sender_label = f"{contact['name']} <{contact['address']}>" if contact["name"] else contact["address"]
+        fwd_body = (
+            (note.strip() + "\n\n") if note.strip() else ""
+        ) + f"---------- Forwarded message ----------\nFrom: {sender_label}\nSubject: {orig_subject}\n\n{msg['body']}"
+        return self.compose_email({
+            "to": to_addr,
+            "subject": fwd_subject[:130],
+            "body": fwd_body[:12000],
+            "request_id": request_id,
+        })
+
+    def classify_inbox(self, data=None):
+        from unibox import classify_contact_lead
+        data = data or {}
+        cid = number({"contact_id": 0, **data}, "contact_id", 0)
+        force = data.get("force") is True
+        if cid:
+            res = classify_contact_lead(self, cid, force=True)
+            if not res:
+                raise Invalid("No inbound message found to classify for this conversation.")
+            return res
+        with self.db() as db:
+            rows = db.execute(
+                """SELECT DISTINCT c.id FROM contacts c
+                   JOIN messages m ON m.contact_id=c.id AND m.kind='inbound'
+                   WHERE (? = 1 OR c.lead_status_source != 'manual')
+                   ORDER BY m.id DESC LIMIT 60""",
+                (1 if force else 0,),
+            ).fetchall()
+        results = []
+        for row in rows:
+            try:
+                out = classify_contact_lead(self, row["id"], force=force)
+                if out and not out.get("skipped"):
+                    results.append(out)
+            except Exception:
+                pass
+        return {"classified": len(results), "results": results}
 
     def message_html(self, message_id):
         with self.db() as db:

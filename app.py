@@ -63,6 +63,8 @@ STATIC = {
     "/territory-atlas.json": ("territory-atlas.json", "application/json"),
     "/sample.csv": ("sample.csv", "text/csv; charset=utf-8"),
     "/gd-enhance-banner.jpg": ("gd-enhance-banner.jpg", "image/jpeg"),
+    "/unibox.css": ("unibox.css", "text/css; charset=utf-8"),
+    "/unibox.js": ("unibox.js", "text/javascript; charset=utf-8"),
 }
 UPLOAD_LIMIT = 250 * 1024 * 1024
 LINK = re.compile(r"/(book|pay)/([a-zA-Z0-9_-]{32})")
@@ -415,6 +417,16 @@ class Handler(BaseHTTPRequestHandler):
                         self.output(200, self.server.leads.report(run_id))
                 elif path == "/api/inbox/status":
                     self.output(200, self.desk.mailbox.status())
+                elif path == "/api/voice/status":
+                    self.output(200, self.desk.voice.status())
+                elif path == "/api/voice/numbers":
+                    self.output(200, {"numbers": self.desk.voice.list_owned_numbers(Invalid)})
+                elif path == "/api/calls":
+                    q = parse_qs(urlsplit(self.path).query, max_num_fields=5)
+                    cid_raw = q.get("contact_id", [""])[0]
+                    cid = int(cid_raw) if re.fullmatch(r"[0-9]{1,12}", cid_raw) else None
+                    self.output(200, {"calls": self.desk.voice.list_calls(contact_id=cid, limit=100),
+                                      "voice": self.desk.voice.status()})
                 elif path == "/api/signature":
                     self.output(200, self.desk.mailbox.signature())
                 elif path == "/api/signature/banner":
@@ -627,6 +639,28 @@ class Handler(BaseHTTPRequestHandler):
             result = desk.mailbox.test_connection()
         elif path == "/api/inbox/sync":
             result = desk.mailbox.sync_inbox(limit=50, refresh_html=True)
+        elif path == "/api/inbox/status":
+            result = desk.set_lead_status(data)
+        elif path == "/api/inbox/contact-phone":
+            result = desk.set_contact_phone(data)
+        elif path == "/api/inbox/forward":
+            result = desk.forward_email(data)
+        elif path == "/api/inbox/classify":
+            result = desk.classify_inbox({**data, "force": True})
+        elif path == "/api/inbox/classify-all":
+            result = desk.classify_inbox({"force": data.get("force") is True})
+        elif path == "/api/voice/config":
+            result = desk.voice.save_config(data, field, Invalid)
+        elif path == "/api/voice/disconnect":
+            result = desk.voice.disconnect()
+        elif path == "/api/voice/numbers/search":
+            result = desk.voice.search_available_numbers(data, Invalid)
+        elif path == "/api/voice/numbers/buy":
+            result = desk.voice.buy_number(data, Invalid)
+        elif path == "/api/calls/start":
+            result = desk.voice.start_call(data, field, number, Invalid)
+        elif path == "/api/calls/update":
+            result = desk.voice.update_call(data, field, number, Invalid)
         elif path == "/api/signature":
             result = desk.mailbox.save_signature(data, field, Invalid)
         elif path == "/api/suppress":
@@ -798,6 +832,22 @@ class Handler(BaseHTTPRequestHandler):
                 desk.receive("sms", address_for("sms", field(values, "From", 40)), values.get("Body", "")[:4000],
                              "sms:" + field(values, "MessageSid", 80), values.get("OptOutType", ""))
             self.output(200, "<Response/>", "application/xml")
+        elif path in ("/webhooks/twilio/voice", "/webhooks/twilio/voice-status") and desk.voice.twilio_connected:
+            form = self.read_body("application/x-www-form-urlencoded", 65_536).decode()
+            data = parse_qs(form, keep_blank_values=True, max_num_fields=400)
+            creds = desk.voice._creds()
+            signature = twilio_signature(s.base_url + self.path, data, creds["auth_token"])
+            if not match_secret(self.headers.get("X-Twilio-Signature", ""), signature):
+                raise Rejected(403, "Twilio signature did not match.")
+            values = {key: items[0] for key, items in data.items()}
+            if field(values, "AccountSid", 50) != creds["account_sid"]:
+                raise Rejected(403, "Twilio account did not match.")
+            if path.endswith("/voice-status"):
+                desk.voice.handle_voice_status(values)
+                self.output(200, "<Response/>", "application/xml")
+            else:
+                twiml = desk.voice.handle_inbound_voice(values)
+                self.output(200, twiml, "application/xml")
         elif path in ("/webhooks/postmark/inbound", "/webhooks/postmark/events") and s.email_ready:
             self.authorize(basic("postmark", s.postmark_secret))
             data = self.read_json(limit=12_000_000)
@@ -886,18 +936,26 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def worker(desk, stop):
-    recovered, next_send = 0, 0.0
+    from unibox import classify_pending_contacts
+    recovered, next_send, next_ai_tag = 0, 0.0, 0.0
     while not stop.is_set():
         try:
-            if time.monotonic() >= recovered:
+            now_mono = time.monotonic()
+            if now_mono >= recovered:
                 desk.recover_stale()
-                recovered = time.monotonic() + 30
+                recovered = now_mono + 30
             classified = desk.process_inbound()
+            if now_mono >= next_ai_tag:
+                if classify_pending_contacts(desk, limit=3):
+                    classified = True
+                    next_ai_tag = now_mono + 2
+                else:
+                    next_ai_tag = now_mono + 8
             dispatched = False
-            if time.monotonic() >= next_send:
+            if now_mono >= next_send:
                 dispatched = desk.dispatch()
                 if dispatched:
-                    next_send = time.monotonic() + (1.25 if desk.s.live else 0.1)
+                    next_send = now_mono + (1.25 if desk.s.live else 0.1)
             stop.wait(0.1 if classified or dispatched else 0.4)
         except Exception as exc:
             print(f"Worker failed ({type(exc).__name__}); will check queue again.", flush=True)
