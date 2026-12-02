@@ -51,12 +51,14 @@ CREATE TABLE IF NOT EXISTS messages (
     niche_slug TEXT NOT NULL DEFAULT '',
     detail TEXT NOT NULL DEFAULT '',
     email_message_id TEXT NOT NULL DEFAULT '',
-    body_html TEXT NOT NULL DEFAULT ''
+    body_html TEXT NOT NULL DEFAULT '',
+    bulk_run_id INTEGER
 );
 CREATE INDEX IF NOT EXISTS message_queue ON messages(status, due, id);
 CREATE INDEX IF NOT EXISTS message_thread ON messages(contact_id, id DESC);
 CREATE INDEX IF NOT EXISTS message_provider ON messages(provider_id);
 CREATE INDEX IF NOT EXISTS message_campaign ON messages(campaign_id, contact_id, id);
+CREATE INDEX IF NOT EXISTS message_bulk_run ON messages(bulk_run_id, contact_id, id);
 CREATE UNIQUE INDEX IF NOT EXISTS one_automated_reply
     ON messages(replied_to) WHERE kind = 'auto_reply';
 
@@ -142,7 +144,10 @@ CREATE TABLE IF NOT EXISTS prospects (
     name TEXT NOT NULL DEFAULT '',
     company TEXT NOT NULL DEFAULT '',
     stage TEXT CHECK(stage IN ('new','attempted','engaged','qualified','booked','won','lost')),
-    created INTEGER NOT NULL
+    created INTEGER NOT NULL,
+    deal_value_cents INTEGER NOT NULL DEFAULT 0,
+    deal_probability INTEGER NOT NULL DEFAULT 0,
+    expected_close TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS prospect_channels (
     contact_id INTEGER PRIMARY KEY REFERENCES contacts(id),
@@ -385,6 +390,7 @@ CREATE TABLE IF NOT EXISTS bulk_runs (
     from_email TEXT NOT NULL DEFAULT '',
     from_name TEXT NOT NULL DEFAULT '',
     reply_to TEXT NOT NULL DEFAULT '',
+    window_json TEXT NOT NULL DEFAULT '{}',
     starts INTEGER NOT NULL,
     created INTEGER NOT NULL,
     eligible INTEGER NOT NULL,
@@ -519,3 +525,79 @@ CREATE TABLE IF NOT EXISTS calls (
 );
 CREATE INDEX IF NOT EXISTS calls_recent ON calls(created DESC, id DESC);
 CREATE INDEX IF NOT EXISTS calls_contact ON calls(contact_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL DEFAULT 0,
+    username TEXT NOT NULL DEFAULT 'admin',
+    role TEXT NOT NULL DEFAULT 'admin',
+    name TEXT NOT NULL DEFAULT 'Admin',
+    expires INTEGER NOT NULL,
+    created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sessions_expires ON sessions(expires);
+
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY,
+    username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    email TEXT NOT NULL DEFAULT '',
+    name TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL DEFAULT 'rep' CHECK (role IN ('admin','rep')),
+    password_hash TEXT NOT NULL,
+    ct_agent_id TEXT NOT NULL DEFAULT '',
+    signature_json TEXT NOT NULL DEFAULT '{}',
+    active INTEGER NOT NULL DEFAULT 1,
+    created INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS tasks (
+    id INTEGER PRIMARY KEY,
+    prospect_id INTEGER REFERENCES prospects(id) ON DELETE CASCADE,
+    contact_id INTEGER REFERENCES contacts(id) ON DELETE SET NULL,
+    assigned_to TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'followup' CHECK (kind IN ('call','email','meeting','followup')),
+    title TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    due_at INTEGER NOT NULL,
+    completed_at INTEGER,
+    created INTEGER NOT NULL,
+    updated INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS tasks_due ON tasks(completed_at, due_at, id);
+CREATE INDEX IF NOT EXISTS tasks_prospect ON tasks(prospect_id, completed_at, due_at);
+
+CREATE TABLE IF NOT EXISTS mailboxes (
+    id INTEGER PRIMARY KEY,
+    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    from_name TEXT NOT NULL DEFAULT '',
+    smtp_host TEXT NOT NULL DEFAULT 'mail.privateemail.com',
+    smtp_port INTEGER NOT NULL DEFAULT 465,
+    imap_host TEXT NOT NULL DEFAULT 'mail.privateemail.com',
+    imap_port INTEGER NOT NULL DEFAULT 993,
+    username TEXT NOT NULL DEFAULT '',
+    password TEXT NOT NULL DEFAULT '',
+    daily_cap INTEGER NOT NULL DEFAULT 100,
+    warmup_enabled INTEGER NOT NULL DEFAULT 0,
+    warmup_start_date TEXT NOT NULL DEFAULT '',
+    warmup_increment INTEGER NOT NULL DEFAULT 5,
+    sent_today INTEGER NOT NULL DEFAULT 0,
+    sent_day TEXT NOT NULL DEFAULT '',
+    dns_json TEXT NOT NULL DEFAULT '{}',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    is_primary INTEGER NOT NULL DEFAULT 0,
+    last_used INTEGER NOT NULL DEFAULT 0,
+    updated INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS availability_rules (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    days_json TEXT NOT NULL DEFAULT '[0,1,2,3,4]',
+    start_hour INTEGER NOT NULL DEFAULT 9,
+    end_hour INTEGER NOT NULL DEFAULT 17,
+    duration_min INTEGER NOT NULL DEFAULT 30,
+    buffer_min INTEGER NOT NULL DEFAULT 15,
+    days_ahead INTEGER NOT NULL DEFAULT 14,
+    timezone TEXT NOT NULL DEFAULT 'America/Chicago',
+    external_url TEXT NOT NULL DEFAULT '',
+    updated INTEGER NOT NULL DEFAULT 0
+);

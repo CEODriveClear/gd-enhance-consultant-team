@@ -1,5 +1,6 @@
 """Customer lists, campaign queue, inbox and booking state."""
 from contextlib import contextmanager
+import csv
 from datetime import datetime, timedelta, timezone
 
 from geography import backfill_places, local_today, mission_window, region_name
@@ -12,6 +13,7 @@ from pathlib import Path
 import re
 import secrets
 import sqlite3
+import threading
 import time
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -114,11 +116,41 @@ def opt_out(channel, body):
 
 
 def placeholders(template):
-    names = set(re.findall(r"{([^{}]+)}", template))
+    raw_groups = re.findall(r"{([^{}]+)}", template)
+    names = set()
+    for group in raw_groups:
+        if "|" in group:
+            options = [part.strip() for part in group.split("|")]
+            if len(options) < 2 or not any(options):
+                raise Invalid("Spintax groups must have at least two options like {Hi|Hey|Hello}.")
+        else:
+            names.add(group)
     remaining = re.sub(r"{[^{}]+}", "", template)
     if names - TOKEN_FIELDS or "{" in remaining or "}" in remaining:
-        raise Invalid("Use {first_name}, {company}, {business}, {booking_link}, or {payment_link}.")
+        raise Invalid("Use {first_name}, {company}, {business}, {booking_link}, or {payment_link} (or spintax like {Hi|Hey}).")
     return names
+
+
+def resolve_spintax(text, seed_key=""):
+    """Deterministically resolve {option1|option2|...} spintax per recipient without touching merge tokens."""
+    if not text or "|" not in text:
+        return text
+    index = [0]
+
+    def pick(match):
+        group = match.group(1)
+        if "|" not in group:
+            return match.group(0)
+        options = [part.strip() for part in group.split("|") if part.strip()]
+        if not options:
+            return ""
+        idx = index[0]
+        index[0] += 1
+        digest = hashlib.sha256(f"{seed_key}:{idx}:{group}".encode("utf-8")).digest()
+        choice = int.from_bytes(digest[:4], "big") % len(options)
+        return options[choice]
+
+    return re.sub(r"{([^{}]+)}", pick, text)
 
 
 class Settings:
@@ -141,6 +173,10 @@ class Settings:
         self.hours = get("BUSINESS_HOURS", "" if self.live else "Monday through Friday, 9 a.m. to 5 p.m. Central")
         self.admin_password = get("ADMIN_PASSWORD", "")
         self.admin_configured = len(self.admin_password) >= 24
+        self.crm_encryption_key = get("CRM_ENCRYPTION_KEY", "").strip()
+        self.default_sender_name = get("DEFAULT_SENDER_NAME", "Mark Saffa").strip()
+        self.default_sender_title = get("DEFAULT_SENDER_TITLE", "Co-Founder, GD Enhance").strip()
+        self.default_sender_phone = get("DEFAULT_SENDER_PHONE", "918.779.8971").strip()
         self.lead_places_file = get("LEAD_PLACES_FILE", "").strip()
         self.hunter_key = get("HUNTER_API_KEY", "").strip()
         self.leadfinder_provider = get("LEADFINDER_PROVIDER", "mock").strip().lower()
@@ -223,6 +259,10 @@ class Settings:
         elif self.host not in ("127.0.0.1", "localhost"):
             raise Invalid("Demo mode must bind to localhost.")
 
+    @property
+    def secret_key(self):
+        return self.crm_encryption_key or self.admin_password or f"gd-local:{self.db}"
+
 
 def load_settings():
     env = {}
@@ -243,6 +283,9 @@ class Desk:
         self.s = settings
         self.scale_installed = False
         self.providers = providers
+        self._event_lock = threading.Lock()
+        self._event_rev = 1
+        self._event_last = "init"
         settings.db.parent.mkdir(parents=True, exist_ok=True)
         with self.db() as db:
             db.executescript((ROOT / "schema.sql").read_text())
@@ -256,6 +299,43 @@ class Desk:
         self.voice = VoiceManager(self)
         if hasattr(self.providers, "attach_mailbox"):
             self.providers.attach_mailbox(self.mailbox)
+
+    def bump_event(self, kind="update"):
+        with self._event_lock:
+            self._event_rev += 1
+            self._event_last = kind
+            return self._event_rev
+
+    def pulse(self):
+        with self._event_lock:
+            rev = self._event_rev
+            last_event = self._event_last
+        stamp = now()
+        with self.db() as db:
+            unread_replies = db.execute(
+                """SELECT COUNT(DISTINCT contact_id) FROM messages
+                   WHERE kind='inbound' AND status IN ('review','pending_ai','classifying')"""
+            ).fetchone()[0]
+            interested_count = db.execute(
+                "SELECT COUNT(*) FROM contacts WHERE lead_status='interested' AND suppressed=0"
+            ).fetchone()[0]
+            due_tasks = db.execute(
+                "SELECT COUNT(*) FROM tasks WHERE completed_at IS NULL AND due_at<=?",
+                (stamp + 86400,),
+            ).fetchone()[0]
+            overdue_tasks = db.execute(
+                "SELECT COUNT(*) FROM tasks WHERE completed_at IS NULL AND due_at<?",
+                (stamp,),
+            ).fetchone()[0]
+        return {
+            "rev": rev,
+            "last_event": last_event,
+            "unread_replies": unread_replies,
+            "interested_count": interested_count,
+            "due_tasks": due_tasks,
+            "overdue_tasks": overdue_tasks,
+            "ts": stamp,
+        }
 
     def email_is_ready(self):
         return bool(self.s.postmark_ready or self.s.smtp_ready or self.mailbox.ready)
@@ -289,12 +369,17 @@ class Desk:
                              "send_attempted": "INTEGER", "clicked": "INTEGER",
                              "unsubscribe": "INTEGER NOT NULL DEFAULT 0", "niche_slug": "TEXT NOT NULL DEFAULT ''",
                              "email_message_id": "TEXT NOT NULL DEFAULT ''",
-                             "body_html": "TEXT NOT NULL DEFAULT ''"},
+                             "body_html": "TEXT NOT NULL DEFAULT ''",
+                             "bulk_run_id": "INTEGER"},
+                "prospects": {"deal_value_cents": "INTEGER NOT NULL DEFAULT 0",
+                              "deal_probability": "INTEGER NOT NULL DEFAULT 0",
+                              "expected_close": "TEXT NOT NULL DEFAULT ''"},
                 "bulk_runs": {"variant_b": "TEXT NOT NULL DEFAULT '{}'",
                               "sender_domain": "TEXT NOT NULL DEFAULT ''",
                               "from_email": "TEXT NOT NULL DEFAULT ''",
                               "from_name": "TEXT NOT NULL DEFAULT ''",
-                              "reply_to": "TEXT NOT NULL DEFAULT ''"},
+                              "reply_to": "TEXT NOT NULL DEFAULT ''",
+                              "window_json": "TEXT NOT NULL DEFAULT '{}'"},
                 "bulk_members": {"variant": "TEXT NOT NULL DEFAULT 'A'"},
                 "bulk_attempts": {"variant": "TEXT NOT NULL DEFAULT 'A'"},
                 "voice_config": {"provider": "TEXT NOT NULL DEFAULT 'cloudtalk'",
@@ -324,8 +409,22 @@ class Desk:
             for column in ("country", "sub_niche", "headcount", "owner", "outreach_status", "email_verification"):
                 db.execute(f"CREATE INDEX IF NOT EXISTS prospect_profiles_{column} ON prospect_profiles({column},prospect_id)")
             db.execute("CREATE INDEX IF NOT EXISTS message_review_contact ON messages(contact_id) WHERE status='review'")
+            db.execute("CREATE INDEX IF NOT EXISTS message_bulk_run ON messages(bulk_run_id, contact_id, id)")
             if set(segments.DERIVED_FIELDS) - profiles:
                 segments.backfill(db, True)
+            # Auto-migrate legacy single mailbox_config row into multi-inbox mailboxes table if empty.
+            if db.execute("SELECT COUNT(*) FROM mailboxes").fetchone()[0] == 0:
+                legacy = db.execute("SELECT * FROM mailbox_config WHERE id=1").fetchone()
+                if legacy and legacy["email"] and legacy["password"] and legacy["enabled"]:
+                    db.execute(
+                        """INSERT OR IGNORE INTO mailboxes(
+                               email, from_name, smtp_host, smtp_port, imap_host, imap_port,
+                               username, password, daily_cap, enabled, is_primary, updated
+                           ) VALUES (?,?,?,?,?,?,?,?,?,1,1,?)""",
+                        (legacy["email"], legacy["from_name"], legacy["smtp_host"], legacy["smtp_port"],
+                         legacy["imap_host"], legacy["imap_port"], legacy["username"] or legacy["email"],
+                         legacy["password"], legacy["daily_cap"] or 100, legacy["updated"] or now()),
+                    )
             db.execute("""CREATE TABLE IF NOT EXISTS mission_goal (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
                 target_cents INTEGER NOT NULL,
@@ -641,8 +740,8 @@ class Desk:
             return {"campaign_id": existing["id"], "duplicate": True, "next_batch": existing["next_batch"]}
         channel = channel_of(data)
         self.require_sender(channel)
-        if data.get("auto_reply") is True and self.s.live and not self.s.openai_key:
-            raise Invalid("Connect OpenAI or turn off automatic replies.")
+        if data.get("auto_reply") is True and self.s.live and not (self.s.openai_key or self.s.anthropic_key):
+            raise Invalid("Connect Claude or OpenAI, or turn off automatic replies.")
         name = field(data, "name", 100)
         subject, body, sequence, variant = self.campaign_content(data)
         overrides = self.niche_sequences(data)
@@ -823,6 +922,7 @@ class Desk:
                 (contact["id"], campaign, clean_subject, body, status, stamp, stamp, stamp, source, detail,
                  last["variant"] if last else "A", stop, clean_msg_id, clean_html),
             )
+            self.bump_event("inbound")
             return True
 
     def claim(self, queued, working):
@@ -970,10 +1070,11 @@ class Desk:
         if row["kind"] == "manual":
             message, subject = row["body"], row["subject"]
         else:
+            seed = f"{row.get('contact_id', '')}:{row.get('campaign_id', '')}:{row.get('run_id', '')}:{row.get('step', 0)}"
             pattern = (r"{(first_name|full_name|company|business|title|city|state|location|"
                        r"niche|sub_niche|website|headcount|owner|booking_link|payment_link)}")
-            message = re.sub(pattern, replace, row["body"])
-            subject = re.sub(pattern, replace, row["subject"])
+            message = resolve_spintax(re.sub(pattern, replace, row["body"]), seed + ":body")
+            subject = resolve_spintax(re.sub(pattern, replace, row["subject"]), seed + ":subj")
         if row["channel"] == "sms":
             message = f"{self.s.business}: {message}\nReply STOP to unsubscribe."
             if len(message.encode("utf-16-le")) // 2 > 1500:
@@ -1290,6 +1391,13 @@ class Desk:
         stage = field(data, "stage", 20, False)
         if stage and stage not in prospects.STAGES:
             raise Invalid("Choose a valid prospect stage.")
+        stage_to_status = {
+            "engaged": "interested",
+            "booked": "meeting_booked",
+            "qualified": "meeting_completed",
+            "won": "won",
+            "lost": "not_interested",
+        }
         with self.db(True) as db:
             previous = db.execute("SELECT stage FROM prospects WHERE id=?", (prospect_id,)).fetchone()
             if previous is None:
@@ -1300,7 +1408,499 @@ class Desk:
                     "INSERT INTO prospect_events(prospect_id,kind,value,created) VALUES (?,'stage',?,?)",
                     (prospect_id, stage or "auto", now()),
                 )
+                mapped_status = stage_to_status.get(stage)
+                if mapped_status:
+                    db.execute(
+                        """UPDATE contacts SET lead_status=?, lead_status_source='manual',
+                                               lead_status_reason='Synced from pipeline stage'
+                           WHERE id IN (SELECT contact_id FROM prospect_channels WHERE prospect_id=?)""",
+                        (mapped_status, prospect_id),
+                    )
+        self.bump_event("stage")
         return self.prospect(prospect_id)
+
+    def _clean_deal_fields(self, data, existing=None):
+        existing = existing or {}
+        if "deal_value_cents" in data and data["deal_value_cents"] is not None:
+            deal_cents = number(data, "deal_value_cents", 0, 10_000_000_000)
+        elif "deal_value" in data:
+            raw_val = str(data.get("deal_value") or "").replace("$", "").replace(",", "").strip()
+            if not raw_val:
+                deal_cents = 0
+            else:
+                try:
+                    deal_cents = max(0, min(10_000_000_000, int(round(float(raw_val) * 100))))
+                except ValueError as exc:
+                    raise Invalid("Enter a valid dollar amount for deal value.") from exc
+        else:
+            deal_cents = int(existing.get("deal_value_cents") or 0)
+        if "deal_probability" in data and data["deal_probability"] is not None and str(data["deal_probability"]).strip() != "":
+            try:
+                prob = int(data["deal_probability"])
+            except (TypeError, ValueError) as exc:
+                raise Invalid("Deal probability must be a whole number from 0 to 100.") from exc
+            if not 0 <= prob <= 100:
+                raise Invalid("Deal probability must be between 0 and 100.")
+        else:
+            prob = int(existing.get("deal_probability") or 0)
+        expected_close = field({"expected_close": existing.get("expected_close", ""), **data}, "expected_close", 10, False)
+        if expected_close and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", expected_close):
+            raise Invalid("Expected close date must use YYYY-MM-DD format.")
+        return deal_cents, prob, expected_close
+
+    def create_prospect(self, data):
+        name = field(data, "name", 120, False)
+        company = field(data, "company", 140, False)
+        raw_email = field(data, "email", 254, False)
+        raw_phone = field(data, "phone", 40, False)
+        if not (name or company or raw_email or raw_phone):
+            raise Invalid("Enter at least a name, company, email, or phone number.")
+        email_addr = address_for("email", raw_email) if raw_email else ""
+        phone_addr = address_for("sms", raw_phone) if raw_phone else ""
+        stage = field(data, "stage", 20, False)
+        if stage and stage not in prospects.STAGES:
+            raise Invalid("Choose a valid pipeline stage.")
+        deal_cents, prob, expected_close = self._clean_deal_fields(data)
+        list_id = number({"list_id": 0, **data}, "list_id", 0)
+        opted_in = 1 if data.get("opted_in") is True else 0
+        consent_source = field(data, "consent_source", 240, False) if opted_in else ""
+        consent_at = datetime.now(timezone.utc).isoformat() if opted_in else ""
+        if opted_in and not consent_source:
+            consent_source = "Manual CRM entry"
+        profile_vals = {
+            "niche": field(data, "niche", 120, False),
+            "city": field(data, "city", 100, False),
+            "region": field(data, "region", 40, False),
+            "country": field(data, "country", 40, False),
+            "location": field(data, "location", 160, False),
+            "title": field(data, "title", 120, False),
+            "website": field(data, "website", 240, False),
+            "linkedin": field(data, "linkedin", 240, False),
+            "owner": field(data, "owner", 100, False),
+            "notes": field(data, "notes", 2000, False),
+            "source": field(data, "source", 120, False) or "Manual",
+            "headcount": field(data, "headcount", 60, False),
+            "outreach_status": field(data, "outreach_status", 60, False),
+            "email_verification": field(data, "email_verification", 60, False),
+            "sub_niche": field(data, "sub_niche", 120, False),
+        }
+        import geography as _geo
+        if profile_vals["region"] and not re.fullmatch(r"(US|CA)-[A-Z]{2}", profile_vals["region"]):
+            profile_vals["region"] = _geo._match_region(profile_vals["region"]) or ""
+        if profile_vals["region"] and not profile_vals["country"]:
+            profile_vals["country"] = profile_vals["region"].split("-", 1)[0]
+        if not profile_vals["location"]:
+            profile_vals["location"] = ", ".join(p for p in (profile_vals["city"], _geo.region_name(profile_vals["region"]) or profile_vals["region"]) if p)
+        profile_vals["niche_slug"] = segments.niche_slug(profile_vals["niche"])
+        stamp = now()
+        with self.db(True) as db:
+            pid = db.execute(
+                """INSERT INTO prospects(name, company, stage, created, deal_value_cents, deal_probability, expected_close)
+                   VALUES (?,?,?,?,?,?,?)""",
+                (name, company, stage or None, stamp, deal_cents, prob, expected_close),
+            ).lastrowid
+            cols = list(profile_vals.keys())
+            db.execute(
+                f"INSERT INTO prospect_profiles(prospect_id,{','.join(cols)}) VALUES (?,{','.join('?' for _ in cols)})",
+                (pid, *(profile_vals[c] for c in cols)),
+            )
+            created_contacts = []
+            for ch, addr in (("email", email_addr), ("sms", phone_addr)):
+                if not addr:
+                    continue
+                existing_c = db.execute("SELECT id FROM contacts WHERE channel=? AND address=?", (ch, addr)).fetchone()
+                if existing_c:
+                    cid = existing_c["id"]
+                    if name:
+                        db.execute("UPDATE contacts SET name=CASE WHEN name='' THEN ? ELSE name END WHERE id=?", (name, cid))
+                    if ch == "email" and phone_addr:
+                        db.execute("UPDATE contacts SET phone=CASE WHEN phone='' THEN ? ELSE phone END WHERE id=?", (phone_addr, cid))
+                else:
+                    cid = db.execute(
+                        """INSERT INTO contacts(channel, address, name, opted_in, consent_source, consent_at, phone)
+                           VALUES (?,?,?,?,?,?,?)""",
+                        (ch, addr, name or company, opted_in, consent_source, consent_at, phone_addr if ch == "email" else ""),
+                    ).lastrowid
+                db.execute("INSERT OR IGNORE INTO prospect_channels(contact_id, prospect_id) VALUES (?,?)", (cid, pid))
+                created_contacts.append(cid)
+            if list_id:
+                if db.execute("SELECT 1 FROM lists WHERE id=?", (list_id,)).fetchone():
+                    db.execute("INSERT OR IGNORE INTO prospect_lists(prospect_id, list_id) VALUES (?,?)", (pid, list_id))
+                    for cid in created_contacts:
+                        db.execute("INSERT OR IGNORE INTO list_members(list_id, contact_id) VALUES (?,?)", (list_id, cid))
+        self.bump_event("prospect")
+        return self.prospect(pid)
+
+    def update_prospect(self, data):
+        pid = number(data, "prospect_id")
+        with self.db(True) as db:
+            current = db.execute("SELECT * FROM prospects WHERE id=?", (pid,)).fetchone()
+            if not current:
+                raise Invalid("This prospect was not found.")
+            prof = db.execute("SELECT * FROM prospect_profiles WHERE prospect_id=?", (pid,)).fetchone()
+            prof_d = dict(prof) if prof else {}
+            name = field({"name": current["name"], **data}, "name", 120, False)
+            company = field({"company": current["company"], **data}, "company", 140, False)
+            stage = field({"stage": current["stage"] or "", **data}, "stage", 20, False)
+            if stage and stage not in prospects.STAGES:
+                raise Invalid("Choose a valid pipeline stage.")
+            deal_cents, prob, expected_close = self._clean_deal_fields(data, dict(current))
+            db.execute(
+                """UPDATE prospects SET name=?, company=?, stage=?, deal_value_cents=?, deal_probability=?, expected_close=?
+                   WHERE id=?""",
+                (name, company, stage or None, deal_cents, prob, expected_close, pid),
+            )
+            if current["stage"] != (stage or None):
+                db.execute(
+                    "INSERT INTO prospect_events(prospect_id,kind,value,created) VALUES (?,'stage',?,?)",
+                    (pid, stage or "auto", now()),
+                )
+            import geography as _geo
+            editable = ("niche", "sub_niche", "city", "region", "country", "location", "title",
+                        "website", "linkedin", "owner", "notes", "source", "headcount",
+                        "outreach_status", "email_verification")
+            updated_prof = {k: field({k: prof_d.get(k, ""), **data}, k, 2000 if k == "notes" else 240, False) for k in editable}
+            if updated_prof["region"] and not re.fullmatch(r"(US|CA)-[A-Z]{2}", updated_prof["region"]):
+                updated_prof["region"] = _geo._match_region(updated_prof["region"]) or ""
+            if updated_prof["region"] and not updated_prof["country"]:
+                updated_prof["country"] = updated_prof["region"].split("-", 1)[0]
+            if updated_prof["city"] or updated_prof["region"]:
+                updated_prof["location"] = ", ".join(p for p in (
+                    updated_prof["city"], _geo.region_name(updated_prof["region"]) or updated_prof["region"]
+                ) if p)
+            updated_prof["niche_slug"] = segments.niche_slug(updated_prof["niche"])
+            cols = list(updated_prof.keys())
+            db.execute(
+                f"""INSERT INTO prospect_profiles(prospect_id,{','.join(cols)})
+                    VALUES (?,{','.join('?' for _ in cols)})
+                    ON CONFLICT(prospect_id) DO UPDATE SET {', '.join(f'{c}=excluded.{c}' for c in cols)}""",
+                (pid, *(updated_prof[c] for c in cols)),
+            )
+            # Optional add/update email or phone channel
+            raw_email = field(data, "email", 254, False) if "email" in data else ""
+            raw_phone = field(data, "phone", 40, False) if "phone" in data else ""
+            if raw_email:
+                email_addr = address_for("email", raw_email)
+                existing_c = db.execute("SELECT id FROM contacts WHERE channel='email' AND address=?", (email_addr,)).fetchone()
+                cid = existing_c["id"] if existing_c else db.execute(
+                    "INSERT INTO contacts(channel,address,name,opted_in,consent_source,consent_at) VALUES ('email',?,?,0,'','')",
+                    (email_addr, name or company),
+                ).lastrowid
+                db.execute("INSERT OR IGNORE INTO prospect_channels(contact_id, prospect_id) VALUES (?,?)", (cid, pid))
+            if raw_phone:
+                phone_addr = address_for("sms", raw_phone)
+                existing_p = db.execute("SELECT id FROM contacts WHERE channel='sms' AND address=?", (phone_addr,)).fetchone()
+                cid = existing_p["id"] if existing_p else db.execute(
+                    "INSERT INTO contacts(channel,address,name,opted_in,consent_source,consent_at) VALUES ('sms',?,?,0,'','')",
+                    (phone_addr, name or company),
+                ).lastrowid
+                db.execute("INSERT OR IGNORE INTO prospect_channels(contact_id, prospect_id) VALUES (?,?)", (cid, pid))
+                db.execute(
+                    """UPDATE contacts SET phone=? WHERE channel='email' AND id IN (
+                           SELECT contact_id FROM prospect_channels WHERE prospect_id=?
+                       )""",
+                    (phone_addr, pid),
+                )
+        self.bump_event("prospect")
+        return self.prospect(pid)
+
+    def delete_prospects(self, ids):
+        clean_ids = sorted({int(x) for x in (ids or []) if isinstance(x, int) and x > 0})[:500]
+        if not clean_ids:
+            raise Invalid("Choose at least one prospect to delete.")
+        placeholders_sql = ",".join("?" for _ in clean_ids)
+        with self.db(True) as db:
+            db.execute(f"DELETE FROM tasks WHERE prospect_id IN ({placeholders_sql})", clean_ids)
+            db.execute(f"DELETE FROM prospect_events WHERE prospect_id IN ({placeholders_sql})", clean_ids)
+            db.execute(f"DELETE FROM prospect_lists WHERE prospect_id IN ({placeholders_sql})", clean_ids)
+            db.execute(f"DELETE FROM prospect_channels WHERE prospect_id IN ({placeholders_sql})", clean_ids)
+            db.execute(f"DELETE FROM prospect_profiles WHERE prospect_id IN ({placeholders_sql})", clean_ids)
+            db.execute(f"DELETE FROM prospect_business_keys WHERE prospect_id IN ({placeholders_sql})", clean_ids)
+            db.execute(f"DELETE FROM leadfinder_owned WHERE prospect_id IN ({placeholders_sql})", clean_ids)
+            deleted = db.execute(f"DELETE FROM prospects WHERE id IN ({placeholders_sql})", clean_ids).rowcount
+        self.bump_event("prospect")
+        return {"deleted": deleted}
+
+    def bulk_prospect_action(self, data):
+        ids = data.get("ids")
+        if not isinstance(ids, list) or not ids:
+            raise Invalid("Select at least one prospect.")
+        clean_ids = sorted({int(x) for x in ids if type(x) is int and x > 0})[:500]
+        if not clean_ids:
+            raise Invalid("Select valid prospects.")
+        action = field(data, "action", 30)
+        if action == "delete":
+            return self.delete_prospects(clean_ids)
+        placeholders_sql = ",".join("?" for _ in clean_ids)
+        stamp = now()
+        with self.db(True) as db:
+            if action == "set_stage":
+                stage = field(data, "stage", 20, False)
+                if stage and stage not in prospects.STAGES:
+                    raise Invalid("Choose a valid pipeline stage.")
+                db.execute(f"UPDATE prospects SET stage=? WHERE id IN ({placeholders_sql})", [stage or None, *clean_ids])
+                db.executemany(
+                    "INSERT INTO prospect_events(prospect_id,kind,value,created) VALUES (?,'stage',?,?)",
+                    [(pid, stage or "auto", stamp) for pid in clean_ids],
+                )
+                return {"updated": len(clean_ids), "action": action}
+            if action == "set_owner":
+                owner = field(data, "owner", 100, False)
+                for pid in clean_ids:
+                    db.execute(
+                        """INSERT INTO prospect_profiles(prospect_id, owner) VALUES (?,?)
+                           ON CONFLICT(prospect_id) DO UPDATE SET owner=excluded.owner""",
+                        (pid, owner),
+                    )
+                return {"updated": len(clean_ids), "action": action}
+            if action == "add_to_list":
+                list_id = number(data, "list_id")
+                if not db.execute("SELECT 1 FROM lists WHERE id=?", (list_id,)).fetchone():
+                    raise Invalid("Choose an existing customer list.")
+                db.executemany(
+                    "INSERT OR IGNORE INTO prospect_lists(prospect_id, list_id) VALUES (?,?)",
+                    [(pid, list_id) for pid in clean_ids],
+                )
+                db.execute(
+                    f"""INSERT OR IGNORE INTO list_members(list_id, contact_id)
+                        SELECT ?, contact_id FROM prospect_channels WHERE prospect_id IN ({placeholders_sql})""",
+                    [list_id, *clean_ids],
+                )
+                return {"updated": len(clean_ids), "action": action}
+        raise Invalid("Choose a valid bulk action.")
+
+    def export_prospects_csv(self, data):
+        criteria = self.prospect_criteria(data or {})
+        out = io.StringIO()
+        writer = csv.writer(out)
+        writer.writerow(["Name", "Company", "Title", "Email", "Phone", "Stage", "Deal Value ($)", "Niche", "City", "State/Province", "Country", "Owner", "Website", "LinkedIn", "Notes"])
+
+        def safe(val):
+            text = str(val or "")
+            return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r", "\n") else text
+
+        with self.db() as db:
+            clauses, params = prospects.criteria_scope(criteria, include_stage=True)
+            where_sql = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+            rows = db.execute(
+                f"""SELECT p.id, p.name, p.company, {prospects.STAGE_SQL} AS stage, p.deal_value_cents,
+                           COALESCE(pp.title,'') AS title, COALESCE(pp.niche,'') AS niche,
+                           COALESCE(pp.city,'') AS city, COALESCE(pp.region,'') AS region,
+                           COALESCE(pp.country,'') AS country, COALESCE(pp.owner,'') AS owner,
+                           COALESCE(pp.website,'') AS website, COALESCE(pp.linkedin,'') AS linkedin,
+                           COALESCE(pp.notes,'') AS notes,
+                           (SELECT c.address FROM prospect_channels pc JOIN contacts c ON c.id=pc.contact_id
+                            WHERE pc.prospect_id=p.id AND c.channel='email' ORDER BY c.suppressed,c.id LIMIT 1) AS email,
+                           COALESCE(
+                               (SELECT c.address FROM prospect_channels pc JOIN contacts c ON c.id=pc.contact_id
+                                WHERE pc.prospect_id=p.id AND c.channel='sms' ORDER BY c.suppressed,c.id LIMIT 1),
+                               (SELECT c.phone FROM prospect_channels pc JOIN contacts c ON c.id=pc.contact_id
+                                WHERE pc.prospect_id=p.id AND c.phone!='' ORDER BY c.id LIMIT 1),
+                               ''
+                           ) AS phone
+                    FROM prospects p LEFT JOIN prospect_profiles pp ON pp.prospect_id=p.id
+                    {where_sql}
+                    ORDER BY p.id LIMIT 25000""",
+                params,
+            ).fetchall()
+        for r in rows:
+            writer.writerow([
+                safe(r["name"]), safe(r["company"]), safe(r["title"]), safe(r["email"]), safe(r["phone"]),
+                safe(prospects.STAGES.get(r["stage"], r["stage"])),
+                f"{(r['deal_value_cents'] or 0) / 100:.2f}",
+                safe(r["niche"]), safe(r["city"]), safe(region_name(r["region"]) or r["region"]),
+                safe(r["country"]), safe(r["owner"]), safe(r["website"]), safe(r["linkedin"]), safe(r["notes"]),
+            ])
+        return out.getvalue()
+
+    def save_discovered_emails(self, data):
+        list_id = number({"list_id": 0, **data}, "list_id", 0)
+        list_name = field(data, "list_name", 80, False)
+        items = data.get("emails")
+        if not isinstance(items, list) or not items:
+            raise Invalid("Select at least one discovered email to save.")
+        if not list_id and not list_name:
+            raise Invalid("Choose an existing list or enter a new list name.")
+        stamp = now()
+        saved = 0
+        with self.db(True) as db:
+            if not list_id:
+                existing = db.execute("SELECT id FROM lists WHERE name=?", (list_name,)).fetchone()
+                list_id = existing["id"] if existing else db.execute("INSERT INTO lists(name) VALUES (?)", (list_name,)).lastrowid
+            elif not db.execute("SELECT 1 FROM lists WHERE id=?", (list_id,)).fetchone():
+                raise Invalid("Selected customer list was not found.")
+            for raw in items[:200]:
+                if isinstance(raw, str):
+                    raw_email, source = raw, "Website Email Finder"
+                elif isinstance(raw, dict):
+                    raw_email = str(raw.get("email") or "")
+                    source = str(raw.get("source") or "Website Email Finder")[:240]
+                else:
+                    continue
+                try:
+                    addr = address_for("email", raw_email)
+                except Invalid:
+                    continue
+                domain = addr.rsplit("@", 1)[-1]
+                existing_c = db.execute("SELECT id FROM contacts WHERE channel='email' AND address=?", (addr,)).fetchone()
+                if existing_c:
+                    cid = existing_c["id"]
+                    link = db.execute("SELECT prospect_id FROM prospect_channels WHERE contact_id=?", (cid,)).fetchone()
+                    pid = link["prospect_id"] if link else None
+                else:
+                    cid = db.execute(
+                        "INSERT INTO contacts(channel,address,name,opted_in,consent_source,consent_at) VALUES ('email',?,?,0,'','')",
+                        (addr, ""),
+                    ).lastrowid
+                    pid = None
+                if not pid:
+                    pid = db.execute(
+                        "INSERT INTO prospects(name,company,created) VALUES (?,?,?)",
+                        ("", domain, stamp),
+                    ).lastrowid
+                    db.execute(
+                        "INSERT OR IGNORE INTO prospect_profiles(prospect_id,website,source) VALUES (?,?,?)",
+                        (pid, "https://" + domain, source),
+                    )
+                    db.execute("INSERT OR IGNORE INTO prospect_channels(contact_id,prospect_id) VALUES (?,?)", (cid, pid))
+                db.execute("INSERT OR IGNORE INTO prospect_lists(prospect_id,list_id) VALUES (?,?)", (pid, list_id))
+                db.execute("INSERT OR IGNORE INTO list_members(list_id,contact_id) VALUES (?,?)", (list_id, cid))
+                saved += 1
+        self.bump_event("prospect")
+        return {"saved": saved, "list_id": list_id}
+
+    # ---- Tasks & Follow-up Reminders ----
+
+    def list_tasks(self, prospect_id=None, include_done=False, limit=100):
+        clauses = []
+        params = []
+        if prospect_id:
+            clauses.append("t.prospect_id=?")
+            params.append(prospect_id)
+        if not include_done:
+            clauses.append("t.completed_at IS NULL")
+        where_sql = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        with self.db() as db:
+            rows = db.execute(
+                f"""SELECT t.*, p.name AS prospect_name, p.company AS prospect_company,
+                           c.address AS contact_address, c.name AS contact_name,
+                           COALESCE(
+                               NULLIF(c.phone,''),
+                               (SELECT c2.address FROM prospect_channels pc2 JOIN contacts c2 ON c2.id=pc2.contact_id
+                                WHERE pc2.prospect_id=t.prospect_id AND c2.channel='sms' LIMIT 1),
+                               ''
+                           ) AS phone
+                    FROM tasks t
+                    LEFT JOIN prospects p ON p.id=t.prospect_id
+                    LEFT JOIN contacts c ON c.id=t.contact_id
+                    {where_sql}
+                    ORDER BY (t.completed_at IS NOT NULL), t.due_at ASC, t.id DESC
+                    LIMIT ?""",
+                (*params, limit),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def create_task(self, data):
+        title = field(data, "title", 180)
+        kind = field({"kind": "followup", **data}, "kind", 20).lower()
+        if kind not in ("call", "email", "meeting", "followup"):
+            raise Invalid("Task kind must be call, email, meeting, or followup.")
+        note = field(data, "note", 1000, False)
+        assigned_to = field(data, "assigned_to", 80, False)
+        prospect_id = number({"prospect_id": 0, **data}, "prospect_id", 0) or None
+        contact_id = number({"contact_id": 0, **data}, "contact_id", 0) or None
+        due_raw = field(data, "due_at", 40, False)
+        if due_raw:
+            due_at = read_date(due_raw)
+        elif "due_days" in data and data["due_days"] is not None:
+            days = number(data, "due_days", 0, 365)
+            due_at = now() + days * 86400
+        else:
+            due_at = now() + 2 * 86400
+        stamp = now()
+        with self.db(True) as db:
+            if contact_id and not prospect_id:
+                link = db.execute("SELECT prospect_id FROM prospect_channels WHERE contact_id=?", (contact_id,)).fetchone()
+                if link:
+                    prospect_id = link["prospect_id"]
+            tid = db.execute(
+                """INSERT INTO tasks(prospect_id, contact_id, assigned_to, kind, title, note, due_at, created, updated)
+                   VALUES (?,?,?,?,?,?,?,?,?)""",
+                (prospect_id, contact_id, assigned_to, kind, title, note, due_at, stamp, stamp),
+            ).lastrowid
+            row = dict(db.execute("SELECT * FROM tasks WHERE id=?", (tid,)).fetchone())
+        self.bump_event("task")
+        return {"task": row}
+
+    def toggle_task(self, data):
+        tid = number(data, "id")
+        done = data.get("done")
+        stamp = now()
+        with self.db(True) as db:
+            row = db.execute("SELECT completed_at FROM tasks WHERE id=?", (tid,)).fetchone()
+            if not row:
+                raise Invalid("Task not found.")
+            new_done = (stamp if done is True else None) if isinstance(done, bool) else (None if row["completed_at"] else stamp)
+            db.execute("UPDATE tasks SET completed_at=?, updated=? WHERE id=?", (new_done, stamp, tid))
+            updated = dict(db.execute("SELECT * FROM tasks WHERE id=?", (tid,)).fetchone())
+        self.bump_event("task")
+        return {"task": updated}
+
+    def delete_task(self, data):
+        tid = number(data, "id")
+        with self.db(True) as db:
+            if not db.execute("DELETE FROM tasks WHERE id=?", (tid,)).rowcount:
+                raise Invalid("Task not found.")
+        self.bump_event("task")
+        return {"ok": True}
+
+    def pipeline_board(self, data=None):
+        criteria = self.prospect_criteria(data or {})
+        with self.db() as db:
+            db.execute("BEGIN")
+            return prospects.board(db, criteria)
+
+    def today_summary(self):
+        stamp = now()
+        day_end = stamp + 86400
+        import users as _users
+        with self.db() as db:
+            tasks = self.list_tasks(include_done=False, limit=30)
+            hot_replies = [dict(r) for r in db.execute(
+                """SELECT c.id, c.name, c.address, c.channel, c.lead_status, c.lead_status_reason,
+                          m.subject, substr(m.body, 1, 180) AS body, m.created
+                   FROM contacts c
+                   JOIN (SELECT contact_id, MAX(id) AS id FROM messages WHERE kind='inbound' GROUP BY contact_id) latest
+                     ON latest.contact_id=c.id
+                   JOIN messages m ON m.id=latest.id
+                   WHERE c.suppressed=0 AND (c.lead_status IN ('interested','meeting_booked') OR m.status='review')
+                   ORDER BY m.created DESC LIMIT 12"""
+            ).fetchall()]
+            upcoming_slots = [dict(r) for r in db.execute(
+                """SELECT s.id, s.starts, s.booked, c.id AS contact_id, c.name, c.address, c.channel
+                   FROM slots s LEFT JOIN contacts c ON c.id=s.contact_id
+                   WHERE s.booked IS NOT NULL AND s.starts>=? AND s.starts<=?
+                   ORDER BY s.starts ASC LIMIT 12""",
+                (stamp - 3600, stamp + 7 * 86400),
+            ).fetchall()]
+            sent_today = db.execute(
+                "SELECT COUNT(*) FROM messages WHERE kind!='inbound' AND status='accepted' AND created>=?",
+                (stamp - 86400,),
+            ).fetchone()[0]
+            board = _users.leaderboard(db)
+            mission = self._mission_payload(db)
+        daily_cap = self.mailbox.total_daily_cap() if hasattr(self.mailbox, "total_daily_cap") else (self.mailbox.status().get("daily_cap") or 100)
+        return {
+            "tasks": tasks,
+            "overdue_count": sum(1 for t in tasks if t["due_at"] < stamp),
+            "due_today_count": sum(1 for t in tasks if t["due_at"] <= day_end),
+            "hot_replies": hot_replies,
+            "upcoming_appointments": upcoming_slots,
+            "sent_today": sent_today,
+            "daily_cap": daily_cap,
+            "leaderboard": board,
+            "mission": mission,
+        }
 
     def prospect_call(self, data):
         prospect_id = number(data, "prospect_id")
@@ -1328,14 +1928,24 @@ class Desk:
         other = sum(row["total"] for row in payments if row["currency"] not in {"usd", ""})
         won = (prospect_scale.total(db, stage="won") if prospect_scale.ready(db) else
                db.execute("SELECT COUNT(*) FROM prospects WHERE stage='won'").fetchone()[0])
+        deal_stats = db.execute(
+            """SELECT COALESCE(SUM(CASE WHEN stage='won' THEN deal_value_cents ELSE 0 END), 0) AS won_deals_cents,
+                      COALESCE(SUM(CASE WHEN COALESCE(stage,'') NOT IN ('won','lost') THEN deal_value_cents ELSE 0 END), 0) AS pipeline_total_cents,
+                      COALESCE(SUM(CASE WHEN COALESCE(stage,'') NOT IN ('won','lost')
+                                        THEN (deal_value_cents * CASE WHEN deal_probability>0 THEN deal_probability ELSE 25 END) / 100
+                                        ELSE 0 END), 0) AS pipeline_weighted_cents,
+                      SUM(CASE WHEN deal_value_cents>0 AND COALESCE(stage,'') NOT IN ('won','lost') THEN 1 ELSE 0 END) AS active_deals_count
+               FROM prospects"""
+        ).fetchone()
+        won_deals_cents = int(deal_stats["won_deals_cents"] or 0)
         today = local_today(self.s.timezone)
         window = mission_window(goal["start_date"], goal["day_count"], today)
         if goal["revenue_mode"] == "manual":
             revenue = goal["manual_cents"] or 0
             source = "manual"
-        elif usd and usd["total"]:
-            revenue = usd["cents"]
-            source = "payments"
+        elif (usd and usd["total"]) or won_deals_cents:
+            revenue = (usd["cents"] if usd else 0) + won_deals_cents
+            source = "payments" if (usd and usd["total"] and not won_deals_cents) else ("deals" if not (usd and usd["total"]) else "payments_and_deals")
         else:
             revenue = 0
             source = "none"
@@ -1358,6 +1968,10 @@ class Desk:
             "payment_count": usd["total"] if usd else 0,
             "other_payment_count": other,
             "won": won,
+            "won_deals_cents": won_deals_cents,
+            "pipeline_total_cents": int(deal_stats["pipeline_total_cents"] or 0),
+            "pipeline_weighted_cents": int(deal_stats["pipeline_weighted_cents"] or 0),
+            "active_deals_count": int(deal_stats["active_deals_count"] or 0),
             "timezone": self.s.timezone.key,
             "today": today.isoformat(),
             "pace_needed_cents": pace_needed,
@@ -1507,8 +2121,10 @@ class Desk:
             "voice": self.voice.status(),
             "calls": self.voice.list_calls(limit=80),
             "open_tracking": not self.s.live or self.s.track_opens, "click_tracking": self.s.track_clicks,
-            "timezone": self.s.timezone.key, "ai_ready": not self.s.live or bool(self.s.openai_key),
+            "timezone": self.s.timezone.key, "ai_ready": not self.s.live or bool(self.s.openai_key or self.s.anthropic_key),
             "claude_ready": not self.s.live or bool(self.s.anthropic_key), "payments_ready": self.s.payments_ready,
+            "mailboxes": self.mailbox.list_mailboxes() if hasattr(self.mailbox, "list_mailboxes") else [],
+            "pulse": self.pulse(),
             "totals": totals, "lists": [dict(x) for x in lists], "campaigns": [dict(x) for x in campaigns],
             "inbox": [dict(x) for x in inbox], "slots": [dict(x) for x in slots],
             "mission": mission,
@@ -1533,10 +2149,19 @@ class Desk:
                 """SELECT id,kind,COALESCE(rendered,body) AS body,body_html,subject,status,detail,delivery,delivery_detail,created,opened
                    FROM messages WHERE contact_id=? ORDER BY id DESC LIMIT 100""", (contact_id,),
             ).fetchall()
+            plink = db.execute("SELECT prospect_id FROM prospect_channels WHERE contact_id=?", (contact_id,)).fetchone()
+            prospect_info = prospects.detail(db, plink["prospect_id"]) if plink else None
         contact_dict = dict(c)
         contact_dict["phone"] = contact_dict.pop("resolved_phone", "") or contact_dict.get("phone", "")
         calls = self.voice.list_calls(contact_id=contact_id, limit=50)
-        return {"contact": contact_dict, "messages": [dict(row) for row in reversed(values)], "calls": calls}
+        tasks = self.list_tasks(prospect_id=prospect_info["id"], include_done=False, limit=10) if prospect_info else []
+        return {
+            "contact": contact_dict,
+            "messages": [dict(row) for row in reversed(values)],
+            "calls": calls,
+            "prospect": prospect_info,
+            "tasks": tasks,
+        }
 
     def set_lead_status(self, data):
         from unibox import LEAD_STATUS_SET, STATUS_TO_STAGE
@@ -1556,6 +2181,7 @@ class Desk:
                        WHERE id IN (SELECT prospect_id FROM prospect_channels WHERE contact_id=?)""",
                     (mapped, contact_id),
                 )
+        self.bump_event("status")
         return {"contact_id": contact_id, "lead_status": status, "lead_status_source": "manual", "lead_status_reason": reason}
 
     def set_contact_phone(self, data):
@@ -1747,6 +2373,19 @@ class Desk:
                 "SELECT id,starts FROM slots WHERE starts>? AND contact_id IS NULL ORDER BY starts LIMIT 100", (now(),),
             ).fetchall()
             return None, slots
+
+    def booking_details(self, token):
+        with self.db() as db:
+            row = db.execute(
+                """SELECT s.starts, c.name, c.address, c.channel
+                   FROM links l
+                   JOIN slots s ON s.contact_id=l.contact_id AND s.campaign_id=l.campaign_id AND s.booked IS NOT NULL
+                   JOIN contacts c ON c.id=l.contact_id
+                   WHERE l.token=? AND l.kind='booking'
+                   ORDER BY s.starts DESC LIMIT 1""",
+                (token,),
+            ).fetchone()
+        return dict(row) if row else None
 
     def payment_link(self, token):
         with self.db() as db:

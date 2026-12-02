@@ -646,15 +646,19 @@ class BulkCampaigns:
                 raise Invalid("The sending cap changed. Review the campaign again.")
             scope, source, args, elig_clauses, elig_args, _ = self._scope_parts(db, data)
             elig_source, e_args = self._eligible_source(db, source, args, elig_clauses, elig_args)
+            window = self.desk.campaign_window(data) if data.get("window") is not None else {}
+            if window and self.s.live:
+                starts = self.desk.outreach_time(starts, window)
             run_id = db.execute(
                 """INSERT INTO bulk_runs(request_id,name,audience,messages,variant_b,sender_domain,
-                                         from_email,from_name,reply_to,starts,created,eligible)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                                         from_email,from_name,reply_to,window_json,starts,created,eligible)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (request_id, name, json.dumps(scope), json.dumps(messages), json.dumps(variant_b),
                  domain["domain"] if domain else self.s.ses_domain,
                  domain["from_email"] if domain else self.s.ses_from,
                  domain["from_name"] if domain else "",
                  domain["reply_to"] if domain else self.s.ses_reply_to,
+                 json.dumps(window) if window else "{}",
                  starts, now(), count),
             ).lastrowid
             db.execute(
@@ -677,9 +681,13 @@ class BulkCampaigns:
     def runs(self):
         with self.desk.db() as db:
             rows = db.execute(
-                """SELECT id,name,status,eligible,finished,accepted,delivered,issues,skipped,starts,
-                          sender_domain,from_email,variant_b
-                   FROM bulk_runs ORDER BY id DESC LIMIT 100""",
+                """SELECT r.id,r.name,r.status,r.eligible,r.finished,r.accepted,r.delivered,r.issues,r.skipped,r.starts,
+                          r.sender_domain,r.from_email,r.variant_b,
+                          (SELECT COUNT(DISTINCT m.contact_id) FROM messages m
+                           JOIN bulk_members bm ON bm.run_id=r.id AND bm.contact_id=m.contact_id
+                           WHERE m.kind='inbound' AND m.status!='ignored' AND m.unsubscribe=0
+                             AND m.created>=r.created) AS replies
+                   FROM bulk_runs r ORDER BY r.id DESC LIMIT 100""",
             ).fetchall()
             lists = db.execute("SELECT id,name FROM lists ORDER BY name").fetchall()
         campaigns = []
@@ -1232,7 +1240,16 @@ class BulkCampaigns:
             run["audience"] = json.loads(run["audience"])
             run["messages"] = json.loads(run["messages"])
             run["variant_b"] = json.loads(run.get("variant_b") or "{}")
+            run["window"] = json.loads(run.get("window_json") or "{}")
             run["batch_count"] = math.ceil(run["eligible"] / BATCH_SIZE)
+            run["replies"] = db.execute(
+                """SELECT COUNT(DISTINCT m.contact_id) FROM messages m
+                   JOIN bulk_members bm ON bm.run_id=? AND bm.contact_id=m.contact_id
+                   WHERE m.kind='inbound' AND m.status!='ignored' AND m.unsubscribe=0
+                     AND m.created>=?""",
+                (run_id, run["created"]),
+            ).fetchone()[0]
+            run["reply_rate"] = round(100 * run["replies"] / run["accepted"], 1) if run["accepted"] else 0.0
             batches = db.execute(
                 """SELECT batch,COUNT(*) AS recipients,SUM(step>0 OR state='done') AS initial_done,SUM(state='done') AS finished
                    FROM bulk_members WHERE run_id=? AND batch>=? AND batch<? GROUP BY batch ORDER BY batch""",
@@ -1259,14 +1276,26 @@ class BulkCampaigns:
                        FROM bulk_attempts WHERE run_id=? AND step=0 GROUP BY variant""",
                     (run_id,),
                 ).fetchall()}
+                v_replies = {r["variant"]: r["replies"] for r in db.execute(
+                    """SELECT bm.variant, COUNT(DISTINCT m.contact_id) AS replies
+                       FROM bulk_members bm
+                       JOIN messages m ON m.contact_id=bm.contact_id AND m.kind='inbound'
+                        AND m.status!='ignored' AND m.unsubscribe=0 AND m.created>=?
+                       WHERE bm.run_id=? GROUP BY bm.variant""",
+                    (run["created"], run_id),
+                ).fetchall()}
                 for code in ("A", "B"):
                     stats = v_attempts.get(code, {})
+                    acc = stats.get("accepted") or 0
+                    rep = v_replies.get(code, 0)
                     variants.append({
                         "variant": code,
                         "subject": run["messages"][0]["subject"] if code == "A" else run["variant_b"].get("subject", run["messages"][0]["subject"]),
                         "recipients": v_members.get(code, 0),
-                        "accepted": stats.get("accepted") or 0,
+                        "accepted": acc,
                         "delivered": stats.get("delivered") or 0,
+                        "replies": rep,
+                        "reply_rate": round(100 * rep / acc, 1) if acc else 0.0,
                         "issues": stats.get("issues") or 0,
                     })
         return {**run, "batches": [dict(batch) for batch in batches], "activity": [dict(item) for item in activity],
@@ -1308,6 +1337,7 @@ class BulkCampaigns:
     def queued(self, db, stamp):
         return db.execute(
             """SELECT r.id AS run_id,r.messages,r.variant_b,r.from_email,r.from_name,r.reply_to,
+                      r.window_json,r.created AS run_created,
                       m.contact_id,m.step,m.tries,m.variant,
                       c.name,c.address,p.name AS prospect_name,p.company,
                       COALESCE(pp.title,'') AS title,COALESCE(pp.city,'') AS city,
@@ -1366,8 +1396,13 @@ class BulkCampaigns:
         followup = outcome == "accepted" and remaining > 1
         if followup:
             delay = messages[step + 1]["hours"] - messages[step]["hours"]
+            next_due = stamp + delay * 3600
+            raw_win = row["window_json"] if "window_json" in row.keys() else "{}"
+            window = json.loads(raw_win or "{}")
+            if window and self.s.live:
+                next_due = self.desk.outreach_time(next_due, window)
             db.execute("""UPDATE bulk_members SET state='queued',step=step+1,due=?,tries=0
-                          WHERE run_id=? AND contact_id=?""", (stamp + delay * 3600, row["run_id"], row["contact_id"]))
+                          WHERE run_id=? AND contact_id=?""", (next_due, row["run_id"], row["contact_id"]))
         else:
             db.execute("UPDATE bulk_members SET state='done' WHERE run_id=? AND contact_id=?",
                        (row["run_id"], row["contact_id"]))
@@ -1379,7 +1414,7 @@ class BulkCampaigns:
 
     def finish(self, db, attempt_id, outcome, detail, provider_id=None):
         row = db.execute(
-            """SELECT a.*,r.messages,m.tries FROM bulk_attempts a JOIN bulk_runs r ON r.id=a.run_id
+            """SELECT a.*,r.messages,r.window_json,m.tries FROM bulk_attempts a JOIN bulk_runs r ON r.id=a.run_id
                JOIN bulk_members m ON m.run_id=a.run_id AND m.contact_id=a.contact_id WHERE a.id=?""",
             (attempt_id,),
         ).fetchone()
@@ -1430,15 +1465,41 @@ class BulkCampaigns:
             return False
         with self.desk.db() as db:
             current = db.execute(
-                f"""SELECT r.status,({PERMISSION}) AS eligible FROM bulk_runs r CROSS JOIN contacts c
+                f"""SELECT r.status,r.window_json,r.created AS run_created,({PERMISSION}) AS eligible
+                    FROM bulk_runs r CROSS JOIN contacts c
                     WHERE r.id=? AND c.id=?""", (row["run_id"], row["contact_id"]),
             ).fetchone()
+            replied = False
+            if row["step"] > 0:
+                first_try = db.execute(
+                    "SELECT MIN(tried) FROM bulk_attempts WHERE run_id=? AND contact_id=? AND step=0",
+                    (row["run_id"], row["contact_id"]),
+                ).fetchone()[0] or current["run_created"]
+                replied = db.execute(
+                    """SELECT 1 FROM messages
+                       WHERE contact_id=? AND kind='inbound' AND status!='ignored'
+                         AND created>=? LIMIT 1""",
+                    (row["contact_id"], first_try),
+                ).fetchone() is not None
         attempt = row["attempt"]
+        if replied:
+            with self.desk.db(True) as db:
+                self.finish(db, attempt, "skipped", "Recipient replied")
+            return True
         if not current["eligible"] or current["status"] != "scheduled":
             outcome = "skipped" if not current["eligible"] else "defer"
             with self.desk.db(True) as db:
                 self.finish(db, attempt, outcome, "Consent unavailable." if outcome == "skipped" else "Campaign inactive.")
             return True
+        window = json.loads(current["window_json"] or "{}")
+        if window and self.s.live:
+            next_open = self.desk.outreach_time(stamp, window)
+            if next_open > stamp:
+                with self.desk.db(True) as db:
+                    db.execute("UPDATE bulk_members SET due=? WHERE run_id=? AND contact_id=?",
+                               (next_open, row["run_id"], row["contact_id"]))
+                    self.finish(db, attempt, "defer", "Outside send window")
+                return True
         copy = json.loads(row["messages"])[row["step"]]
         variant_b = json.loads(row.get("variant_b") or "{}")
         if row["step"] == 0 and row.get("variant") == "B" and variant_b:
@@ -1468,6 +1529,26 @@ class BulkCampaigns:
             provider_id, outcome, detail = None, exc.outcome, str(exc)
         with self.desk.db(True) as db:
             self.finish(db, attempt, outcome, detail, provider_id)
+            if outcome == "accepted":
+                stored_html = html_body
+                if stored_html and "cid:gd-signature-banner" in stored_html:
+                    stored_html = stored_html.replace("cid:gd-signature-banner", self.desk.mailbox.signature()["banner_url"])
+                msg_kind = "initial" if row["step"] == 0 else "followup"
+                db.execute(
+                    """INSERT OR IGNORE INTO messages(
+                           contact_id, campaign_id, bulk_run_id, kind, subject, body, rendered,
+                           body_html, status, due, created, updated, provider_id, source_id,
+                           step, variant, delivery, send_attempted
+                       ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, 'accepted', ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        row["contact_id"], row["run_id"], msg_kind, rendered["subject"], raw_body, body,
+                        stored_html, stamp, stamp, stamp, provider_id, f"bulk-attempt:{attempt}",
+                        row["step"], row.get("variant") or "A",
+                        "delivered" if not self.s.live else "", stamp,
+                    ),
+                )
+        if outcome == "accepted":
+            self.desk.bump_event("bulk_send")
         return True
 
     @staticmethod

@@ -68,6 +68,9 @@ END)
 """
 SUMMARY_COLUMNS = f"""
 p.id, p.name, p.company, p.stage AS override,
+COALESCE(p.deal_value_cents, 0) AS deal_value_cents,
+COALESCE(p.deal_probability, 0) AS deal_probability,
+COALESCE(p.expected_close, '') AS expected_close,
 EXISTS(SELECT 1 FROM prospect_events e WHERE e.prospect_id=p.id AND e.kind='call') AS called,
 {STAGE_SQL} AS stage
 """
@@ -280,10 +283,20 @@ def detail(db, prospect_id):
     record = dict(row)
     add_identity_labels(db, [record])
     methods = db.execute(
-        """SELECT c.id,c.channel,c.address,c.opted_in,c.suppressed
+        """SELECT c.id,c.channel,c.address,c.opted_in,c.suppressed,c.phone
            FROM prospect_channels pc JOIN contacts c ON c.id=pc.contact_id
            WHERE pc.prospect_id=? ORDER BY c.channel,c.id""", (prospect_id,),
-    )
+    ).fetchall()
+    resolved_phone = ""
+    for m in methods:
+        if m["channel"] == "sms" and m["address"]:
+            resolved_phone = m["address"]
+            break
+    if not resolved_phone:
+        for m in methods:
+            if m["phone"]:
+                resolved_phone = m["phone"]
+                break
     lists = db.execute("""
         SELECT l.name FROM prospect_lists pl JOIN lists l ON l.id=pl.list_id WHERE pl.prospect_id=?
         UNION
@@ -311,14 +324,21 @@ def detail(db, prospect_id):
            ORDER BY created DESC,id DESC LIMIT 24""", (prospect_id,) * 3,
     )
     place = dict(profile) if profile else dict.fromkeys(columns, "")
+    tasks = [dict(t) for t in db.execute(
+        """SELECT id, kind, title, note, due_at, completed_at FROM tasks
+           WHERE prospect_id=? ORDER BY (completed_at IS NOT NULL), due_at ASC LIMIT 12""",
+        (prospect_id,),
+    ).fetchall()]
     return {
         **record,
         **place,
+        "phone": resolved_phone,
         "region_name": region_name(place.get("region", "")),
         "last_call": dict(last_call) if last_call else None,
         "channels": [dict(x) for x in methods],
         "lists": [x["name"] for x in lists],
         "activity": [dict(x) for x in activity],
+        "tasks": tasks,
     }
 
 
@@ -721,4 +741,74 @@ def territory_prospects(db, region, list_id, search, niche, call_filter, stage, 
         "total": total,
         "records": page,
         "next": rows[PAGE_SIZE - 1]["id"] if len(rows) > PAGE_SIZE else None,
+    }
+
+
+def board(db, criteria, limit_per_stage=40):
+    """Return Kanban board columns grouped by stage with deal totals and quick-call metadata."""
+    clauses, params = criteria_scope(
+        criteria, include_stage=False,
+        indexed=scale.indexed_search(db),
+        indexed_membership=scale.ready(db),
+    )
+    where_sql = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+    summary_rows = db.execute(
+        f"""SELECT {STAGE_SQL} AS stage,
+                   COUNT(*) AS total,
+                   COALESCE(SUM(p.deal_value_cents), 0) AS value_cents,
+                   COALESCE(SUM((p.deal_value_cents * CASE WHEN p.deal_probability>0 THEN p.deal_probability ELSE 25 END) / 100), 0) AS weighted_cents
+            FROM prospects p LEFT JOIN prospect_profiles pp ON pp.prospect_id=p.id
+            {where_sql}
+            GROUP BY stage""",
+        params,
+    ).fetchall()
+    by_stage = {r["stage"]: dict(r) for r in summary_rows}
+    columns = []
+    for stage_key, stage_label in STAGES.items():
+        st_clauses = [*clauses, f"({STAGE_SQL})=?"]
+        st_where = " WHERE " + " AND ".join(st_clauses)
+        card_rows = [dict(r) for r in db.execute(
+            f"""SELECT p.id, p.name, p.company, p.stage AS override,
+                       COALESCE(p.deal_value_cents,0) AS deal_value_cents,
+                       COALESCE(p.deal_probability,0) AS deal_probability,
+                       COALESCE(p.expected_close,'') AS expected_close,
+                       {CALLED_SQL} AS called,
+                       {STAGE_SQL} AS stage,
+                       COALESCE(pp.niche,'') AS niche,
+                       COALESCE(pp.city,'') AS city,
+                       COALESCE(pp.region,'') AS region,
+                       COALESCE(pp.owner,'') AS owner,
+                       COALESCE(pp.title,'') AS title,
+                       COALESCE(
+                           (SELECT c.address FROM prospect_channels pc JOIN contacts c ON c.id=pc.contact_id
+                            WHERE pc.prospect_id=p.id AND c.channel='sms' ORDER BY c.suppressed,c.id LIMIT 1),
+                           (SELECT c.phone FROM prospect_channels pc JOIN contacts c ON c.id=pc.contact_id
+                            WHERE pc.prospect_id=p.id AND c.phone!='' ORDER BY c.id LIMIT 1),
+                           ''
+                       ) AS phone
+                FROM prospects p LEFT JOIN prospect_profiles pp ON pp.prospect_id=p.id
+                {st_where}
+                ORDER BY p.deal_value_cents DESC, p.id DESC
+                LIMIT ?""",
+            (*params, stage_key, limit_per_stage),
+        ).fetchall()]
+        add_identity_labels(db, card_rows)
+        add_contact_methods(db, card_rows)
+        for card in card_rows:
+            card["region_name"] = region_name(card["region"])
+        info = by_stage.get(stage_key, {"total": 0, "value_cents": 0, "weighted_cents": 0})
+        columns.append({
+            "id": stage_key,
+            "label": stage_label,
+            "total": int(info["total"] or 0),
+            "value_cents": int(info["value_cents"] or 0),
+            "weighted_cents": int(info["weighted_cents"] or 0),
+            "cards": card_rows,
+        })
+    return {
+        "columns": columns,
+        "total": sum(c["total"] for c in columns),
+        "pipeline_cents": sum(c["value_cents"] for c in columns if c["id"] not in ("won", "lost")),
+        "weighted_cents": sum(c["weighted_cents"] for c in columns if c["id"] not in ("won", "lost")),
+        "won_cents": next((c["value_cents"] for c in columns if c["id"] == "won"), 0),
     }

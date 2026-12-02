@@ -19,7 +19,9 @@ from email.parser import BytesParser
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 import uuid
 
+import appointments
 import prospect_scale
+import users
 
 from bulk_campaigns import BulkCampaigns
 from campaigns import Campaigns
@@ -30,16 +32,24 @@ from offers import DEMO_OFFER
 from people_search.service import PeopleSearch
 from people_search.providers import ProviderError
 from providers import Providers, basic, twilio_signature
+from security import SessionStore
+from unibox import call_brief_ai, draft_reply_ai
 
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/favicon.svg": ("favicon.svg", "image/svg+xml"),
     "/favicon.ico": ("favicon.ico", "image/x-icon"),
+    "/tokens.css": ("tokens.css", "text/css; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/upgrades.css": ("upgrades.css", "text/css; charset=utf-8"),
     "/geist.woff2": ("geist.woff2", "font/woff2"),
     "/workspace-icons.woff2": ("workspace-icons.woff2", "font/woff2"),
     "/orbit.js": ("orbit.js", "text/javascript; charset=utf-8"),
     "/desk.js": ("desk.js", "text/javascript; charset=utf-8"),
+    "/kanban.js": ("kanban.js", "text/javascript; charset=utf-8"),
+    "/tasks.js": ("tasks.js", "text/javascript; charset=utf-8"),
+    "/power-dialer.js": ("power-dialer.js", "text/javascript; charset=utf-8"),
+    "/team.js": ("team.js", "text/javascript; charset=utf-8"),
     "/campaigns.js": ("campaigns.js", "text/javascript; charset=utf-8"),
     "/bulk-campaigns.js": ("bulk-campaigns.js", "text/javascript; charset=utf-8"),
     "/campaign-assistant.js": ("campaign-assistant.js", "text/javascript; charset=utf-8"),
@@ -245,13 +255,20 @@ class Handler(BaseHTTPRequestHandler):
         if not token or not match_secret(token, self.cookie(LOGIN_COOKIE)):
             self.login_form(403, "Your sign-in form expired. Enter your password again.")
             return
-        if data.get("username", [""])[0] != "admin" or not match_secret(
-            data.get("password", [""])[0], self.settings.admin_password
-        ):
+        entered_user = data.get("username", [""])[0].strip()
+        entered_pw = data.get("password", [""])[0]
+        authed = None
+        if entered_user == "admin" and match_secret(entered_pw, self.settings.admin_password):
+            authed = {"id": 0, "username": "admin", "role": "admin", "name": "Admin"}
+        else:
+            authed = users.authenticate_user(self.desk, entered_user, entered_pw)
+        if not authed:
             self.login_form(401, "The username or password didn’t match. Try again.")
             return
         self.server.admin_sessions.end(self.cookie(ADMIN_COOKIE))
-        session = self.server.admin_sessions.start()
+        session = self.server.admin_sessions.start(
+            user_id=authed["id"], username=authed["username"], role=authed["role"], name=authed["name"]
+        )
         self.output(303, b"", "text/plain", {
             "Location": "/", "Set-Cookie": secure_cookie(ADMIN_COOKIE, session, SESSION_SECONDS),
         })
@@ -330,6 +347,21 @@ class Handler(BaseHTTPRequestHandler):
             if bulk_link := re.fullmatch(r"/(?:bulk-)?unsubscribe/([1-9][0-9]{0,18}-[0-9a-f]{64})", path):
                 self.bulk_unsubscribe(bulk_link[1], post)
                 return
+            if ics_match := re.fullmatch(r"/book/([a-zA-Z0-9_-]{32})/invite\.ics", path):
+                if post:
+                    raise Rejected(405, "Method not allowed.")
+                details = self.desk.booking_details(ics_match[1])
+                if not details:
+                    raise Rejected(404, "Booking invite not found.")
+                rule = appointments.get_rule(self.desk)
+                ics_text = appointments.build_ics(
+                    self.settings.business, details["starts"], duration_min=rule["duration_min"],
+                    attendee_email=details["address"] if details["channel"] == "email" else "",
+                    attendee_name=details["name"], location=self.settings.location, uid_suffix=ics_match[1][:12],
+                )
+                self.output(200, ics_text, "text/calendar; charset=utf-8",
+                            {"Content-Disposition": 'attachment; filename="appointment.ics"'})
+                return
             match = LINK.fullmatch(path)
             if match:
                 self.public_link(match[1], match[2], post)
@@ -341,8 +373,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.asset(path)
                 return
             session_active = False
+            self.current_user = {"id": 0, "username": "admin", "role": "admin", "name": "Admin"}
             if s.live:
-                session_active = s.admin_configured and self.server.admin_sessions.active(self.cookie(ADMIN_COOKIE))
+                sess_info = self.server.admin_sessions.lookup(self.cookie(ADMIN_COOKIE)) if s.admin_configured else None
+                session_active = sess_info is not None
+                if sess_info:
+                    self.current_user = sess_info
                 if path == "/login":
                     self.login(post, session_active)
                     return
@@ -436,10 +472,27 @@ class Handler(BaseHTTPRequestHandler):
                     if not raw:
                         raise Rejected(404, "Banner image not found.")
                     self.output(200, raw, mime, {"Cache-Control": "private, max-age=300"})
+                elif path == "/api/pulse":
+                    self.output(200, self.desk.pulse())
+                elif path == "/api/today":
+                    self.output(200, self.desk.today_summary())
+                elif path == "/api/tasks":
+                    q = parse_qs(urlsplit(self.path).query, max_num_fields=5)
+                    pid_raw = q.get("prospect_id", [""])[0]
+                    pid = int(pid_raw) if re.fullmatch(r"[0-9]{1,12}", pid_raw) else None
+                    inc_done = q.get("all", [""])[0] in ("1", "true")
+                    self.output(200, {"tasks": self.desk.list_tasks(prospect_id=pid, include_done=inc_done)})
+                elif path == "/api/users":
+                    self.output(200, {"users": users.list_users(self.desk), "current_user": self.current_user})
+                elif path == "/api/mailboxes":
+                    self.output(200, {"mailboxes": self.desk.mailbox.list_mailboxes(), "total_cap": self.desk.mailbox.total_daily_cap()})
+                elif path == "/api/appointments/rules":
+                    self.output(200, appointments.get_rule(self.desk))
                 elif path == "/api/state":
                     self.output(200, {
                         **self.desk.dashboard(), "demo_offer": DEMO_OFFER if not s.live else None,
                         "admin_session": session_active,
+                        "current_user": self.current_user,
                     })
                 elif re.fullmatch(r"/api/prospects/[0-9]{1,16}", path):
                     self.output(200, self.desk.prospect(int(path.rsplit("/", 1)[-1])))
@@ -539,6 +592,59 @@ class Handler(BaseHTTPRequestHandler):
         result = {"ok": True}
         if path == "/api/prospects":
             result = desk.prospect_map(data)
+        elif path == "/api/prospects/create":
+            result = desk.create_prospect(data)
+        elif path == "/api/prospects/update":
+            result = desk.update_prospect(data)
+        elif path == "/api/prospects/delete":
+            result = desk.delete_prospects(data.get("ids") or ([data.get("prospect_id")] if data.get("prospect_id") else []))
+        elif path == "/api/prospects/bulk":
+            result = desk.bulk_prospect_action(data)
+        elif path == "/api/prospects/export":
+            csv_body = desk.export_prospects_csv(data)
+            self.output(200, csv_body, "text/csv; charset=utf-8",
+                        {"Content-Disposition": 'attachment; filename="prospects-export.csv"'})
+            return
+        elif path == "/api/pipeline/board":
+            result = desk.pipeline_board(data)
+        elif path == "/api/tasks/create":
+            result = desk.create_task(data)
+        elif path == "/api/tasks/toggle":
+            result = desk.toggle_task(data)
+        elif path == "/api/tasks/delete":
+            result = desk.delete_task(data)
+        elif path == "/api/discover/save":
+            result = desk.save_discovered_emails(data)
+        elif path == "/api/inbox/draft-reply":
+            cid = number(data, "contact_id")
+            intent = field({"intent": "book", **data}, "intent", 30)
+            instr = field(data, "instruction", 400, False)
+            result = draft_reply_ai(desk, cid, intent=intent, instruction=instr)
+        elif path == "/api/calls/brief":
+            pid = number(data, "prospect_id")
+            result = call_brief_ai(desk, pid)
+        elif path == "/api/users/create":
+            if self.current_user.get("role") != "admin":
+                raise Rejected(403, "Only workspace admins can manage team members.")
+            result = users.create_user(desk, data, field, address_for, Invalid)
+        elif path == "/api/users/update":
+            if self.current_user.get("role") != "admin":
+                raise Rejected(403, "Only workspace admins can manage team members.")
+            result = users.update_user(desk, data, field, number, address_for, Invalid)
+        elif path == "/api/users/delete":
+            if self.current_user.get("role") != "admin":
+                raise Rejected(403, "Only workspace admins can manage team members.")
+            result = users.delete_user(desk, data, number, Invalid)
+        elif path == "/api/mailboxes/save":
+            result = desk.mailbox.save_mailbox(data, address_for, field, number, Invalid)
+        elif path == "/api/mailboxes/delete":
+            result = desk.mailbox.delete_mailbox(data, number, Invalid)
+        elif path == "/api/mailboxes/check-dns":
+            result = desk.mailbox.check_mailbox_dns(data, number, Invalid)
+        elif path == "/api/appointments/rules":
+            result = appointments.save_rule(desk, data, field, number, Invalid)
+        elif path == "/api/appointments/generate":
+            result = appointments.generate_slots(desk, data if data else None, field, number, Invalid)
         elif path == "/api/prospects/views":
             result = desk.save_view(data)
         elif path == "/api/segments":
@@ -782,7 +888,10 @@ class Handler(BaseHTTPRequestHandler):
         def local(stamp):
             return datetime.fromtimestamp(stamp, s.timezone).strftime("%a, %b %d at %I:%M %p %Z")
         if booked:
-            content = f"<p>{local(booked)}</p>"
+            content = (
+                f"<p>{local(booked)}</p>"
+                f'<p><a class="button primary" href="/book/{html.escape(token)}/invite.ics">Add to Calendar (.ics)</a></p>'
+            )
             title = "Appointment confirmed"
         else:
             title = "Choose a time"
@@ -1037,8 +1146,10 @@ def bulk_feedback_worker(bulk, stop):
 def imap_worker(desk, stop):
     while not stop.is_set():
         try:
-            if desk.mailbox.imap_ready:
-                desk.mailbox.sync_inbox(limit=50)
+            if desk.mailbox.imap_ready or any(m["enabled"] for m in desk.mailbox.list_mailboxes()):
+                res = desk.mailbox.sync_all_inboxes(limit=50)
+                if res.get("synced"):
+                    desk.bump_event("imap")
                 stop.wait(desk.s.imap_sync_interval)
             else:
                 stop.wait(5)
@@ -1064,7 +1175,7 @@ def main():
         server.people_search = PeopleSearch(desk)
         server.people_search.jobs.recover()
         server.leads.recover()
-        server.admin_sessions = AdminSessions()
+        server.admin_sessions = SessionStore(desk, SESSION_SECONDS)
         server.discovery_limit = threading.BoundedSemaphore(1)
         server.campaign_ai_limit = threading.BoundedSemaphore(1)
         server.upload_limit = threading.BoundedSemaphore(1)
