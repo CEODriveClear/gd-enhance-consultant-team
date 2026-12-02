@@ -1,10 +1,10 @@
 /* Superneon Lead Finder / People Search Workspace & Dialogs */
 .people-modes { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 .people-modes [aria-current="true"] {
-  border-color: rgba(216, 180, 254, 0.52);
+  border-color: rgba(235, 209, 134, 0.52);
   color: #ffffff;
-  background: linear-gradient(135deg, rgba(124, 58, 237, 0.36), rgba(26, 20, 48, 0.95));
-  box-shadow: 0 0 20px rgba(168, 85, 247, 0.24), inset 0 1px rgba(255, 255, 255, 0.16);
+  background: linear-gradient(135deg, rgba(184, 137, 44, 0.36), rgba(29, 27, 30, 0.95));
+  box-shadow: 0 0 20px rgba(212, 175, 55, 0.24), inset 0 1px rgba(255, 255, 255, 0.16);
 }
 .people-modes #people-credit-button { margin-left: auto; border-color: rgba(253, 230, 138, 0.3); color: #fde68a; }
 
@@ -13,16 +13,16 @@
 .people-filter-panel .section-head h2, .people-results h2 { margin: 0; }
 .people-filter-panel details { border-top: 1px solid rgba(255, 255, 255, 0.075); }
 .people-filter-panel summary {
-  cursor: pointer; font-weight: 600; font-size: .84rem; color: #e6dff9;
+  cursor: pointer; font-weight: 600; font-size: .84rem; color: #e4e4e7;
   padding: .72rem 0; transition: color .16s;
 }
 .people-filter-panel summary:hover { color: #ffffff; }
-.people-filter-panel summary[data-active="true"]::after { content: " •"; color: #e879f9; text-shadow: 0 0 8px rgba(232, 121, 249, 0.7); }
+.people-filter-panel summary[data-active="true"]::after { content: " •"; color: #e5c158; text-shadow: 0 0 8px rgba(229, 193, 88, 0.7); }
 .people-controls-stack { display: grid; gap: .55rem; padding: 0 0 .85rem; }
 .people-controls-stack select[multiple] { min-height: 5.5rem; padding: .4rem; }
 .people-controls-stack label, .people-controls-stack select, .people-controls-stack input { min-width: 0; }
 .people-options { padding: .6rem 0 .8rem; border: 0; margin: .6rem 0; }
-.people-options legend { font-weight: 650; color: #e9d5ff; }
+.people-options legend { font-weight: 650; color: #f5e6b8; }
 .people-options .check { margin: .45rem 0; }
 
 /* Cosmic People Search Landing Hero */
@@ -31,14 +31,14 @@
   min-height: 20rem; display: grid; align-content: center; gap: 6px;
   padding: clamp(1.6rem, 3.8vw, 3.4rem);
   background:
-    radial-gradient(ellipse 62% 76% at 90% 18%, rgba(251, 146, 60, 0.22), transparent 50%),
-    radial-gradient(ellipse 68% 82% at 72% 16%, rgba(168, 85, 247, 0.28), transparent 60%),
-    linear-gradient(155deg, rgba(16, 13, 29, 0.94), rgba(9, 8, 17, 0.96) 66%);
-  border-color: rgba(196, 168, 255, 0.22);
+    radial-gradient(ellipse 62% 76% at 90% 18%, rgba(201, 151, 56, 0.22), transparent 50%),
+    radial-gradient(ellipse 68% 82% at 72% 16%, rgba(212, 175, 55, 0.28), transparent 60%),
+    linear-gradient(155deg, rgba(19, 19, 24, 0.94), rgba(12, 12, 15, 0.96) 66%);
+  border-color: rgba(229, 193, 88, 0.22);
 }
 .people-landing::before {
   content: ""; position: absolute; inset: 0 0 auto 0; height: 2px;
-  background: linear-gradient(90deg, transparent, #a855f7, #e879f9, #fb923c, #fde68a, transparent);
+  background: linear-gradient(90deg, transparent, #d4af37, #e5c158, #d4a644, #fde68a, transparent);
   opacity: 0.75;
 }
 .people-landing:not([hidden]), .people-results:not([hidden]) {
@@ -47,10 +47,10 @@
 .people-landing h2 {
   font-size: clamp(1.85rem, 3.6vw, 2.9rem); font-weight: 670; letter-spacing: -.048em;
   line-height: 1.08; margin-block: .4rem;
-  background: linear-gradient(180deg, #ffffff 22%, #cfc5ea 100%);
+  background: linear-gradient(180deg, #ffffff 22%, #d4d4d8 100%);
   -webkit-background-clip: text; background-clip: text; color: transparent;
 }
-.people-landing p { max-width: 44rem; color: #9a94b4; }
+.people-landing p { max-width: 44rem; color: #9898a3; }
 .people-landing #people-ai-form { margin-top: 1rem; }
 
 .people-results { display: grid; gap: .9rem; }
@@ -62,20 +62,20 @@
 .people-owned {
   display: inline-flex; align-items: center; margin-top: .25rem;
   padding: 2px 8px; border-radius: 999px;
-  background: rgba(13, 38, 36, 0.88); border: 1px solid rgba(94, 234, 212, 0.34);
-  color: #5eead4; font-size: .72rem; font-weight: 620;
+  background: rgba(14, 36, 28, 0.88); border: 1px solid rgba(52, 211, 153, 0.34);
+  color: #34d399; font-size: .72rem; font-weight: 620;
 }
 .people-result-bar {
   display: flex; align-items: center; flex-wrap: wrap; gap: .75rem;
   position: sticky; bottom: .75rem; padding: .8rem 1rem;
-  border: 1px solid rgba(196, 168, 255, 0.34); border-radius: 16px;
-  background: rgba(16, 14, 29, 0.94); backdrop-filter: blur(18px);
+  border: 1px solid rgba(229, 193, 88, 0.34); border-radius: 16px;
+  background: rgba(19, 19, 24, 0.94); backdrop-filter: blur(18px);
   box-shadow: inset 0 1px rgba(255, 255, 255, 0.12), 0 16px 40px rgba(0, 0, 0, 0.56);
 }
 .people-result-bar strong { flex: 1; color: #ffffff; }
 .people-skeleton {
   display: block; height: .65rem; width: 75%; margin: .4rem 0; border-radius: 999px;
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0.06), rgba(196, 168, 255, 0.16), rgba(255, 255, 255, 0.06));
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.06), rgba(229, 193, 88, 0.16), rgba(255, 255, 255, 0.06));
   background-size: 200% 100%;
   animation: snShimmer 1.8s linear infinite;
 }
@@ -90,38 +90,38 @@
 /* People Search Modals */
 .people-convert-dialog {
   width: min(38rem, calc(100% - 1.5rem)); max-height: calc(100dvh - 2rem); overflow: auto;
-  padding: 22px; color: #f8f7ff;
-  background: rgba(12, 11, 21, 0.96); backdrop-filter: blur(22px);
-  border: 1px solid rgba(196, 168, 255, 0.26); border-radius: 24px;
+  padding: 22px; color: #f4f4f5;
+  background: rgba(15, 15, 19, 0.96); backdrop-filter: blur(22px);
+  border: 1px solid rgba(229, 193, 88, 0.26); border-radius: 24px;
   box-shadow: inset 0 1px rgba(255, 255, 255, 0.12), 0 32px 92px rgba(0, 0, 0, 0.72);
 }
-.people-convert-dialog::backdrop { background: rgba(5, 4, 12, 0.72); backdrop-filter: blur(10px); }
+.people-convert-dialog::backdrop { background: rgba(7, 7, 9, 0.72); backdrop-filter: blur(10px); }
 .people-convert-dialog h2 { margin: 0; color: #ffffff; letter-spacing: -.03em; }
 .people-customization { padding-top: .8rem; }
-.people-convert-dialog summary { cursor: pointer; color: #e9d5ff; font-weight: 600; }
+.people-convert-dialog summary { cursor: pointer; color: #f5e6b8; font-weight: 600; }
 .people-import-card { border-top: 1px solid rgba(255, 255, 255, 0.08); padding: .8rem 0; display: grid; gap: .4rem; }
 .people-import-card p { margin: 0; }
-.people-import-card progress { width: 100%; accent-color: #a855f7; }
+.people-import-card progress { width: 100%; accent-color: #d4af37; }
 .people-library-row { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
 .people-library-row > :first-child { flex: 1; text-align: left; overflow-wrap: anywhere; }
 .people-convert-dialog [aria-pressed="true"] {
-  border-color: rgba(216, 180, 254, 0.55); background: rgba(52, 30, 96, 0.85); color: #fff;
+  border-color: rgba(235, 209, 134, 0.55); background: rgba(58, 46, 22, 0.85); color: #fff;
 }
 .people-wide-dialog { width: min(50rem, calc(100% - 1.5rem)); }
 .people-convert-dialog fieldset {
   min-width: 0; border-radius: 14px; padding: .85rem;
-  border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(16, 14, 28, 0.75);
+  border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(19, 19, 24, 0.75);
 }
 .people-waterfall-steps { display: grid; gap: .5rem; padding-left: 1.2rem; }
 .people-waterfall-steps li {
   padding: .6rem .75rem; border: 1px solid rgba(255, 255, 255, 0.09); border-radius: 12px;
-  background: rgba(18, 16, 32, 0.88); cursor: grab;
+  background: rgba(21, 21, 26, 0.88); cursor: grab;
 }
 .people-waterfall-steps li label { display: inline-flex; align-items: center; gap: .4rem; margin-right: .5rem; }
 .people-waterfall-steps li input { width: 1rem; }
 .people-waterfall-steps li button { margin: .25rem .25rem 0 0; }
 .people-enrichment-row { border-top: 1px solid rgba(255, 255, 255, 0.08); padding: .55rem 0; overflow-wrap: anywhere; }
 .people-metrics > div { display: flex; justify-content: space-between; gap: 1rem; border-top: 1px solid rgba(255, 255, 255, 0.08); padding: .55rem 0; }
-.people-metrics dd { margin: 0; font-variant-numeric: tabular-nums; color: #5eead4; font-weight: 620; }
+.people-metrics dd { margin: 0; font-variant-numeric: tabular-nums; color: #34d399; font-weight: 620; }
 .people-signal-list, .people-signal-row { display: grid; gap: .5rem; min-width: 0; }
-.people-signal-row { padding: .65rem; border: 1px solid rgba(255, 255, 255, 0.09); border-radius: 12px; background: rgba(16, 14, 28, 0.8); }
+.people-signal-row { padding: .65rem; border: 1px solid rgba(255, 255, 255, 0.09); border-radius: 12px; background: rgba(19, 19, 24, 0.8); }

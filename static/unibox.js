@@ -634,8 +634,8 @@
         if (!ev) return;
         const nx = ev.clientX / Math.max(1, window.innerWidth);
         const ny = ev.clientY / Math.max(1, window.innerHeight);
-        // Smooth iridescent drift across Superneon spectrum (violet -> magenta -> coral -> cyan -> mint)
-        const hue = Math.round((252 + nx * 135 + ny * 48) % 360);
+        // Subtle brushed-gold drift across warm bronze -> champagne gold -> pale ivory
+        const hue = Math.round(35 + nx * 10 + ny * 5);
         root.style.setProperty("--cursor-hue", String(hue));
         const btn = ev.target && ev.target.closest ? ev.target.closest(BTN_SEL) : null;
         if (btn) {
