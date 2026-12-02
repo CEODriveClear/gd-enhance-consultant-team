@@ -519,12 +519,13 @@
 
   function openDialerFor(phone = "", name = "", cid = 0) {
     dialerContactId = cid || 0;
-    const modal = $("#call-modal");
+    const widget = $("#call-modal");
     const numInput = $("#dialer-number");
     const nameInput = $("#dialer-name");
     const chip = $("#rim-contact-chip");
     const shell = $("#rim-keypad-shell");
-    if (numInput) numInput.value = phone || "";
+    if (numInput && phone) numInput.value = phone;
+    else if (numInput && !activeCallId && phone === "") numInput.value = "";
     if (nameInput) nameInput.value = name || "";
     if (chip) {
       chip.hidden = !name;
@@ -536,29 +537,133 @@
       shell?.classList.remove("is-calling");
     }
     renderVoiceStatus();
-    if (modal && !modal.open) modal.showModal();
+    if (widget) {
+      widget.hidden = false;
+      widget.classList.remove("is-minimized");
+      const minBtn = $("#rim-minimize-modal");
+      if (minBtn) minBtn.textContent = "−";
+    }
     if (numInput && !phone) numInput.focus();
   }
 
   function closeCallModal() {
-    const modal = $("#call-modal");
-    if (modal?.open) modal.close();
+    const widget = $("#call-modal");
+    if (widget) widget.hidden = true;
   }
 
   $("#rim-close-modal")?.addEventListener("click", closeCallModal);
-  $("#call-modal")?.addEventListener("click", e => {
-    if (e.target === $("#call-modal")) closeCallModal();
+
+  $("#rim-minimize-modal")?.addEventListener("click", () => {
+    const widget = $("#call-modal");
+    if (!widget) return;
+    const min = widget.classList.toggle("is-minimized");
+    const minBtn = $("#rim-minimize-modal");
+    if (minBtn) {
+      minBtn.textContent = min ? "+" : "−";
+      minBtn.title = min ? "Expand keypad" : "Minimize";
+    }
   });
 
+  // Smooth Drag-to-Move anywhere on screen (stays open across all CRM tabs!)
+  (() => {
+    const widget = $("#call-modal");
+    const handle = $("#rim-drag-handle");
+    if (!widget || !handle) return;
+    let dragging = false;
+    let startX = 0, startY = 0, origLeft = 0, origTop = 0;
+
+    handle.addEventListener("pointerdown", e => {
+      if (e.target.closest("button")) return;
+      dragging = true;
+      const rect = widget.getBoundingClientRect();
+      origLeft = rect.left;
+      origTop = rect.top;
+      startX = e.clientX;
+      startY = e.clientY;
+      widget.style.left = origLeft + "px";
+      widget.style.top = origTop + "px";
+      widget.style.right = "auto";
+      widget.style.bottom = "auto";
+      widget.classList.add("is-dragging");
+      try { handle.setPointerCapture(e.pointerId); } catch {}
+    });
+
+    handle.addEventListener("pointermove", e => {
+      if (!dragging) return;
+      const maxX = Math.max(12, window.innerWidth - widget.offsetWidth - 12);
+      const maxY = Math.max(12, window.innerHeight - widget.offsetHeight - 12);
+      const nextX = Math.min(maxX, Math.max(12, origLeft + (e.clientX - startX)));
+      const nextY = Math.min(maxY, Math.max(12, origTop + (e.clientY - startY)));
+      widget.style.left = nextX + "px";
+      widget.style.top = nextY + "px";
+    });
+
+    const endDrag = e => {
+      if (!dragging) return;
+      dragging = false;
+      widget.classList.remove("is-dragging");
+      try { handle.releasePointerCapture(e.pointerId); } catch {}
+    };
+    handle.addEventListener("pointerup", endDrag);
+    handle.addEventListener("pointercancel", endDrag);
+
+    window.addEventListener("resize", () => {
+      if (widget.hidden || widget.style.left === "") return;
+      const rect = widget.getBoundingClientRect();
+      const maxX = Math.max(12, window.innerWidth - widget.offsetWidth - 12);
+      const maxY = Math.max(12, window.innerHeight - widget.offsetHeight - 12);
+      widget.style.left = Math.min(maxX, Math.max(12, rect.left)) + "px";
+      widget.style.top = Math.min(maxY, Math.max(12, rect.top)) + "px";
+    });
+  })();
+
+  // Site-Wide 60fps Cursor-Reactive Color Shift & Button Spotlight
+  (() => {
+    if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    let rafId = 0;
+    let lastEvent = null;
+    const root = document.documentElement;
+    const BTN_SEL = "button, a.button, .unibox-tab, .unibox-status-item";
+
+    window.addEventListener("pointermove", e => {
+      lastEvent = e;
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        const ev = lastEvent;
+        if (!ev) return;
+        const nx = ev.clientX / Math.max(1, window.innerWidth);
+        const ny = ev.clientY / Math.max(1, window.innerHeight);
+        // Smooth iridescent drift across Superneon spectrum (violet -> magenta -> coral -> cyan -> mint)
+        const hue = Math.round((252 + nx * 135 + ny * 48) % 360);
+        root.style.setProperty("--cursor-hue", String(hue));
+        const btn = ev.target && ev.target.closest ? ev.target.closest(BTN_SEL) : null;
+        if (btn) {
+          const rect = btn.getBoundingClientRect();
+          btn.style.setProperty("--mx", Math.round(ev.clientX - rect.left) + "px");
+          btn.style.setProperty("--my", Math.round(ev.clientY - rect.top) + "px");
+        }
+      });
+    }, {passive: true});
+  })();
+
   $("#rim-open-settings")?.addEventListener("click", () => {
-    closeCallModal();
     voiceSettingsOpen = true;
+    if (location.hash !== "#inbox") location.hash = "inbox";
     setChannel("calls");
     renderVoiceStatus();
   });
 
   $("#calls-open-keypad-btn")?.addEventListener("click", () => openDialerFor("", "", 0));
   $("#voice-ready-dial-btn")?.addEventListener("click", () => openDialerFor("", "", 0));
+  $("#global-dialer-toggle")?.addEventListener("click", () => {
+    const widget = $("#call-modal");
+    if (widget && !widget.hidden && !widget.classList.contains("is-minimized")) {
+      closeCallModal();
+    } else {
+      openDialerFor("", "", 0);
+    }
+  });
 
   $("#voice-settings-toggle")?.addEventListener("click", () => {
     voiceSettingsOpen = !voiceSettingsOpen;

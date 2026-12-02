@@ -168,7 +168,10 @@
   <div class="workspace-shell">
   <header class="workspace-bar">
     <div class="workspace-path"><span class="icon i-panels-top-left" aria-hidden="true"></span><span>Workspace</span><span class="icon i-chevron-right" aria-hidden="true"></span><strong id="workspace-page">Prospect map</strong></div>
-    <button type="button" class="workspace-search" id="workspace-search" data-private hidden><span class="icon i-search" aria-hidden="true"></span><span>Search or jump</span><kbd aria-hidden="true">/</kbd></button>
+    <div class="workspace-bar-right">
+      <button type="button" class="secondary unibox-btn-sm unibox-call-pill" id="global-dialer-toggle" data-private hidden title="Open floating call keypad">☎ Call</button>
+      <button type="button" class="workspace-search" id="workspace-search" data-private hidden><span class="icon i-search" aria-hidden="true"></span><span>Search or jump</span><kbd aria-hidden="true">/</kbd></button>
+    </div>
   </header>
   <main class="workspace" id="main-content" tabindex="-1">
     <p id="notice" class="notice" role="status" hidden></p>
@@ -1542,77 +1545,81 @@
     </section>
   </main>
   </div>
-  <!-- Floating Animated Rim-Light Keypad Popup -->
-  <dialog id="call-modal" class="rim-modal" aria-label="Call keypad">
+  <!-- Floating Draggable Rim-Light Keypad (stays open while switching CRM tabs) -->
+  <aside id="call-modal" class="rim-floating-dialer" aria-label="Call keypad" hidden>
     <div class="rim-keypad-shell" id="rim-keypad-shell">
       <div class="rim-keypad-surface">
-        <div class="rim-keypad-top">
+        <div class="rim-keypad-top" id="rim-drag-handle" title="Drag to move keypad">
           <div class="rim-keypad-status">
+            <span class="rim-drag-dots" aria-hidden="true">⋮⋮</span>
             <span class="unibox-phone-dot is-ready" aria-hidden="true"></span>
             <span id="dialer-mode-badge">CloudTalk Ready</span>
           </div>
           <div class="rim-keypad-top-actions">
             <button type="button" id="rim-open-settings" class="rim-ghost-icon" title="Phone settings" aria-label="Phone settings">⚙</button>
+            <button type="button" id="rim-minimize-modal" class="rim-ghost-icon" title="Minimize" aria-label="Minimize keypad">−</button>
             <button type="button" id="rim-close-modal" class="rim-ghost-icon" title="Close" aria-label="Close keypad">×</button>
           </div>
         </div>
 
-        <form id="dialer-form" class="rim-dialer-form">
-          <p id="rim-contact-chip" class="rim-contact-chip" hidden></p>
-          <input name="contact_name" id="dialer-name" type="hidden">
-          <div class="rim-number-display">
-            <input name="to_number" id="dialer-number" type="tel" maxlength="40" placeholder="Enter phone number" autocomplete="off" required>
-            <button type="button" id="dialer-backspace" class="rim-back-btn" aria-label="Backspace">⌫</button>
-          </div>
-
-          <div class="rim-keypad-grid" id="dialer-keypad" aria-label="Phone keypad">
-            <button type="button" data-digit="1"><strong>1</strong><span>&nbsp;</span></button>
-            <button type="button" data-digit="2"><strong>2</strong><span>ABC</span></button>
-            <button type="button" data-digit="3"><strong>3</strong><span>DEF</span></button>
-            <button type="button" data-digit="4"><strong>4</strong><span>GHI</span></button>
-            <button type="button" data-digit="5"><strong>5</strong><span>JKL</span></button>
-            <button type="button" data-digit="6"><strong>6</strong><span>MNO</span></button>
-            <button type="button" data-digit="7"><strong>7</strong><span>PQRS</span></button>
-            <button type="button" data-digit="8"><strong>8</strong><span>TUV</span></button>
-            <button type="button" data-digit="9"><strong>9</strong><span>WXYZ</span></button>
-            <button type="button" data-digit="*"><strong>*</strong><span>&nbsp;</span></button>
-            <button type="button" data-digit="0"><strong>0</strong><span>+</span></button>
-            <button type="button" data-digit="#"><strong>#</strong><span>&nbsp;</span></button>
-          </div>
-
-          <div class="rim-call-footer">
-            <button type="button" id="dialer-clear" class="rim-clear-btn">Clear</button>
-            <button type="submit" id="dialer-call-btn" class="rim-call-btn">☎ Call</button>
-          </div>
-        </form>
-
-        <!-- Active / Post-Call State inside the same Rim-Light Card -->
-        <form id="active-call-form" class="rim-active-call stack compact" hidden>
-          <div class="rim-active-head">
-            <div>
-              <strong id="active-call-target">Calling…</strong>
-              <small id="active-call-detail"></small>
+        <div class="rim-keypad-body" id="rim-keypad-body">
+          <form id="dialer-form" class="rim-dialer-form">
+            <p id="rim-contact-chip" class="rim-contact-chip" hidden></p>
+            <input name="contact_name" id="dialer-name" type="hidden">
+            <div class="rim-number-display">
+              <input name="to_number" id="dialer-number" type="tel" maxlength="40" placeholder="Enter phone number" autocomplete="off" required>
+              <button type="button" id="dialer-backspace" class="rim-back-btn" aria-label="Backspace">⌫</button>
             </div>
-            <span class="active-call-timer" id="active-call-timer">00:00</span>
-          </div>
-          <div class="call-outcome-pills" id="call-outcome-pills">
-            <button type="button" data-outcome="connected">Connected</button>
-            <button type="button" data-outcome="booked">Meeting booked</button>
-            <button type="button" data-outcome="voicemail">Voicemail</button>
-            <button type="button" data-outcome="no_answer">No answer</button>
-            <button type="button" data-outcome="callback">Callback</button>
-            <button type="button" data-outcome="not_interested">Not interested</button>
-            <button type="button" data-outcome="wrong_number">Wrong #</button>
-          </div>
-          <textarea name="notes" rows="3" maxlength="4000" placeholder="Quick call notes…"></textarea>
-          <div class="rim-call-footer">
-            <button type="button" id="active-call-dismiss" class="rim-clear-btn">Dismiss</button>
-            <button type="submit" class="rim-call-btn">Save call log</button>
-          </div>
-        </form>
+
+            <div class="rim-keypad-grid" id="dialer-keypad" aria-label="Phone keypad">
+              <button type="button" data-digit="1"><strong>1</strong><span>&nbsp;</span></button>
+              <button type="button" data-digit="2"><strong>2</strong><span>ABC</span></button>
+              <button type="button" data-digit="3"><strong>3</strong><span>DEF</span></button>
+              <button type="button" data-digit="4"><strong>4</strong><span>GHI</span></button>
+              <button type="button" data-digit="5"><strong>5</strong><span>JKL</span></button>
+              <button type="button" data-digit="6"><strong>6</strong><span>MNO</span></button>
+              <button type="button" data-digit="7"><strong>7</strong><span>PQRS</span></button>
+              <button type="button" data-digit="8"><strong>8</strong><span>TUV</span></button>
+              <button type="button" data-digit="9"><strong>9</strong><span>WXYZ</span></button>
+              <button type="button" data-digit="*"><strong>*</strong><span>&nbsp;</span></button>
+              <button type="button" data-digit="0"><strong>0</strong><span>+</span></button>
+              <button type="button" data-digit="#"><strong>#</strong><span>&nbsp;</span></button>
+            </div>
+
+            <div class="rim-call-footer">
+              <button type="button" id="dialer-clear" class="rim-clear-btn">Clear</button>
+              <button type="submit" id="dialer-call-btn" class="rim-call-btn">☎ Call</button>
+            </div>
+          </form>
+
+          <!-- Active / Post-Call State inside the same Rim-Light Card -->
+          <form id="active-call-form" class="rim-active-call stack compact" hidden>
+            <div class="rim-active-head">
+              <div>
+                <strong id="active-call-target">Calling…</strong>
+                <small id="active-call-detail"></small>
+              </div>
+              <span class="active-call-timer" id="active-call-timer">00:00</span>
+            </div>
+            <div class="call-outcome-pills" id="call-outcome-pills">
+              <button type="button" data-outcome="connected">Connected</button>
+              <button type="button" data-outcome="booked">Meeting booked</button>
+              <button type="button" data-outcome="voicemail">Voicemail</button>
+              <button type="button" data-outcome="no_answer">No answer</button>
+              <button type="button" data-outcome="callback">Callback</button>
+              <button type="button" data-outcome="not_interested">Not interested</button>
+              <button type="button" data-outcome="wrong_number">Wrong #</button>
+            </div>
+            <textarea name="notes" rows="3" maxlength="4000" placeholder="Quick call notes…"></textarea>
+            <div class="rim-call-footer">
+              <button type="button" id="active-call-dismiss" class="rim-clear-btn">Dismiss</button>
+              <button type="submit" class="rim-call-btn">Save call log</button>
+            </div>
+          </form>
+        </div>
       </div>
     </div>
-  </dialog>
+  </aside>
   <dialog class="campaign-dialog signature-dialog" id="signature-dialog" aria-labelledby="signature-dialog-title">
     <div class="campaign-dialog-head">
       <div>

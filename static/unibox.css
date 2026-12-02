@@ -935,6 +935,12 @@ body.rail-expanded #rail-expand-toggle .icon {
   }
 }
 
+.workspace-bar-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .voice-ready-banner {
   display: flex;
   flex-wrap: wrap;
@@ -964,26 +970,51 @@ body.rail-expanded #rail-expand-toggle .icon {
   max-width: 480px;
 }
 
-/* Rim-Light Dialog Backdrop & Container */
-dialog.rim-modal {
-  margin: auto;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  overflow: visible;
-  max-width: min(92vw, 376px);
-  width: 100%;
-  box-shadow: none;
+/* Floating Draggable Dialer Widget (non-blocking across all CRM tabs) */
+@keyframes rimFloatIn {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
-dialog.rim-modal::backdrop {
-  background: rgba(5, 4, 12, 0.72);
-  backdrop-filter: blur(12px);
+
+.rim-floating-dialer {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  width: min(92vw, 344px);
+  z-index: 80;
+  animation: rimFloatIn .22s cubic-bezier(.22, 1, .36, 1) both;
+}
+.rim-floating-dialer[hidden] {
+  display: none !important;
+}
+.rim-floating-dialer.is-dragging {
+  user-select: none;
+  transition: none !important;
+}
+.rim-floating-dialer.is-minimized {
+  width: auto;
+  min-width: 240px;
+}
+.rim-floating-dialer.is-minimized .rim-keypad-body {
+  display: none;
+}
+.rim-floating-dialer.is-minimized .rim-keypad-surface {
+  padding: 10px 14px;
+}
+.rim-floating-dialer.is-minimized .rim-keypad-top {
+  margin-bottom: 0;
 }
 
 .rim-keypad-shell {
   position: relative;
-  border-radius: 26px;
-  padding: 2px;
+  border-radius: 24px;
+  padding: 1.5px;
   isolation: isolate;
 }
 .rim-keypad-shell::before,
@@ -991,48 +1022,69 @@ dialog.rim-modal::backdrop {
   content: "";
   position: absolute;
   inset: 0;
-  border-radius: 26px;
+  border-radius: 24px;
   background: conic-gradient(
     from var(--rim-angle),
-    #a855f7 0deg,
-    #e879f9 65deg,
-    #fb923c 130deg,
-    #34d399 205deg,
-    #38bdf8 280deg,
-    #a855f7 360deg
+    hsla(var(--cursor-hue, 272), 82%, 66%, 0.58) 0deg,
+    rgba(255, 255, 255, 0.14) 55deg,
+    hsla(calc(var(--cursor-hue, 272) + 55), 80%, 66%, 0.44) 125deg,
+    rgba(255, 255, 255, 0.08) 195deg,
+    hsla(calc(var(--cursor-hue, 272) + 120), 78%, 62%, 0.48) 275deg,
+    hsla(var(--cursor-hue, 272), 82%, 66%, 0.58) 360deg
   );
-  animation: rimSpin 4.6s linear infinite;
+  animation: rimSpin 7.5s linear infinite;
+  transition: opacity .25s ease;
   z-index: -1;
 }
 .rim-keypad-shell::after {
-  inset: -6px;
-  border-radius: 30px;
-  filter: blur(22px);
-  opacity: 0.52;
+  inset: -4px;
+  border-radius: 28px;
+  filter: blur(16px);
+  opacity: 0.22;
   z-index: -2;
+}
+.rim-keypad-shell:hover::after {
+  opacity: 0.36;
 }
 .rim-keypad-shell.is-calling::before,
 .rim-keypad-shell.is-calling::after {
   background: conic-gradient(
     from var(--rim-angle),
-    #34d399 0deg,
-    #2dd4bf 110deg,
-    #a855f7 220deg,
-    #34d399 360deg
+    rgba(52, 211, 153, 0.72) 0deg,
+    rgba(45, 212, 191, 0.35) 110deg,
+    hsla(var(--cursor-hue, 272), 82%, 66%, 0.52) 220deg,
+    rgba(52, 211, 153, 0.72) 360deg
   );
-  animation-duration: 2.2s;
+  animation-duration: 3.6s;
 }
 .rim-keypad-shell.is-calling::after {
-  opacity: 0.75;
+  opacity: 0.42;
 }
 
 .rim-keypad-surface {
-  border-radius: 24px;
-  padding: 18px 20px 20px;
+  border-radius: 22.5px;
+  padding: 15px 17px 17px;
   background:
-    radial-gradient(ellipse 90% 55% at 50% 0%, rgba(168, 85, 247, 0.14), transparent 65%),
-    linear-gradient(180deg, rgba(16, 14, 29, 0.98), rgba(8, 7, 16, 0.99));
-  box-shadow: inset 0 1px rgba(255, 255, 255, 0.12), 0 24px 64px rgba(0, 0, 0, 0.65);
+    radial-gradient(ellipse 85% 50% at 50% 0%, hsla(var(--cursor-hue, 272), 75%, 60%, 0.11), transparent 68%),
+    linear-gradient(180deg, rgba(16, 14, 29, 0.96), rgba(8, 7, 16, 0.98));
+  backdrop-filter: blur(22px);
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.1), 0 22px 54px rgba(0, 0, 0, 0.62);
+  color: #f8f7ff;
+}
+#rim-drag-handle {
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+.rim-floating-dialer.is-dragging #rim-drag-handle {
+  cursor: grabbing;
+}
+.rim-drag-dots {
+  color: #6f6890;
+  font-size: 0.85rem;
+  letter-spacing: -2px;
+  margin-right: 2px;
+}
   color: #f8f7ff;
 }
 
@@ -1235,6 +1287,109 @@ dialog.rim-modal::backdrop {
   font-size: 0.74rem;
   color: #a7f3d0;
   margin-top: 2px;
+}
+
+/* ==========================================================================
+   5. Site-Wide Cursor-Reactive Color-Shifting Button Animations
+   ========================================================================== */
+:root {
+  --cursor-hue: 272;
+}
+
+button,
+a.button,
+.sidebar nav a,
+.unibox-tab,
+.unibox-status-item,
+.rim-keypad-grid button {
+  position: relative;
+  transition:
+    transform .16s cubic-bezier(.22, 1, .36, 1),
+    border-color .22s ease,
+    box-shadow .24s ease,
+    background-color .2s ease,
+    color .18s ease;
+}
+
+/* Iridescent cursor-tracking specular sheen across interactive buttons */
+:is(
+  button:not(.rail-icon-btn):not(.rim-ghost-icon):not(.rim-back-btn):not(.link-btn):not(.icon-button),
+  a.button,
+  .rim-keypad-grid button,
+  .unibox-tab,
+  .unibox-status-item
+) {
+  overflow: hidden;
+}
+:is(
+  button:not(.rail-icon-btn):not(.rim-ghost-icon):not(.rim-back-btn):not(.link-btn):not(.icon-button),
+  a.button,
+  .rim-keypad-grid button,
+  .unibox-tab,
+  .unibox-status-item
+)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    115px circle at var(--mx, 50%) var(--my, 50%),
+    hsla(var(--cursor-hue, 272), 92%, 72%, 0.28),
+    hsla(calc(var(--cursor-hue, 272) + 48), 88%, 68%, 0.1) 46%,
+    transparent 74%
+  );
+  transition: opacity .22s ease;
+}
+
+:is(
+  button:not(.rim-ghost-icon):not(.rim-back-btn):not(.link-btn):not(.icon-button),
+  a.button,
+  .rim-keypad-grid button,
+  .unibox-tab,
+  .unibox-status-item
+):hover::before {
+  opacity: 1;
+}
+
+:is(button.secondary, a.button.secondary, .rim-keypad-grid button, .unibox-ai-btn, .rim-clear-btn):hover {
+  border-color: hsla(var(--cursor-hue, 272), 84%, 72%, 0.46) !important;
+  box-shadow:
+    0 0 0 1px hsla(var(--cursor-hue, 272), 84%, 72%, 0.14),
+    0 6px 20px hsla(var(--cursor-hue, 272), 78%, 54%, 0.18);
+  transform: translateY(-1px);
+}
+
+:is(button.primary, a.button.primary, .assistant-primary):hover {
+  box-shadow:
+    0 0 0 1px hsla(var(--cursor-hue, 272), 90%, 76%, 0.34),
+    0 8px 26px hsla(var(--cursor-hue, 272), 85%, 56%, 0.36);
+  transform: translateY(-1px);
+}
+
+:is(button, a.button):active {
+  transform: translateY(0) scale(0.975);
+}
+
+.sidebar-rail nav a:hover {
+  border-color: hsla(var(--cursor-hue, 272), 84%, 72%, 0.38);
+  box-shadow: 0 0 16px hsla(var(--cursor-hue, 272), 82%, 60%, 0.22);
+}
+.sidebar-rail nav a:hover .icon {
+  color: hsl(var(--cursor-hue, 272), 92%, 78%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rim-keypad-shell::before,
+  .rim-keypad-shell::after {
+    animation: none;
+  }
+  button,
+  a.button,
+  .sidebar nav a {
+    transition: none;
+  }
 }
 
 /* Responsive Breakpoints */
