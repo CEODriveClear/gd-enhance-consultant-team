@@ -78,6 +78,23 @@ def drain(finder):
 
 
 class FeatureTests(unittest.TestCase):
+    def test_csv_import_without_consent_keeps_valid_contacts_without_recording_opt_ins(self):
+        with TemporaryDirectory() as temp:
+            desk = make_test_desk(Path(temp) / "import.sqlite")
+            data = {"list_name": "New list", "csv": (
+                "email,phone,email_opt_in,sms_opt_in,consent_source,consent_at\n"
+                "new@example.test,+19185550101,yes,yes,signup form,2025-01-01T00:00:00Z\n"
+                "bad-email,,,,,\n"
+            )}
+            result = desk.import_csv(data)
+            self.assertEqual((result["valid"], result["error_count"]), (2, 1))
+            with desk.db() as db:
+                recorded = db.execute("SELECT channel,opted_in,consent_source,consent_at FROM contacts ORDER BY channel")
+                self.assertEqual([tuple(row) for row in recorded], [("email", 0, "", ""), ("sms", 0, "", "")])
+            desk.import_csv({**data, "confirm_consent": True})
+            with desk.db() as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM contacts WHERE opted_in=1").fetchone()[0], 2)
+
     def test_segment_migration_backfills_existing_note_fields(self):
         with TemporaryDirectory() as temp:
             path = Path(temp) / "legacy-segments.sqlite"
@@ -142,7 +159,7 @@ class FeatureTests(unittest.TestCase):
             self.assertEqual(desk.saved_views()["views"], [updated])
             self.assertEqual(saved["id"], updated["id"])
             self.assertEqual(desk.dashboard()["lists"][0]["email_total"], 5)
-            self.assertEqual(desk.dashboard()["lists"][0]["email"], 0)
+            self.assertEqual(desk.dashboard()["lists"][0]["email"], 5)
 
     def test_prospect_csv_stores_all_fields_and_preserves_consent_on_reimport(self):
         header = ("Business,Category,Contact Name,Title,Email,Phone,Website,City,State,Country,LinkedIn,"

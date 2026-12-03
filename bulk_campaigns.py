@@ -22,7 +22,7 @@ from ses_bulk import SendError, SesBulk
 
 BATCH_SIZE = 1000
 LEASE_SECONDS = 120
-PERMISSION = "c.opted_in=1 AND c.suppressed=0 AND c.consent_source<>'' AND c.consent_at<>''"
+EMAIL_ELIGIBLE = "c.channel='email' AND c.suppressed=0"
 PERSONALIZATION = {
     "first_name", "full_name", "company", "business",
     "title", "city", "state", "location",
@@ -70,7 +70,7 @@ CRITERIA_SCHEMA = {
                  "outreach_status", "owners", "headcounts", "stage", "called", "q"],
     "additionalProperties": False,
 }
-DRAFT_RULES = ("Draft editable, plain-text marketing email for a documented opt-in audience. Use only supplied facts. "
+DRAFT_RULES = ("Draft editable, plain-text marketing email for the selected audience. Use only supplied facts. "
                "Never invent research, prices, claims, prior relationships, or urgency. Use one clear call to action. "
                "Use an internal campaign name up to 100 characters, subjects up to 130 characters, and bodies under "
                "140 words. Supported template variables: {first_name}, {full_name}, {title}, {company}, {niche}, "
@@ -477,7 +477,7 @@ class BulkCampaigns:
             return []
         return sorted({int(x) for x in raw if type(x) is int and x > 0})[:5000]
 
-    def _scope_parts(self, db, data):
+    def scope(self, db, data):
         if data.get("prospect_ids") is not None:
             clean_ids = self._clean_prospect_ids(data.get("prospect_ids"))
             if not clean_ids:
@@ -495,7 +495,7 @@ class BulkCampaigns:
                 "JOIN contacts c ON c.id=pc.contact_id "
                 "LEFT JOIN prospect_profiles pp ON pp.prospect_id=p.id"
             )
-            return scope, selected_source + where(clauses), clean_ids, clauses, clean_ids, False
+            return scope, selected_source + where(clauses), clean_ids
 
         if data.get("criteria") is not None:
             criteria = self.desk.prospect_criteria(data["criteria"])
@@ -517,7 +517,7 @@ class BulkCampaigns:
                     "JOIN prospect_channels pc ON pc.prospect_id=p.id "
                     "JOIN contacts c ON c.id=pc.contact_id"
                 )
-                return scope, profile_source + where(clauses), args, clauses, args, False
+                return scope, profile_source + where(clauses), args
             if criteria["list_id"]:
                 list_source = (
                     "FROM list_members lm JOIN contacts c ON c.id=lm.contact_id "
@@ -525,8 +525,8 @@ class BulkCampaigns:
                     "LEFT JOIN prospects p ON p.id=pc.prospect_id "
                     "LEFT JOIN prospect_profiles pp ON pp.prospect_id=p.id"
                 )
-                return scope, list_source + where(["lm.list_id=?", *clauses]), [criteria["list_id"], *args], clauses, args, False
-            return scope, AUDIENCE_CONTACTS + where(clauses), args, clauses, args, False
+                return scope, list_source + where(["lm.list_id=?", *clauses]), [criteria["list_id"], *args]
+            return scope, AUDIENCE_CONTACTS + where(clauses), args
 
         list_id = number({"list_id": 0, **data}, "list_id", 0)
         segment_id = number({"segment_id": 0, **data}, "segment_id", 0)
@@ -538,8 +538,7 @@ class BulkCampaigns:
         if list_id:
             source = "FROM list_members lm JOIN contacts c ON c.id=lm.contact_id"
             scope["label"] = scope.get("list_name", "")
-            elig_clauses = ["c.channel='email'", "EXISTS(SELECT 1 FROM list_members lm WHERE lm.list_id=? AND lm.contact_id=c.id)"]
-            return scope, source + where(["lm.list_id=?", "c.channel='email'"]), [list_id], elig_clauses, [list_id], True
+            return scope, source + where(["lm.list_id=?", "c.channel='email'"]), [list_id]
         scope["label"] = scope.get("segment_name", "")
         if scope.get("criteria", {}).get("filters"):
             profile_source = (
@@ -547,12 +546,8 @@ class BulkCampaigns:
                 "JOIN prospect_channels pc ON pc.prospect_id=p.id "
                 "JOIN contacts c ON c.id=pc.contact_id"
             )
-            return scope, profile_source + where(clauses), args, clauses, args, False
-        return scope, AUDIENCE_CONTACTS + where(clauses), args, clauses, args, False
-
-    def scope(self, db, data):
-        scope, source, args, _, _, _ = self._scope_parts(db, data)
-        return scope, source, args
+            return scope, profile_source + where(clauses), args
+        return scope, AUDIENCE_CONTACTS + where(clauses), args
 
     @staticmethod
     def _rollup_args(db, scope):
@@ -571,48 +566,30 @@ class BulkCampaigns:
             return ({"list_id": scope["list_id"]}, True)
         return None
 
-    @staticmethod
-    def _eligible_source(db, source, args, elig_clauses, elig_args):
-        if source.startswith("FROM prospects p "):
-            return source, args
-        if prospect_scale.ready(db):
-            base = AUDIENCE_CONTACTS.replace(
-                "FROM contacts c",
-                "FROM scale_eligible qe CROSS JOIN contacts c ON c.id=qe.id",
-            )
-            return base + where(["qe.channel='email'", *elig_clauses]), elig_args
-        return source, args
-
     def selected(self, db, data):
-        scope, source, args, elig_clauses, elig_args, _ = self._scope_parts(db, data)
-        elig_source, e_args = self._eligible_source(db, source, args, elig_clauses, elig_args)
-        ids = db.execute(f"SELECT c.id {elig_source} AND {PERMISSION} ORDER BY c.id", e_args)
+        scope, source, args = self.scope(db, data)
+        order = "lm.contact_id" if scope.get("list_id") else "c.id"
+        ids = db.execute(f"SELECT c.id {source} AND {EMAIL_ELIGIBLE} ORDER BY {order}", args)
         return scope, source, args, ids
 
     def audience_preview(self, data):
         limit = number({"limit": 15, **data}, "limit", 1, 50)
         with self.desk.db() as db:
             db.execute("BEGIN")
-            scope, source, args, elig_clauses, elig_args, list_only = self._scope_parts(db, data)
-            elig_source, e_args = self._eligible_source(db, source, args, elig_clauses, elig_args)
+            scope, source, args = self.scope(db, data)
             rollup = self._rollup_args(db, scope)
             if rollup is not None:
                 rollup_args, include_orphans = rollup
                 aud = prospect_scale.audition(db, "email", rollup_args, include_orphans=include_orphans)
                 total = int(aud["channel_total"])
-                if int(aud["eligible"]) == 0:
-                    eligible = 0
-                else:
-                    eligible = int(db.execute(
-                        f"SELECT COUNT(*) {elig_source} AND {PERMISSION}", e_args,
-                    ).fetchone()[0])
+                eligible = total - int(aud["opted_out"])
             else:
                 counts = db.execute(
-                    f"SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN {PERMISSION} THEN 1 ELSE 0 END), 0) AS eligible {source}",
+                    f"SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE {EMAIL_ELIGIBLE}) AS eligible {source}",
                     args,
                 ).fetchone()
                 total, eligible = int(counts["total"]), int(counts["eligible"])
-            if list_only:
+            if scope.get("list_id"):
                 sample_source = (
                     "FROM list_members lm JOIN contacts c ON c.id=lm.contact_id "
                     "LEFT JOIN prospect_channels pc ON pc.contact_id=c.id "
@@ -623,36 +600,27 @@ class BulkCampaigns:
             else:
                 sample_source = source
             select_cols = (
-                f"SELECT c.id, c.name, c.address, c.opted_in, c.suppressed, c.consent_source, c.consent_at, "
-                f"COALESCE(p.name,'') AS prospect_name, COALESCE(p.company,'') AS company, "
+                "SELECT c.id, c.name, c.address, "
+                "COALESCE(p.name,'') AS prospect_name, COALESCE(p.company,'') AS company, "
                 f"COALESCE(pp.title,'') AS title, COALESCE(pp.city,'') AS city, COALESCE(pp.region,'') AS region, "
                 f"COALESCE(pp.niche,'') AS niche, COALESCE(pp.sub_niche,'') AS sub_niche, "
                 f"COALESCE(pp.website,'') AS website, COALESCE(pp.headcount,'') AS headcount, "
                 f"COALESCE(pp.owner,'') AS owner, COALESCE(pp.email_verification,'') AS email_verification, "
-                f"COALESCE(pp.outreach_status,'') AS outreach_status, ({PERMISSION}) AS is_eligible "
+                f"COALESCE(pp.outreach_status,'') AS outreach_status, ({EMAIL_ELIGIBLE}) AS is_eligible "
             )
             rows = []
             if eligible > 0:
-                sample_elig_source = elig_source if prospect_scale.ready(db) else sample_source
-                sample_elig_args = e_args if prospect_scale.ready(db) else args
                 rows.extend(db.execute(
-                    f"{select_cols} {sample_elig_source} AND {PERMISSION} LIMIT ?", (*sample_elig_args, limit),
+                    f"{select_cols} {sample_source} AND {EMAIL_ELIGIBLE} LIMIT ?", (*args, limit),
                 ).fetchall())
             if len(rows) < limit and total > eligible:
                 rows.extend(db.execute(
-                    f"{select_cols} {sample_source} AND NOT ({PERMISSION}) LIMIT ?",
+                    f"{select_cols} {sample_source} AND NOT ({EMAIL_ELIGIBLE}) LIMIT ?",
                     (*args, limit - len(rows)),
                 ).fetchall())
         samples = []
         for row in rows:
             is_ok = bool(row["is_eligible"])
-            reason = "Ready"
-            if row["suppressed"]:
-                reason = "Suppressed"
-            elif not row["opted_in"]:
-                reason = "Not opted in"
-            elif not (row["consent_source"] and row["consent_at"]):
-                reason = "Missing consent record"
             region_label = geography.region_name(row["region"]) if row["region"] else ""
             location = ", ".join(part for part in (row["city"], region_label or row["region"]) if part)
             samples.append({
@@ -673,7 +641,7 @@ class BulkCampaigns:
                 "email_verification": row["email_verification"] or "",
                 "outreach_status": row["outreach_status"] or "",
                 "eligible": is_ok,
-                "reason": reason,
+                "reason": "Ready" if is_ok else "Suppressed",
             })
         coverage = {}
         if samples:
@@ -736,17 +704,21 @@ class BulkCampaigns:
                 raise Invalid("Unsupported personalization variable in Variant B.")
         return name, messages, variant_b or {}
 
-    def start_time(self, data):
+    def delivery_timing(self, data):
         starts = field(data, "starts", 40, False)
         stamp = now()
         starts_at = read_date(starts) if starts else stamp
         if starts_at > stamp + 90 * 86400:
             raise Invalid("Schedule within the next 90 days.")
-        return max(stamp, starts_at)
+        starts_at = max(stamp, starts_at)
+        window = self.desk.campaign_window(data) if data.get("window") is not None else {}
+        if window:
+            starts_at = self.desk.outreach_time(starts_at, window)
+        return starts_at, window
 
     def preview(self, data):
         _, messages, variant_b = self.content(data)
-        starts = self.start_time(data)
+        starts, _ = self.delivery_timing(data)
         status = self.status()
         with self.desk.db() as db:
             db.execute("BEGIN")
@@ -792,7 +764,7 @@ class BulkCampaigns:
         if not status["ready"]:
             raise Invalid(status["detail"])
         name, messages, variant_b = self.content(data)
-        starts = self.start_time(data)
+        starts, window = self.delivery_timing(data)
         fingerprint = field(data, "audience_key", 64)
         count = number(data, "eligible", 1)
         expected_cap = number(data, "daily_cap", 1)
@@ -806,11 +778,9 @@ class BulkCampaigns:
                 raise Invalid(domain["detail"] or f"Verify DNS records for {domain['domain']} before sending.")
             if effective_cap != expected_cap:
                 raise Invalid("The sending cap changed. Review the campaign again.")
-            scope, source, args, elig_clauses, elig_args, _ = self._scope_parts(db, data)
-            elig_source, e_args = self._eligible_source(db, source, args, elig_clauses, elig_args)
-            window = self.desk.campaign_window(data) if data.get("window") is not None else {}
-            if window and self.s.live:
-                starts = self.desk.outreach_time(starts, window)
+            scope, source, args = self.scope(db, data)
+            order = "lm.contact_id" if scope.get("list_id") else "c.id"
+            db.execute("PRAGMA temp_store=FILE")
             run_id = db.execute(
                 """INSERT INTO bulk_runs(request_id,name,audience,messages,variant_b,sender_domain,
                                          from_email,from_name,reply_to,window_json,starts,created,eligible)
@@ -825,19 +795,20 @@ class BulkCampaigns:
             ).lastrowid
             db.execute(
                 f"""INSERT INTO bulk_members(run_id,contact_id,batch,due,variant)
-                    SELECT ?,c.id,(ROW_NUMBER() OVER (ORDER BY c.id)-1)/?+1,?,'A'
-                    {elig_source} AND {PERMISSION}""", (run_id, BATCH_SIZE, starts, *e_args),
+                    SELECT ?,c.id,(ROW_NUMBER() OVER (ORDER BY {order})-1)/?+1,?,'A'
+                    {source} AND {EMAIL_ELIGIBLE}""", (run_id, BATCH_SIZE, starts, *args),
             )
-            ids_rows = db.execute("SELECT contact_id FROM bulk_members WHERE run_id=? ORDER BY contact_id", (run_id,)).fetchall()
-            if variant_b and len(ids_rows) >= 2:
-                ordered = sorted((row["contact_id"] for row in ids_rows),
-                                 key=lambda cid: hashlib.sha256(f"{request_id}:{cid}".encode()).digest())
-                b_ids = ordered[(len(ordered) + 1) // 2:]
-                db.executemany("UPDATE bulk_members SET variant='B' WHERE run_id=? AND contact_id=?",
-                               ((run_id, cid) for cid in b_ids))
             ids_cursor = db.execute("SELECT contact_id FROM bulk_members WHERE run_id=? ORDER BY contact_id", (run_id,))
             if self.fingerprint(scope, ids_cursor) != (count, fingerprint):
                 raise Invalid("The eligible audience changed. Review the campaign again.")
+            if variant_b and count >= 2:
+                db.create_function("bulk_variant_rank", 1, lambda cid: hashlib.sha256(f"{request_id}:{cid}".encode()).digest())
+                db.execute(
+                    """UPDATE bulk_members SET variant='B' WHERE run_id=? AND contact_id IN (
+                           SELECT contact_id FROM bulk_members WHERE run_id=?
+                           ORDER BY bulk_variant_rank(contact_id) DESC,contact_id DESC LIMIT ?
+                       )""", (run_id, run_id, count // 2),
+                )
         return {"id": run_id}
 
     def runs(self):
@@ -1738,10 +1709,12 @@ class BulkCampaigns:
                LEFT JOIN prospect_channels pc ON pc.contact_id=c.id LEFT JOIN prospects p ON p.id=pc.prospect_id
                LEFT JOIN prospect_profiles pp ON pp.prospect_id=p.id
                WHERE r.status='scheduled' AND m.state='queued' AND m.due<=?
-               ORDER BY r.id,m.due,m.batch,m.contact_id LIMIT 1""".format(permission=PERMISSION), (stamp,),
+               ORDER BY r.id,m.due,m.batch,m.contact_id LIMIT 1""".format(permission=EMAIL_ELIGIBLE), (stamp,),
         ).fetchone()
 
     def budget(self, db, status, stamp):
+        if status["available"] == 0:
+            return False
         minute = stamp // 60
         used = db.execute("SELECT COALESCE(SUM(used),0) FROM bulk_send_budget WHERE minute>=?", (minute - 1440,)).fetchone()[0]
         if used >= status["cap"]:
@@ -1853,7 +1826,7 @@ class BulkCampaigns:
             return False
         with self.desk.db() as db:
             current = db.execute(
-                f"""SELECT r.status,r.window_json,r.created AS run_created,({PERMISSION}) AS eligible
+                f"""SELECT r.status,r.window_json,r.created AS run_created,({EMAIL_ELIGIBLE}) AS eligible
                     FROM bulk_runs r CROSS JOIN contacts c
                     WHERE r.id=? AND c.id=?""", (row["run_id"], row["contact_id"]),
             ).fetchone()
@@ -1877,7 +1850,7 @@ class BulkCampaigns:
         if not current["eligible"] or current["status"] != "scheduled":
             outcome = "skipped" if not current["eligible"] else "defer"
             with self.desk.db(True) as db:
-                self.finish(db, attempt, outcome, "Consent unavailable." if outcome == "skipped" else "Campaign inactive.")
+                self.finish(db, attempt, outcome, "Address suppressed." if outcome == "skipped" else "Campaign inactive.")
             return True
         window = json.loads(current["window_json"] or "{}")
         if window and self.s.live:

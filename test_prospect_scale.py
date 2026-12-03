@@ -165,11 +165,13 @@ class ScaleTests(unittest.TestCase):
 
     def test_background_import_resumes_after_batch_commit(self):
         desk = make_desk(self.path)
-        raw = rows(4200).encode("utf-8")
+        raw = ("email,email_opt_in,consent_source,consent_at\n" + "".join(
+            f"office{i}@example.test,yes,signup form,2025-01-01T00:00:00Z\n" for i in range(4200)
+        )).encode("utf-8")
         desk.uploads.mkdir()
         job = "fixture"
         (desk.uploads / (job + ".csv")).write_bytes(raw)
-        desk.register_upload(job, "Resume", len(raw))
+        desk.register_upload(job, "Resume", len(raw), consent_confirmed=False)
         stop = threading.Event()
         original = desk.commit_import_batch
 
@@ -188,6 +190,8 @@ class ScaleTests(unittest.TestCase):
         self.assertEqual(restarted.import_jobs()[0]["records"], 4200)
         self.assertEqual(restarted.import_jobs()[0]["status"], "done")
         self.assertEqual(restarted.prospect_map({})["total"], 4200)
+        with restarted.db() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM contacts WHERE opted_in=1").fetchone()[0], 0)
 
     def test_revision_cache_invalidates_and_covering_indexes_are_used(self):
         from bulk_campaigns import BulkCampaigns

@@ -966,7 +966,7 @@ class MailboxManager:
                         chosen = c
                         break
             if chosen is None:
-                return self._load_creds()
+                raise MailboxError("Connected mailboxes reached today's sending limits.", "defer")
             new_sent = (int(chosen["sent_today"] or 0) if chosen["sent_day"] == today_s else 0) + 1
             db.execute(
                 "UPDATE mailboxes SET sent_today=?, sent_day=?, last_used=? WHERE id=?",
@@ -1282,13 +1282,15 @@ class SmtpBulk:
                 "sender": info["email"], "cap": 0, "rate": 0, "available": 0,
                 "detail": f"Connect your {info['provider']} mailbox in Inbox to start sending.",
             }
-        cap = self.mailbox.total_daily_cap()
-        pool_count = sum(1 for m in self.mailbox.list_mailboxes() if m["enabled"])
+        pool = [m for m in self.mailbox.list_mailboxes() if m["enabled"]]
+        pool_count = len(pool)
+        cap = sum(m["effective_cap"] for m in pool) if pool else self.mailbox.total_daily_cap()
+        available = sum(max(0, m["effective_cap"] - m["sent_today"]) for m in pool) if pool else cap
         pool_note = f" across {pool_count} rotating mailboxes" if pool_count > 1 else f" ({info['email']})"
         return {
             "ready": True, "demo": False, "provider": "smtp",
             "sender": info["email"], "cap": cap, "rate": 0.5,
-            "available": cap,
+            "available": available,
             "detail": f"Ready to send via {info['provider']}{pool_note}. Daily cap: {cap}/day.",
         }
 

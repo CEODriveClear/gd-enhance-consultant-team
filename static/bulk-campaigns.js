@@ -6,7 +6,6 @@
   const form = $("#bulk-form");
   const fields = form.elements;
   const steps = $("#bulk-steps");
-  const confirm = $("#bulk-confirm");
   const schedule = $("#bulk-schedule");
   let requestId;
   let review;
@@ -111,13 +110,12 @@
   }
 
   function syncSchedule() {
-    schedule.disabled = !review?.ready || !review.eligible || !confirm.checked || schedule.dataset.sending === "true";
+    schedule.disabled = !review?.ready || !review.eligible || schedule.dataset.sending === "true";
   }
 
   function invalidateReview() {
     reviewVersion++;
     review = null;
-    confirm.checked = false;
     $("#bulk-review").hidden = true;
     syncSchedule();
   }
@@ -182,7 +180,6 @@
     const result = await api(base + "/preview", copy);
     if (view !== "compose" || version !== reviewVersion || !dialog.open) return;
     review = {...result, copy};
-    confirm.checked = false;
     showFacts($("#bulk-facts"), [
       ["Eligible recipients", count(result.eligible)], ["Excluded email contacts", count(result.excluded)],
       ["Batches", count(result.batches)], ["Estimated sends", count(result.planned)],
@@ -308,7 +305,6 @@
     event.preventDefault();
     void busy($("#bulk-preview"), showReview);
   });
-  confirm.addEventListener("change", syncSchedule);
   schedule.addEventListener("click", async () => {
     if (schedule.disabled) return;
     const approved = review;
