@@ -1944,7 +1944,7 @@
   });
 
   $("#assistant-report").addEventListener("click", () => {
-    document.dispatchEvent(new CustomEvent("gd:bulk-report", {detail: scheduled}));
+    if (scheduled) location.hash = "campaigns/bulk/" + scheduled;
   });
   $("#assistant-new").addEventListener("click", () => {
     scheduled = requestId = null;
