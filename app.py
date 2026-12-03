@@ -500,6 +500,11 @@ class Handler(BaseHTTPRequestHandler):
                     self.asset(path)
                 elif path == "/api/import-jobs":
                     self.output(200, {"jobs": self.desk.import_jobs()})
+                elif path == "/api/import-email-permission":
+                    if self.current_user.get("role") != "admin":
+                        raise Rejected(403, "Only workspace admins can manage email permission.")
+                    with self.desk.db() as db:
+                        self.output(200, {"source": self.desk.email_import_permission(db)})
                 elif path == "/api/campaigns/drafts":
                     self.output(200, self.server.campaigns.drafts())
                 elif path == "/api/campaigns/bulk":
@@ -809,6 +814,10 @@ class Handler(BaseHTTPRequestHandler):
             result = desk.update_mission(data)
         elif path == "/api/import":
             result = desk.import_csv(data)
+        elif path == "/api/import-email-permission":
+            if self.current_user.get("role") != "admin":
+                raise Rejected(403, "Only workspace admins can manage email permission.")
+            result = desk.save_email_import_permission(data)
         elif path == "/api/batch":
             result = desk.recipient_batch(data)
         elif path == "/api/campaigns/suggest":
