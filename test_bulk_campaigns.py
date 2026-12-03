@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 import unittest
 from unittest.mock import patch
 
@@ -113,6 +114,45 @@ class BulkCampaignTest(unittest.TestCase):
         self.sender.cap = 5
         with self.assertRaisesRegex(Invalid, "cap changed"):
             self.bulk.schedule(current)
+
+    def test_confirmed_permission_updates_current_prospects_and_future_uploads(self):
+        self.members(3, consent=False)
+        with self.desk.db(True) as db:
+            db.execute("UPDATE contacts SET suppressed=1 WHERE address='lead0@example.test'")
+            db.execute("UPDATE contacts SET opted_in=1 WHERE address='lead1@example.test'")
+        self.assertEqual(self.prepare()["eligible"], 0)
+        settings = {"source": "Signup records", "apply_existing": True, "for_imports": True}
+        with self.assertRaises(Invalid):
+            self.desk.save_email_import_permission(settings)
+        updated = self.desk.save_email_import_permission({**settings, "confirm_consent": True})
+        self.assertEqual(updated["updated"], 2)
+        self.assertEqual(self.prepare()["eligible"], 2)
+        raw = ("email,email_opt_in,phone,sms_opt_in,consent_source,consent_at\n"
+               "lead0@example.test,,,,,\n"
+               "lead1@example.test,,,,,\n"
+               "new@example.test,,9185550100,,,\n"
+               "already-opted-in@example.test,yes,,,,\n"
+               "declined@example.test,no,,,,\n"
+               "dated@example.test,yes,,,Individual record,2025-01-01T00:00:00Z\n").encode()
+        self.desk.uploads.mkdir()
+        (self.desk.uploads / "confirmed.csv").write_bytes(raw)
+        self.desk.register_upload("confirmed", "Future audience", len(raw))
+        self.desk.save_email_import_permission({})
+        reopened = Desk(self.settings, Providers(self.settings))
+        self.assertTrue(reopened.process_import(Event()))
+        audience = BulkCampaigns(reopened, self.sender).preview({
+            "list_id": 2, "name": "Future campaign", "subject": "Hello", "body": "Thanks for signing up.",
+        })
+        self.assertEqual((audience["eligible"], audience["excluded"]), (4, 2))
+        with reopened.db() as db:
+            contacts = {row["address"]: row for row in db.execute("SELECT * FROM contacts")}
+            self.assertTrue(contacts["lead0@example.test"]["suppressed"])
+            self.assertFalse(contacts["lead0@example.test"]["opted_in"])
+            self.assertEqual(contacts["lead1@example.test"]["consent_source"], "Workspace confirmation: Signup records")
+            self.assertEqual(contacts["new@example.test"]["consent_source"], "Import confirmation: Signup records")
+            self.assertEqual(contacts["dated@example.test"]["consent_source"], "Individual record")
+            self.assertFalse(next(row["opted_in"] for row in contacts.values() if row["channel"] == "sms"))
+        self.assertEqual(self.sender.sent, [])
 
     def test_saved_segment_and_unsubscribe_after_scheduling(self):
         self.desk.import_csv({"list_name": "Geography", "confirm_consent": True, "csv":

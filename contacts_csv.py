@@ -23,6 +23,7 @@ class ContactRecord:
     state: str = ""
     country: str = ""
     profile: dict[str, str] = dataclass_field(default_factory=dict)
+    default_email_permission: bool = False
 
 
 COLUMN_ALIASES = {
@@ -48,7 +49,7 @@ PROFILE_UPSERT = f"""
 """
 
 
-def contact_rows(stream, field, read_date, address_for, invalid, yes):
+def contact_rows(stream, field, read_date, address_for, invalid, yes, email_permission=None):
     reader = csv.DictReader(stream, strict=True)
     try:
         header = reader.fieldnames or []
@@ -65,6 +66,7 @@ def contact_rows(stream, field, read_date, address_for, invalid, yes):
                 yield None, [f"Record {index}: column count differs from header."]
                 continue
             contacts, errors = [], []
+            used_email_default = False
             try:
                 name = field(row, "first_name", 80, False)
                 last_name = field(row, "last_name", 80, False)
@@ -100,19 +102,27 @@ def contact_rows(stream, field, read_date, address_for, invalid, yes):
                     if marker not in yes | {"", "no", "false", "0"}:
                         raise invalid(f"Use yes or no for {consent_key}.")
                     consent = marker in yes
-                    source = field(row, "consent_source", 240) if consent else ""
-                    date = ""
+                    covered_by_default = channel == "email" and email_permission is not None and (not marker or consent)
+                    consent = consent or covered_by_default
+                    use_default = covered_by_default and not (
+                        row.get("consent_source", "").strip() and row.get("consent_at", "").strip())
+                    source, date = email_permission if use_default else ("", "")
                     if consent:
-                        stamp = read_date(field(row, "consent_at", 50), past=True)
-                        date = datetime.fromtimestamp(stamp, timezone.utc).isoformat()
+                        source = field(row, "consent_source", 240, not use_default) or source
+                        raw_date = field(row, "consent_at", 50, not use_default)
+                        if raw_date:
+                            stamp = read_date(raw_date, past=True)
+                            date = datetime.fromtimestamp(stamp, timezone.utc).isoformat()
                     contacts.append((channel, address_for(channel, row[addr_key]), first_name, consent, source, date))
+                    used_email_default |= use_default
                 except invalid as exc:
                     errors.append(f"Record {index}, {channel}: {exc}")
             profile_only = not contacts and not errors and person and company and niche
             if not contacts and not errors and not profile_only:
                 errors.append(f"Record {index}: no email or phone number.")
             profile = {key: row.get(key, "").strip() for key in CSV_PROFILE_FIELDS}
-            record = ContactRecord(person, company, tuple(contacts), niche, location, city, state, country, profile)
+            record = ContactRecord(person, company, tuple(contacts), niche, location, city, state, country, profile,
+                                   used_email_default)
             yield record if contacts or profile_only else None, errors
     except csv.Error as exc:
         raise invalid("The CSV could not be read. Check quoting and field lengths.") from exc
@@ -127,15 +137,22 @@ def write_contacts(db, list_name, rows):
     for record in rows:
         contact_ids = []
         for row in record.channels:
+            use_default = row[0] == "email" and record.default_email_permission
             contact = db.execute(
                 """INSERT INTO contacts(channel,address,name,opted_in,consent_source,consent_at)
-                   VALUES (?,?,?,?,?,?) ON CONFLICT(channel,address) DO UPDATE SET
+                   VALUES (?1,?2,?3,?4,?5,?6) ON CONFLICT(channel,address) DO UPDATE SET
                    name=CASE WHEN excluded.name!='' THEN excluded.name ELSE contacts.name END,
-                   opted_in=MAX(contacts.opted_in,excluded.opted_in),
-                   consent_source=CASE WHEN excluded.consent_at>contacts.consent_at
-                                  THEN excluded.consent_source ELSE contacts.consent_source END,
-                   consent_at=MAX(contacts.consent_at,excluded.consent_at)
-                   RETURNING id""", row,
+                   opted_in=CASE WHEN ?7 AND contacts.suppressed=1 THEN contacts.opted_in
+                                 ELSE MAX(contacts.opted_in,excluded.opted_in) END,
+                   consent_source=CASE WHEN
+                       (NOT ?7 AND excluded.consent_at>contacts.consent_at)
+                       OR (?7 AND contacts.suppressed=0 AND (contacts.consent_at='' OR contacts.consent_source=''))
+                       THEN excluded.consent_source ELSE contacts.consent_source END,
+                   consent_at=CASE
+                       WHEN NOT ?7 THEN MAX(contacts.consent_at,excluded.consent_at)
+                       WHEN contacts.suppressed=0 AND (contacts.consent_at='' OR contacts.consent_source='')
+                       THEN excluded.consent_at ELSE contacts.consent_at END
+                   RETURNING id""", (*row, use_default),
             ).fetchone()["id"]
             db.execute("INSERT OR IGNORE INTO list_members VALUES (?,?)", (list_id, contact))
             contact_ids.append(contact)
