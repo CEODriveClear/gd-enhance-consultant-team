@@ -162,7 +162,10 @@ function navigate() {
   }
   if (state) renderPageTables(page);
   if (page === "inbox" && contactId) void run(null, () => openThread(contactId));
-  if (page === "lists" && state) void run(null, refreshImports);
+  if (page === "lists" && state) {
+    void run(null, refreshImports);
+    void run(null, loadEmailImportPermission);
+  }
   document.dispatchEvent(new CustomEvent("gd:navigate", {detail:page}));
 }
 
@@ -638,6 +641,31 @@ async function refreshImports() {
   if (activeImports) importPoll = window.setTimeout(() => void refreshImports().catch(error => flash(error.message, true)), 1000);
   if (hadActive && !activeImports) await refresh();
 }
+
+async function loadEmailImportPermission() {
+  const form = $("#import-email-permission");
+  form.hidden = true;
+  if (state.current_user?.role !== "admin") return;
+  const {source} = await api("/api/import-email-permission");
+  form.reset();
+  form.elements.source.value = source;
+  form.elements.for_imports.checked = Boolean(source);
+  form.hidden = false;
+}
+
+listen($("#import-email-permission"), async e => {
+  const {updated, source} = await api("/api/import-email-permission", {
+    source: e.source.value,
+    for_imports: e.for_imports.checked,
+    apply_existing: e.apply_existing.checked,
+    confirm_consent: e.confirm_consent.checked,
+  });
+  e.apply_existing.checked = false;
+  e.confirm_consent.checked = false;
+  await refresh();
+  const summary = updated ? `Permission recorded for ${updated.toLocaleString()} email addresses.` : "Email permission settings saved.";
+  flash(`${summary} ${source ? "Import default enabled." : "Import default off."}`);
+});
 
 listen($("#import"), async e => {
   const file = e.file.files[0];
