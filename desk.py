@@ -479,7 +479,6 @@ class Desk:
                               "window_json": "TEXT NOT NULL DEFAULT '{}'"},
                 "bulk_members": {"variant": "TEXT NOT NULL DEFAULT 'A'"},
                 "bulk_attempts": {"variant": "TEXT NOT NULL DEFAULT 'A'"},
-                "imports": {"email_permission_source": "TEXT NOT NULL DEFAULT ''"},
                 "voice_config": {"provider": "TEXT NOT NULL DEFAULT 'cloudtalk'",
                                  "ct_key_id": "TEXT NOT NULL DEFAULT ''",
                                  "ct_key_secret": "TEXT NOT NULL DEFAULT ''",
@@ -667,53 +666,16 @@ class Desk:
     def uploads(self):
         return self.s.db.with_name(self.s.db.name + "-uploads")
 
-    def csv_entries(self, stream, email_permission_source="", recorded_at=None):
-        email_permission = None
-        if email_permission_source:
-            date = datetime.fromtimestamp(recorded_at if recorded_at is not None else now(), timezone.utc).isoformat()
-            email_permission = ("Import confirmation: " + email_permission_source, date)
-        return contact_rows(stream, field, read_date, address_for, Invalid, YES, email_permission)
-
-    def email_import_permission(self, db):
-        row = db.execute("SELECT source FROM email_import_permission WHERE id=1").fetchone()
-        return row["source"] if row else ""
-
-    def save_email_import_permission(self, data):
-        source = field(data, "source", 200, False)
-        for_imports = data.get("for_imports") is True
-        apply_existing = data.get("apply_existing") is True
-        if for_imports or apply_existing:
-            if not source or data.get("confirm_consent") is not True:
-                raise Invalid("Confirm email permission and enter its source.")
-        with self.db(True) as db:
-            if for_imports:
-                db.execute("""INSERT INTO email_import_permission VALUES (1,?)
-                              ON CONFLICT(id) DO UPDATE SET source=excluded.source""", (source,))
-            else:
-                db.execute("DELETE FROM email_import_permission WHERE id=1")
-            updated = 0
-            if apply_existing:
-                date = datetime.fromtimestamp(now(), timezone.utc).isoformat()
-                updated = db.execute(
-                    """UPDATE contacts SET opted_in=1,
-                       consent_source=CASE WHEN consent_at='' OR consent_source='' THEN ? ELSE consent_source END,
-                       consent_at=CASE WHEN consent_at='' OR consent_source='' THEN ? ELSE consent_at END
-                       WHERE channel='email' AND suppressed=0
-                         AND (opted_in=0 OR consent_at='' OR consent_source='')
-                         AND EXISTS (SELECT 1 FROM prospect_channels pc WHERE pc.contact_id=contacts.id)""",
-                    ("Workspace confirmation: " + source, date),
-                ).rowcount
-        return {"updated": updated, "source": source if for_imports else ""}
+    def csv_entries(self, stream):
+        return contact_rows(stream, field, read_date, address_for, Invalid, YES)
 
     def import_csv(self, data):
         name = field(data, "list_name", 80)
         csv_text = field(data, "csv", 2_000_000).lstrip("\ufeff")
         if data.get("confirm_consent") is not True:
             raise Invalid("Confirm that opted-in rows have documented consent.")
-        with self.db() as db:
-            source = self.email_import_permission(db)
         rows, errors = [], []
-        for record, problems in self.csv_entries(io.StringIO(csv_text, newline=""), source):
+        for record, problems in self.csv_entries(io.StringIO(csv_text, newline="")):
             if record:
                 rows.append(record)
             errors.extend(problems)
@@ -725,11 +687,9 @@ class Desk:
 
     def register_upload(self, job_id, list_name, size):
         with self.db(True) as db:
-            stamp = now()
             db.execute(
-                """INSERT INTO imports(id,list_name,status,size_bytes,created,updated,email_permission_source)
-                   VALUES (?,?,'queued',?,?,?,?)""",
-                (job_id, list_name, size, stamp, stamp, self.email_import_permission(db)),
+                """INSERT INTO imports(id,list_name,status,size_bytes,created,updated)
+                   VALUES (?,?,'queued',?,?,?)""", (job_id, list_name, size, now(), now()),
             )
 
     def import_jobs(self):
@@ -766,8 +726,7 @@ class Desk:
         completed, count = job["records"], 0
         try:
             with self.bulk_writer() as writer, path.open(encoding="utf-8-sig", newline="") as stream:
-                entries = self.csv_entries(stream, job["email_permission_source"], job["created"])
-                for count, (record, issues) in enumerate(entries, 1):
+                for count, (record, issues) in enumerate(self.csv_entries(stream), 1):
                     if stop.is_set():
                         return True
                     if count <= completed:

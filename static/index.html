@@ -1142,15 +1142,6 @@
         <label class="check"><input name="confirm_consent" type="checkbox" required> Contacts marked opted-in have documented permission for that channel.</label>
         <div class="actions"><button type="submit" class="primary">Import customers</button><button type="button" class="secondary" id="demo-import" hidden>Import sample list</button></div>
       </form>
-      <form id="import-email-permission" class="panel spaced stack compact" hidden>
-        <h2>Email permission</h2>
-        <label>Permission source<input name="source" maxlength="200" placeholder="For example, GD Enhance email signup records"></label>
-        <label class="check"><input name="apply_existing" type="checkbox"> Record permission for all current prospects with email addresses.</label>
-        <label class="check"><input name="for_imports" type="checkbox"> Apply this permission source automatically to future CSV imports.</label>
-        <label class="check"><input name="confirm_consent" type="checkbox"> I confirm the prospects covered by these options gave GD Enhance permission to email them.</label>
-        <small>Unsubscribes and other suppressions stay in effect. Future CSV rows marked <code>email_opt_in=no</code> stay outside this default.</small>
-        <div class="actions"><button type="submit" class="secondary">Save email permission</button></div>
-      </form>
       <section class="panel spaced">
         <h2>Import activity</h2>
         <div id="people-list-progress" class="stack compact" hidden></div>
