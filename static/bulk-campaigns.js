@@ -97,7 +97,10 @@
     showConnection(data.status);
     rows("bulk-runs", data.campaigns.map(campaign => {
       const open = node("button", campaign.name, "secondary");
-      open.addEventListener("click", () => void busy(open, () => openReport(campaign.id)));
+      open.addEventListener("click", () => {
+        dialog.close();
+        location.hash = "campaigns/bulk/" + campaign.id;
+      });
       const phase = campaign.status === "scheduled" && campaign.finished ? "In progress" : statusName(campaign.status);
       return [open, phase, count(campaign.finished) + " / " + count(campaign.eligible),
         count(campaign.accepted), count(campaign.issues)];

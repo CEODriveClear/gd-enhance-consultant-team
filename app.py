@@ -20,6 +20,7 @@ from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 import uuid
 
 import appointments
+import campaign_metrics
 import prospect_scale
 import users
 
@@ -38,6 +39,9 @@ from studio.automations import on_new_supervisor_created
 from studio.media import parse_range_header
 from studio.service import StudioError, StudioService
 from unibox import call_brief_ai, draft_reply_ai
+
+# 1x1 transparent GIF served for campaign open tracking.
+OPEN_PIXEL = bytes.fromhex("47494638396101000100800000000000ffffff21f90401000000002c00000000010001000002024401003b")
 
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
@@ -387,6 +391,11 @@ class Handler(BaseHTTPRequestHandler):
                 payload = self.server.studio.route_public(self.command, path, query, data)
                 self.output(200, payload)
                 return
+            if open_pixel := re.fullmatch(r"/o/([1-9][0-9]{0,18}-[0-9a-f]{32})\.gif", path):
+                if not post:
+                    self.server.bulk_campaigns.record_open(open_pixel[1])
+                self.output(200, OPEN_PIXEL, "image/gif", compress=False)
+                return
             if bulk_link := re.fullmatch(r"/(?:bulk-)?unsubscribe/([1-9][0-9]{0,18}-[0-9a-f]{64})", path):
                 self.bulk_unsubscribe(bulk_link[1], post)
                 return
@@ -504,6 +513,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.output(200, self.server.campaigns.drafts())
                 elif path == "/api/campaigns/bulk":
                     self.output(200, self.server.bulk_campaigns.runs())
+                elif path == "/api/campaigns/performance":
+                    self.output(200, campaign_metrics.overview(self.desk))
                 elif path == "/api/campaigns/bulk/assistant":
                     self.output(200, self.server.bulk_campaigns.assistant_catalog())
                 elif path == "/api/campaigns/bulk/domains":

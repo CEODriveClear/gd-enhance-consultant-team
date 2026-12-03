@@ -22,6 +22,9 @@
   let copyTarget;
   let draftRows = [];
   let overviewFilter = "all";
+  let perf = null;
+  let bulkReport = null;
+  let bulkPollTimer = 0;
   let report;
   let reviewState;
   let testState;
@@ -188,24 +191,75 @@
     }));
   }
 
+  const percent = value => (Number(value) || 0).toFixed(1) + "%";
+  const RATE_INFO = [
+    ["send_rate", "Send rate", "reached", "audience", "recipients reached", "send"],
+    ["fail_rate", "Fail rate", "failed", "attempts", "sends failed or bounced", "triangle-alert"],
+    ["open_rate", "Open rate", "opened", "reached", "recipients opened", "mail"],
+    ["reply_rate", "Reply rate", "replied", "reached", "recipients replied", "message-square"],
+    ["close_rate", "Close rate", "closed", "reached", "recipients closed (won)", "calendar-check"],
+  ];
+
+  function rateCards(container, metrics, {openTracking = true} = {}) {
+    const target = $(container);
+    if (!target) return;
+    if (!metrics) { target.replaceChildren(); return; }
+    target.replaceChildren(...RATE_INFO.map(([key, label, part, whole, caption, glyph]) => {
+      const card = node("div", undefined, "campaign-rate campaign-rate-" + key.replace("_rate", ""));
+      const top = node("div", undefined, "campaign-metric-label");
+      top.append(node("span", label), icon(glyph));
+      const value = node("strong", key === "open_rate" && !openTracking && !metrics.opened ? "Off" : percent(metrics[key]));
+      const bar = node("div", undefined, "campaign-rate-bar");
+      const fill = node("span");
+      fill.style.width = Math.min(100, Number(metrics[key]) || 0) + "%";
+      bar.append(fill);
+      card.append(top, value, bar, node("small", formatCount(metrics[part]) + " of " + formatCount(metrics[whole]) + " " + caption));
+      card.title = label + ": " + formatCount(metrics[part]) + " ÷ " + formatCount(metrics[whole]);
+      return card;
+    }));
+  }
+
+  function bulkPhase(run) {
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (run.status === "cancelled") return ["Cancelled", "muted", "finished"];
+    if (run.status === "complete") return ["Completed", "muted", "finished"];
+    if (run.status === "paused") return ["Paused", "warn", "active"];
+    const reached = run.metrics?.reached || 0;
+    if (run.starts > nowSec && !reached) return ["Scheduled", "teal", "scheduled"];
+    return ["Sending", "teal", "active"];
+  }
+
   function phase(campaign) {
     if (campaign.cancelled) return ["Cancelled", "muted", "finished"];
     if (campaign.paused) return ["Paused", "warn", "active"];
     if (campaign.queued) {
       const scheduled = campaign.next_send > Math.floor(Date.now() / 1000);
       const initial = campaign.starts > Math.floor(Date.now() / 1000);
-      return [scheduled && initial ? "Scheduled" : "In progress", "teal", "active"];
+      return scheduled && initial ? ["Scheduled", "teal", "scheduled"] : ["In progress", "teal", "active"];
     }
     if (campaign.issues && !campaign.sent) return ["Needs attention", "warn", "finished"];
     return ["Completed", "muted", "finished"];
   }
 
+  function rateCells(metrics) {
+    if (!metrics) return ["—", "—", "—", "—", "—", "—"];
+    return [formatCount(metrics.sent), percent(metrics.send_rate), percent(metrics.fail_rate),
+      percent(metrics.open_rate), percent(metrics.reply_rate), percent(metrics.close_rate)];
+  }
+
   function overview() {
-    const active = state.campaigns.filter(campaign => phase(campaign)[2] === "active").length;
+    const bulkRuns = perf?.bulk || [];
+    const live = [...state.campaigns.map(phase), ...bulkRuns.map(bulkPhase)];
+    const active = live.filter(item => item[2] === "active" || item[2] === "scheduled").length;
+    const totals = perf?.totals;
     metricCards("#campaign-summary", [
-      ["Active campaigns", active, "send"], ["Accepted", state.totals.sent, "mail"],
-      ["Delivered", state.totals.delivered, "calendar-check"], ["Replies", state.totals.replies, "message-square"],
+      ["Active campaigns", active, "send"], ["Sent", totals ? totals.sent : state.totals.sent, "mail"],
+      ["Delivered", totals ? totals.delivered : state.totals.delivered, "calendar-check"],
+      ["Opened", totals ? totals.opened : state.totals.opened || 0, "mail-search"],
+      ["Replies", totals ? totals.replied : state.totals.replies, "message-square"],
+      ["Closed", totals ? totals.closed : 0, "calendar-check"],
     ]);
+    rateCards("#campaign-summary-rates", totals);
     const query = $("#campaign-search").value.trim().toLowerCase();
     const channel = $("#campaign-channel-filter").value;
     const matches = (campaign, group) => (!query || (campaign.name || "Untitled draft").toLowerCase().includes(query)) &&
@@ -214,7 +268,7 @@
       const item = node("div", undefined, "campaign-table-name");
       item.append(link(campaign.name || "Untitled draft", "#planner/" + campaign.id),
         node("small", "Edited " + campaignDate(campaign.updated)));
-      return [item, channelLabel(campaign.channel), badge("Draft", "violet"), "—", "—", "—", "—"];
+      return {sort: campaign.updated || 0, cells: [item, channelLabel(campaign.channel), badge("Draft", "violet"), "—", "—", "—", "—", "—", "—"]};
     });
     const sends = state.campaigns.filter(campaign => matches(campaign, phase(campaign)[2])).map(campaign => {
       const [label, tone] = phase(campaign);
@@ -222,13 +276,23 @@
       const subtitle = campaign.next_send && !campaign.paused ? "Next " + campaignDate(campaign.next_send) :
         "Created " + campaignDate(campaign.created);
       item.append(link(campaign.name, "#campaigns/" + campaign.id), node("small", subtitle));
-      return [item, channelLabel(campaign.channel), badge(label, tone), formatCount(campaign.sent),
-        formatCount(campaign.delivered), formatCount(campaign.replies), formatCount(campaign.issues)];
+      return {sort: campaign.created || 0, cells: [item, channelLabel(campaign.channel), badge(label, tone),
+        ...rateCells(perf?.campaigns?.[campaign.id])]};
     });
-    const empty = !draftRows.length && !state.campaigns.length && overviewFilter === "all" && !query && !channel;
+    const bulk = bulkRuns.filter(run => matches({...run, channel: "email"}, bulkPhase(run)[2])).map(run => {
+      const [label, tone] = bulkPhase(run);
+      const item = node("div", undefined, "campaign-table-name");
+      const subtitle = run.status === "scheduled" && run.next_send ? "Next send " + campaignDate(run.next_send) :
+        "Launched " + campaignDate(run.created);
+      item.append(link(run.name, "#campaigns/bulk/" + run.id),
+        node("small", "Campaign Studio · " + formatCount(run.eligible) + " recipients · " + subtitle));
+      return {sort: run.created || 0, cells: [item, "Email", badge(label, tone), ...rateCells(run.metrics)]};
+    });
+    const all = [...drafts, ...sends, ...bulk].sort((a, b) => b.sort - a.sort).map(row => row.cells);
+    const empty = !draftRows.length && !state.campaigns.length && !bulkRuns.length && overviewFilter === "all" && !query && !channel;
     $("#campaign-empty").hidden = !empty;
     $("#campaign-home .campaign-table").hidden = empty;
-    rows("campaign-rows", [...drafts, ...sends], 7, "No campaigns match these filters.");
+    rows("campaign-rows", all, 9, "No campaigns match these filters.");
   }
 
   function showConnections(connections, origin) {
@@ -328,6 +392,7 @@
     $("#campaign-report-pause").hidden = !active;
     $("#campaign-report-pause").textContent = data.paused ? "Resume" : "Pause";
     $("#campaign-report-cancel").hidden = !active;
+    rateCards("#campaign-report-rates", data.metrics, {openTracking: payload.channel === "email" && state.open_tracking});
     metricCards("#campaign-report-metrics", [
       ["Accepted", totals("accepted"), "send"], ["Delivered", totals("delivered"), "calendar-check"],
       ["Recipients replied", totals("replied"), "message-square"], ["Queued", totals("queued"), "calendar-check"],
@@ -353,9 +418,16 @@
   }
 
   async function loadOverview(signal) {
-    const data = await api("/api/campaigns/drafts", undefined, {signal});
+    const [data, performance] = await Promise.all([
+      api("/api/campaigns/drafts", undefined, {signal}),
+      api("/api/campaigns/performance", undefined, {signal}).catch(error => {
+        if (!signal?.aborted) flash(error.message, true);
+        return null;
+      }),
+    ]);
     if (signal?.aborted) return;
     draftRows = data.drafts;
+    if (performance) perf = performance;
     if (route === "campaigns/setup") showConnections(data.connections, data.origin);
     else if (route === "campaigns") overview();
   }
@@ -365,6 +437,132 @@
     if (view !== "campaigns" || !/^\d+$/.test(id || "")) return;
     const result = await api("/api/campaigns/" + id, undefined, {signal});
     if (!signal?.aborted && route === "campaigns/" + id) showReport(result);
+  }
+
+  const BULK_STATUS = {
+    accepted: "Sent", delivered: "Delivered", bounced: "Bounced", complained: "Spam complaint",
+    rejected: "Rejected", failed: "Failed", unknown: "Unconfirmed", sending: "Sending", skipped: "Skipped",
+    retry: "Retrying", pause: "Provider paused", defer: "Deferred",
+  };
+
+  function stopBulkPoll() {
+    window.clearTimeout(bulkPollTimer);
+    bulkPollTimer = 0;
+  }
+
+  function scheduleBulkPoll(id) {
+    stopBulkPoll();
+    if (!bulkReport || !["scheduled", "paused"].includes(bulkReport.status)) return;
+    bulkPollTimer = window.setTimeout(() => {
+      if (route !== "campaigns/bulk/" + id || document.hidden) return scheduleBulkPoll(id);
+      void loadBulkReport(loadController?.signal).catch(() => scheduleBulkPoll(id));
+    }, 15000);
+  }
+
+  function detailList(target, entries) {
+    $(target).replaceChildren(...entries.filter(([, value]) => value !== "" && value != null).map(([key, value]) => {
+      const group = node("div");
+      const dd = node("dd");
+      if (value instanceof Node) dd.append(value); else dd.textContent = value;
+      group.append(node("dt", key), dd);
+      return group;
+    }));
+  }
+
+  function windowLabel(win) {
+    if (!win || !Array.isArray(win.days) || !win.days.length) return "Any time";
+    const names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    const hour = value => {
+      const h = Number(value) || 0;
+      return (h % 12 || 12) + (h < 12 ? " AM" : " PM");
+    };
+    return win.days.map(day => names[(Number(day) + 6) % 7] || day).join(", ") +
+      (win.start != null && win.end != null ? " · " + hour(win.start) + "–" + hour(win.end) : "") +
+      (win.timezone ? " (" + win.timezone + ")" : "");
+  }
+
+  function showBulkReport(data) {
+    bulkReport = data;
+    const m = data.metrics || {};
+    const run = {...data, metrics: m};
+    const [label, tone] = bulkPhase(run);
+    $("#bulk-report-name").textContent = data.name;
+    $("#bulk-report-meta").replaceChildren(badge("Email", "violet"), badge("Campaign Studio", "violet"), badge(label, tone),
+      ...(data.variant_b && Object.keys(data.variant_b).length ? [badge("A/B test", "violet")] : []));
+    $("#bulk-report-sub").textContent = [data.audience?.label || data.audience?.list_name || "",
+      formatCount(data.eligible) + " recipients", data.messages.length + (data.messages.length === 1 ? " message" : " messages")]
+      .filter(Boolean).join(" · ");
+    $("#bulk-report-updated").textContent = "Updated " + new Date().toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
+    const done = data.eligible ? Math.round(100 * data.finished / data.eligible) : 0;
+    $("#bulk-report-progress").style.width = done + "%";
+    $("#bulk-report-progress-text").textContent = formatCount(data.finished) + " of " + formatCount(data.eligible) +
+      " recipients finished (" + done + "%)";
+    const live = ["scheduled", "paused"].includes(data.status);
+    $("#bulk-report-pause").hidden = !live;
+    $("#bulk-report-pause").textContent = data.status === "paused" ? "Resume" : "Pause";
+    $("#bulk-report-cancel").hidden = !live;
+    rateCards("#bulk-report-rates", m, {openTracking: data.open_tracking});
+    metricCards("#bulk-report-metrics", [
+      ["Audience", m.audience, "send"], ["Sent", m.sent, "mail"], ["Delivered", m.delivered, "calendar-check"],
+      ["Failed / bounced", m.failed, "triangle-alert"], ["Opened", m.opened, "mail-search"],
+      ["Replied", m.replied, "message-square"], ["Meetings booked", m.booked, "calendar-check"],
+      ["Closed (won)", m.closed, "calendar-check"], ["Skipped", data.skipped, "mail"], ["Still queued", m.queued, "send"],
+    ]);
+    const sender = [data.from_name, data.from_email ? "<" + data.from_email + ">" : ""].filter(Boolean).join(" ");
+    detailList("#bulk-report-details", [
+      ["Status", label], ["Audience", data.audience?.label || data.audience?.list_name || "Selected prospects"],
+      ["Recipients", formatCount(data.eligible)],
+      ["From", sender || data.sender_domain || "Default sender"], ["Reply-to", data.reply_to || ""],
+      ["Sending domain", data.sender_domain || ""],
+      ["Launched", campaignDate(data.created)], ["First send", campaignDate(data.starts, data.window?.timezone)],
+      ["Next send", data.next_send && live ? campaignDate(data.next_send, data.window?.timezone) : ""],
+      ["Send window", windowLabel(data.window)],
+      ["Sequence", data.messages.map((msg, i) => i ? "+" + msg.hours + "h" : "Day 0").join(" → ")],
+      ["A/B test", data.variant_b && Object.keys(data.variant_b).length ? "50/50 split on the first message" : "Off"],
+      ["Open tracking", data.open_tracking ? "On (1×1 pixel)" : "Off"],
+      ["Campaign ID", "#" + data.id],
+    ]);
+    rows("bulk-report-step-rows", (data.steps || []).map(step => [titleForStep(step.step),
+      data.messages[step.step]?.subject || "(same thread)", formatCount(step.accepted), formatCount(step.delivered),
+      formatCount(step.failed), formatCount(step.opened), percent(step.open_rate), formatCount(step.queued)]),
+    8, "No sends yet.");
+    const copies = data.messages.map((msg, index) => [titleForStep(index) +
+      (index ? " · sent " + (msg.hours - data.messages[index - 1].hours) + "h after previous" : ""), msg.subject, msg.body]);
+    if (data.variant_b && Object.keys(data.variant_b).length) {
+      copies.splice(1, 0, ["Initial message · Variant B", data.variant_b.subject || data.messages[0].subject,
+        data.variant_b.body || data.messages[0].body]);
+    }
+    $("#bulk-report-messages").replaceChildren(...copies.map(([title, subject, body], index) => {
+      const box = node("details", undefined, "campaign-message");
+      if (index === 0) box.open = true;
+      const summary = node("summary");
+      summary.append(node("strong", title), node("span", subject || "(no subject)"));
+      box.append(summary, node("pre", body || ""));
+      return box;
+    }));
+    $("#bulk-report-variants").hidden = !(data.variants || []).length;
+    rows("bulk-report-variant-rows", (data.variants || []).map(v => ["Variant " + v.variant, v.subject,
+      formatCount(v.recipients), formatCount(v.accepted), formatCount(v.delivered), formatCount(v.replies),
+      percent(v.reply_rate), formatCount(v.issues)]), 8, "Variant results will appear after sending.");
+    rows("bulk-report-batch-rows", (data.batches || []).map(b => ["Batch " + b.batch, formatCount(b.recipients),
+      formatCount(b.initial_done), formatCount(b.finished)]), 4, "No batches yet.");
+    rows("bulk-report-activity-rows", (data.activity || []).map(a => {
+      const status = a.delivery || a.status;
+      const result = node("div", undefined, "campaign-table-name");
+      result.append(badge(BULK_STATUS[status] || status, ["accepted", "delivered"].includes(status) ? "teal" :
+        ["bounced", "failed", "unknown", "complained", "rejected"].includes(status) ? "warn" : "muted"));
+      if (a.detail) result.append(node("small", a.detail));
+      return [a.address, titleForStep(a.step) + (a.variant && a.variant !== "A" ? " · B" : ""), result, campaignDate(a.tried)];
+    }), 4, "No send attempts yet.");
+  }
+
+  async function loadBulkReport(signal) {
+    const [view, kind, id] = routeForPage();
+    if (view !== "campaigns" || kind !== "bulk" || !/^\d+$/.test(id || "")) return;
+    const data = await api("/api/campaigns/bulk/" + id, undefined, {signal});
+    if (signal?.aborted || route !== "campaigns/bulk/" + id) return;
+    showBulkReport(data);
+    scheduleBulkPoll(id);
   }
 
   function showTab(tab, focus = false) {
@@ -662,12 +860,15 @@
   }
 
   function navigateCampaigns(page) {
-    const [part, id] = routeForPage();
-    const nextRoute = part === page && id ? page + "/" + id : page;
+    const [part, id, sub] = routeForPage();
+    const isBulk = part === "campaigns" && id === "bulk" && /^\d+$/.test(sub || "");
+    const nextRoute = isBulk ? "campaigns/bulk/" + sub : part === page && id ? page + "/" + id : page;
     if (nextRoute === route) return;
     const previously = route;
     route = nextRoute;
     plannerRoster.clear();
+    stopBulkPoll();
+    bulkReport = null;
     facetRequest?.abort();
     segmentRequest?.abort();
     loadController?.abort();
@@ -687,9 +888,21 @@
       $("#campaign-assistant").hidden = route !== "campaigns/assistant";
       const reportPane = $("#campaign-report");
       reportPane.hidden = !/^\d+$/.test(id || "");
+      const bulkPane = $("#campaign-bulk-report");
+      bulkPane.hidden = !isBulk;
       report = null;
       if (route === "campaigns/assistant") {
         window.scrollTo(0, 0);
+        return;
+      }
+      if (isBulk) {
+        window.scrollTo(0, 0);
+        $("#bulk-report-name").textContent = "Loading campaign…";
+        for (const elId of ["bulk-report-meta", "bulk-report-rates", "bulk-report-metrics", "bulk-report-details",
+          "bulk-report-step-rows", "bulk-report-messages", "bulk-report-variant-rows", "bulk-report-batch-rows",
+          "bulk-report-activity-rows"]) $("#" + elId).replaceChildren();
+        $("#bulk-report-sub").textContent = "";
+        void loadBulkReport(signal).catch(error => { if (!signal.aborted) flash(error.message, true); });
         return;
       }
       if (!reportPane.hidden) {
@@ -748,6 +961,17 @@
   $("#refresh").addEventListener("click", event => run(event.currentTarget, async () => {
     await refresh();
     if (route === "campaigns") await loadOverview(loadController.signal);
+  }));
+  $("#bulk-report-refresh").addEventListener("click", event => run(event.currentTarget, () => loadBulkReport(loadController.signal)));
+  $("#bulk-report-pause").addEventListener("click", event => run(event.currentTarget, async () => {
+    if (!bulkReport) return;
+    await api("/api/campaigns/bulk/control", {id: bulkReport.id, action: bulkReport.status === "paused" ? "resume" : "pause"});
+    await loadBulkReport(loadController.signal);
+  }));
+  $("#bulk-report-cancel").addEventListener("click", event => run(event.currentTarget, async () => {
+    if (!bulkReport || !window.confirm("Cancel the remaining sends for this campaign? Messages already sent are not recalled.")) return;
+    await api("/api/campaigns/bulk/control", {id: bulkReport.id, action: "cancel"});
+    await loadBulkReport(loadController.signal);
   }));
   $("#campaign-report-refresh").addEventListener("click", event => run(event.currentTarget, () => loadReport(loadController.signal)));
   $("#campaign-activity-more").addEventListener("click", event => run(event.currentTarget, async () => {

@@ -3,6 +3,8 @@
 import hashlib
 import json
 
+import campaign_metrics
+
 from desk import AUDIENCE_CONTACTS, STEP_LIMIT, Invalid, address_for, channel_of, field, now, number
 from offers import OFFER_FIELDS, write_sequence
 from prospects import STAGE_SQL, criteria_scope, known_name
@@ -516,6 +518,7 @@ class Campaigns:
             overrides = {row["niche_slug"]: {"subject": row["subject"], "body": row["body"],
                                               "steps": json.loads(row["sequence_json"])}
                          for row in db.execute("SELECT * FROM campaign_niche_sequences WHERE campaign_id=?", (campaign_id,))}
+            metrics = campaign_metrics.desk_metrics(db, [campaign_id]).get(campaign_id) or campaign_metrics.finalize({})
         audience = json.loads(campaign["audience_json"])
         sequence = json.loads(campaign["sequence_json"])
         if not sequence and campaign["followup"]:
@@ -539,6 +542,7 @@ class Campaigns:
             "stats": [dict(row) for row in rows],
             "steps": [dict(row) for row in stages], "activity": [dict(row) for row in events[:30]],
             "next": events[29]["id"] if len(events) > 30 else None,
+            "metrics": metrics,
         }
 
     def cancel(self, data):

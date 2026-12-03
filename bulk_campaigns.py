@@ -10,6 +10,7 @@ import secrets
 import time
 
 import campaign_attachments
+import campaign_metrics
 from desk import AUDIENCE_CONTACTS, Invalid, address_for, field, now, number, placeholders, read_date
 import geography
 import prospect_scale
@@ -1657,8 +1658,37 @@ class BulkCampaigns:
                         "reply_rate": round(100 * rep / acc, 1) if acc else 0.0,
                         "issues": stats.get("issues") or 0,
                     })
+            metrics = campaign_metrics.bulk_metrics(db, [run_id]).get(run_id) or campaign_metrics.finalize(
+                {"audience": run["eligible"]})
+            run["next_send"] = db.execute(
+                "SELECT MIN(due) FROM bulk_members WHERE run_id=? AND state='queued'", (run_id,)).fetchone()[0]
+            steps = db.execute(
+                """SELECT step,
+                          SUM(CASE WHEN status='accepted' THEN 1 ELSE 0 END) AS accepted,
+                          SUM(CASE WHEN delivery='delivered' THEN 1 ELSE 0 END) AS delivered,
+                          SUM(CASE WHEN status IN ('failed','unknown') OR delivery IN ('bounced','complained','rejected')
+                              THEN 1 ELSE 0 END) AS failed
+                   FROM bulk_attempts WHERE run_id=? GROUP BY step ORDER BY step""", (run_id,),
+            ).fetchall()
+            opens = {r["step"]: r["opened"] for r in db.execute(
+                """SELECT step, COUNT(*) AS opened FROM messages
+                   WHERE bulk_run_id=? AND opened IS NOT NULL GROUP BY step""", (run_id,),
+            ).fetchall()}
+            queued = {r["step"]: r["queued"] for r in db.execute(
+                """SELECT step, COUNT(*) AS queued FROM bulk_members
+                   WHERE run_id=? AND state!='done' GROUP BY step""", (run_id,),
+            ).fetchall()}
+        step_rows = {r["step"]: dict(r) for r in steps}
+        step_stats = []
+        for index in range(len(run["messages"])):
+            entry = step_rows.get(index, {"step": index, "accepted": 0, "delivered": 0, "failed": 0})
+            entry["opened"] = opens.get(index, 0)
+            entry["queued"] = queued.get(index, 0)
+            entry["open_rate"] = round(100 * entry["opened"] / entry["accepted"], 1) if entry["accepted"] else 0.0
+            step_stats.append(entry)
         return {**run, "batches": [dict(batch) for batch in batches], "activity": [dict(item) for item in activity],
-                "variants": variants, "sender_status": self.status()}
+                "variants": variants, "sender_status": self.status(), "metrics": metrics, "steps": step_stats,
+                "open_tracking": bool(getattr(self.s, "track_bulk_opens", True))}
 
     def control(self, data):
         run_id = number(data, "id")
@@ -1681,6 +1711,31 @@ class BulkCampaigns:
     def token(self, contact_id):
         signature = hmac.digest(self.key, f"unsubscribe:{contact_id}".encode(), "sha256").hex()
         return f"{contact_id}-{signature}"
+
+    def open_token(self, attempt_id):
+        signature = hmac.digest(self.key, f"open:{int(attempt_id)}".encode(), "sha256")[:16].hex()
+        return f"{int(attempt_id)}-{signature}"
+
+    def open_pixel(self, attempt_id):
+        return f"{self.s.base_url}/o/{self.open_token(attempt_id)}.gif"
+
+    @staticmethod
+    def with_pixel(html_body, pixel_url):
+        if not html_body or not pixel_url:
+            return html_body
+        tag = f'<img src="{pixel_url}" width="1" height="1" alt="" style="display:block;border:0;width:1px;height:1px">'
+        index = html_body.lower().rfind("</body>")
+        return html_body[:index] + tag + html_body[index:] if index >= 0 else html_body + tag
+
+    def record_open(self, token):
+        """Record the first open of a bulk email from its tracking pixel."""
+        attempt_id = int(token.split("-", 1)[0])
+        if not hmac.compare_digest(self.open_token(attempt_id), token):
+            return False
+        with self.desk.db(True) as db:
+            db.execute("UPDATE messages SET opened=COALESCE(opened,?) WHERE source_id=?",
+                       (now(), f"bulk-attempt:{attempt_id}"))
+        return True
 
     def unsubscribe(self, token):
         contact_id = int(token.split("-", 1)[0])
@@ -1870,6 +1925,9 @@ class BulkCampaigns:
         url = f"{self.s.base_url}/unsubscribe/{self.token(row['contact_id'])}"
         raw_body = rendered.get("raw_body") or rendered["body"]
         body, html_body = self.desk.mailbox.render_email(raw_body, is_campaign=True, unsubscribe_url=url)
+        stored_html = html_body
+        if getattr(self.s, "track_bulk_opens", True):
+            html_body = self.with_pixel(html_body, self.open_pixel(attempt))
         try:
             if isinstance(self.sender, SmtpBulk):
                 provider_id = self.sender.send(
@@ -1891,7 +1949,6 @@ class BulkCampaigns:
         with self.desk.db(True) as db:
             self.finish(db, attempt, outcome, detail, provider_id)
             if outcome == "accepted":
-                stored_html = html_body
                 if stored_html and "cid:gd-signature-banner" in stored_html:
                     stored_html = stored_html.replace("cid:gd-signature-banner", self.desk.mailbox.signature()["banner_url"])
                 msg_kind = "initial" if row["step"] == 0 else "followup"

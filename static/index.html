@@ -404,13 +404,15 @@
           <span class="assistant-entry-arrow" aria-hidden="true">↗</span>
         </a>
         <div id="campaign-summary" class="campaign-metrics" aria-label="Campaign totals"></div>
+        <div id="campaign-summary-rates" class="campaign-rates" aria-label="Campaign rates across all launched campaigns"></div>
         <section class="panel campaign-table-panel">
           <div class="campaign-table-bar">
             <div role="group" aria-label="Campaign status" class="campaign-tabs" id="campaign-filters">
               <button type="button" data-filter="all" aria-pressed="true">All</button>
               <button type="button" data-filter="active" aria-pressed="false">Active</button>
+              <button type="button" data-filter="scheduled" aria-pressed="false">Scheduled</button>
               <button type="button" data-filter="draft" aria-pressed="false">Drafts</button>
-              <button type="button" data-filter="finished" aria-pressed="false">Finished</button>
+              <button type="button" data-filter="finished" aria-pressed="false">Past / Finished</button>
             </div>
             <div class="campaign-table-tools">
               <label class="sr-only" for="campaign-search">Search campaigns</label><input id="campaign-search" type="search" placeholder="Search campaigns" maxlength="100">
@@ -418,7 +420,7 @@
               <button id="refresh" class="secondary" type="button">Refresh</button>
             </div>
           </div>
-          <div class="table-wrap campaign-table"><table><thead><tr><th scope="col">Campaign</th><th scope="col">Channel</th><th scope="col">Status</th><th scope="col">Accepted</th><th scope="col">Delivered</th><th scope="col">Replies</th><th scope="col">Issues</th></tr></thead><tbody id="campaign-rows"></tbody></table></div>
+          <div class="table-wrap campaign-table"><table><thead><tr><th scope="col">Campaign</th><th scope="col">Channel</th><th scope="col">Status</th><th scope="col">Sent</th><th scope="col" title="Recipients reached ÷ audience">Send rate</th><th scope="col" title="Failed or bounced ÷ send attempts">Fail rate</th><th scope="col" title="Recipients who opened ÷ recipients reached">Open rate</th><th scope="col" title="Recipients who replied ÷ recipients reached">Reply rate</th><th scope="col" title="Recipients marked Won ÷ recipients reached">Close rate</th></tr></thead><tbody id="campaign-rows"></tbody></table></div>
           <div id="campaign-empty" class="campaign-empty" hidden><h2>No campaigns yet</h2><p>Create an email or SMS sequence to get started.</p><a class="button secondary" href="#planner">Create a campaign</a></div>
         </section>
       </div>
@@ -826,7 +828,7 @@
               <p id="assistant-success-summary"></p>
               <div class="assistant-actions assistant-edit-actions">
                 <button id="assistant-new" type="button" class="studio-ghost-btn">Start another campaign</button>
-                <button id="assistant-report" type="button" class="assistant-primary">Open delivery report <span aria-hidden="true">↗</span></button>
+                <button id="assistant-report" type="button" class="assistant-primary">View campaign &amp; stats <span aria-hidden="true">→</span></button>
               </div>
             </section>
           </div>
@@ -952,12 +954,47 @@
         <header class="page-head"><h1>Sender setup</h1><p>Check the providers this workspace uses for sending and AI drafting.</p></header>
         <div id="campaign-connections" class="campaign-connections"></div>
       </div>
+      <div id="campaign-bulk-report" hidden>
+        <a class="campaign-back" href="#campaigns">← All campaigns</a>
+        <header class="page-head map-page-head">
+          <div><div id="bulk-report-meta" class="campaign-heading-meta"></div><h1 id="bulk-report-name">Loading campaign…</h1><p id="bulk-report-sub"></p></div>
+          <div class="actions"><span id="bulk-report-updated" class="campaign-hint"></span><button id="bulk-report-refresh" class="secondary" type="button">Refresh</button><button id="bulk-report-cancel" class="secondary danger-text" type="button" hidden>Cancel campaign</button><button id="bulk-report-pause" class="primary" type="button" hidden>Pause</button></div>
+        </header>
+        <div class="campaign-progress-wrap" aria-label="Send progress"><div class="campaign-progress-label"><span>Send progress</span><strong id="bulk-report-progress-text"></strong></div><div class="campaign-progress"><span id="bulk-report-progress"></span></div></div>
+        <div id="bulk-report-rates" class="campaign-rates" aria-label="Campaign rates"></div>
+        <div id="bulk-report-metrics" class="campaign-metrics" aria-label="Campaign counts"></div>
+        <section class="panel campaign-table-panel">
+          <div class="section-head"><div><h2>Campaign details</h2><p>Everything this campaign was launched with.</p></div></div>
+          <dl id="bulk-report-details" class="campaign-details"></dl>
+        </section>
+        <section class="panel campaign-table-panel">
+          <div class="section-head"><div><h2>Sequence performance</h2><p>Per-step sends, failures and opens.</p></div></div>
+          <div class="table-wrap campaign-table"><table><thead><tr><th scope="col">Step</th><th scope="col">Subject</th><th scope="col">Sent</th><th scope="col">Delivered</th><th scope="col">Failed</th><th scope="col">Opened</th><th scope="col">Open rate</th><th scope="col">Waiting</th></tr></thead><tbody id="bulk-report-step-rows"></tbody></table></div>
+        </section>
+        <section class="panel campaign-table-panel">
+          <div class="section-head"><div><h2>Messages</h2><p>The exact copy each recipient receives.</p></div></div>
+          <div id="bulk-report-messages" class="campaign-message-list"></div>
+        </section>
+        <section class="panel campaign-table-panel" id="bulk-report-variants" hidden>
+          <div class="section-head"><div><h2>A/B comparison</h2><p>First-message results by variant.</p></div></div>
+          <div class="table-wrap campaign-table"><table><thead><tr><th scope="col">Variant</th><th scope="col">Subject</th><th scope="col">Recipients</th><th scope="col">Sent</th><th scope="col">Delivered</th><th scope="col">Replied</th><th scope="col">Reply rate</th><th scope="col">Issues</th></tr></thead><tbody id="bulk-report-variant-rows"></tbody></table></div>
+        </section>
+        <section class="panel campaign-table-panel">
+          <div class="section-head"><div><h2>Batches</h2><p>Recipients are sent in batches to protect your sender reputation.</p></div></div>
+          <div class="table-wrap campaign-table"><table><thead><tr><th scope="col">Batch</th><th scope="col">Recipients</th><th scope="col">First message sent</th><th scope="col">Finished</th></tr></thead><tbody id="bulk-report-batch-rows"></tbody></table></div>
+        </section>
+        <section class="panel campaign-table-panel">
+          <div class="section-head"><div><h2>Recent activity</h2><p>Latest 20 send attempts.</p></div></div>
+          <div class="table-wrap campaign-table"><table><thead><tr><th scope="col">Recipient</th><th scope="col">Message</th><th scope="col">Status</th><th scope="col">Time</th></tr></thead><tbody id="bulk-report-activity-rows"></tbody></table></div>
+        </section>
+      </div>
       <div id="campaign-report" hidden>
         <a class="campaign-back" href="#campaigns">← All campaigns</a>
         <header class="page-head map-page-head">
           <div><div id="campaign-report-meta" class="campaign-heading-meta"></div><h1 id="campaign-report-name"></h1><p id="campaign-report-audience"></p></div>
           <div class="actions"><button id="campaign-report-refresh" class="secondary" type="button">Refresh</button><button id="campaign-report-copy" class="secondary" type="button">Duplicate</button><button id="campaign-report-next" class="secondary" type="button" hidden>Prepare next batch</button><button id="campaign-report-pause" class="primary" type="button" hidden>Pause</button></div>
         </header>
+        <div id="campaign-report-rates" class="campaign-rates" aria-label="Campaign rates"></div>
         <div id="campaign-report-metrics" class="campaign-metrics" aria-label="Campaign results"></div>
         <section class="panel campaign-table-panel" id="campaign-report-variants" hidden>
           <div class="section-head"><div><h2>A/B comparison</h2><p>Reply rates use unique recipients and accepted first messages.</p></div></div>

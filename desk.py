@@ -289,6 +289,8 @@ class Settings:
         self.email_stream = get("EMAIL_BROADCAST_STREAM", "")
         self.track_opens = get("TRACK_EMAIL_OPENS", "false").lower() in YES
         self.track_clicks = get("TRACK_EMAIL_CLICKS", "false").lower() in YES
+        # Bulk / Campaign Studio emails embed a 1x1 open-tracking pixel unless turned off.
+        self.track_bulk_opens = get("TRACK_BULK_OPENS", "true").lower() in YES
         self.openai_key = get("OPENAI_API_KEY", "")
         self.openai_model = get("OPENAI_MODEL", "gpt-4.1-mini")
         self.anthropic_key = get("ANTHROPIC_API_KEY", "").strip()
