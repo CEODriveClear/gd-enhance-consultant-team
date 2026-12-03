@@ -1,5 +1,6 @@
 """Unibox AI lead-status classification (Claude/OpenAI) and Twilio Voice calling & number provisioning."""
 
+from datetime import datetime
 import html
 import json
 import re
@@ -9,6 +10,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import appointments
 from providers import ProviderError, basic, call
 from security import decrypt_secret, encrypt_secret
 
@@ -67,21 +69,26 @@ def _heuristic_classify(body, subject="", automated=False, opted_out=False):
     return "lead", "Awaiting classification or follow-up"
 
 
-def classify_message_ai(settings, body, subject="", previous="", automated=False, opted_out=False):
-    """Classify an inbound reply into an Instantly-style Unibox lead status using Claude (or OpenAI/heuristic fallback)."""
+def classify_message_with_meeting(settings, body, subject="", previous="", automated=False, opted_out=False, ref_ts=None):
+    """Classify an inbound reply into an Instantly-style Unibox lead status and extract confirmed meeting_iso if present."""
     # Fast deterministic checks for unambiguous automated / opt-out replies.
     if opted_out:
-        return "not_interested", "Opted out / unsubscribed"
+        return "not_interested", "Opted out / unsubscribed", ""
     text_low = f"{subject}\n{body}".lower()
     if re.search(r"\b(stop|unsubscribe|remove me from|take me off your list)\b", text_low) and len(body.strip()) < 240:
-        return "not_interested", "Replied asking to unsubscribe"
+        return "not_interested", "Replied asking to unsubscribe", ""
     if automated and re.search(r"\b(out of (the )?office|automatic reply|auto-?reply|on vacation|away from)\b", text_low):
-        return "out_of_office", "Automatic out-of-office reply"
+        return "out_of_office", "Automatic out-of-office reply", ""
     if automated and re.search(r"\b(retired|no longer with|left the company|undeliverable|delivery status notification)\b", text_low):
-        return "wrong_person", "Recipient no longer reachable at address"
+        return "wrong_person", "Recipient no longer reachable at address", ""
 
     if not settings.live:
-        return _heuristic_classify(body, subject, automated, opted_out)
+        st, rsn = _heuristic_classify(body, subject, automated, opted_out)
+        return st, rsn, ""
+
+    tz = settings.timezone
+    ref_dt = datetime.fromtimestamp(int(ref_ts or time.time()), tz)
+    ref_label = ref_dt.strftime("%A, %Y-%m-%d %H:%M %Z")
 
     system_prompt = (
         "You are an expert B2B sales inbox classifier. Read the prospect's latest email reply "
@@ -92,7 +99,9 @@ def classify_message_ai(settings, body, subject="", previous="", automated=False
         "- wrong_person: retired, left company, wrong email, or referring you to someone else.\n"
         "- not_interested: declined, said no thanks, not right now, STOP, unsubscribe, or asked not to be contacted.\n"
         "- lead: neutral, unclear, or general message that doesn't clearly fit the categories above.\n\n"
-        'Return ONLY valid JSON with keys "status" and "reason" (reason must be 4-10 plain English words).'
+        f"Reference date/time when the reply arrived: {ref_label} (timezone: {tz.key}).\n"
+        'Return ONLY valid JSON with keys "status", "reason" (4-10 plain English words), and "meeting_iso" '
+        '(if status is "meeting_booked" and a meeting date/time is mentioned or confirmed, return its exact ISO-8601 datetime with offset like "2026-12-04T16:00:00-06:00"; otherwise "").'
     )
     user_payload = json.dumps({
         "subject": (subject or "")[:200],
@@ -107,7 +116,7 @@ def classify_message_ai(settings, body, subject="", previous="", automated=False
                 "https://api.anthropic.com/v1/messages",
                 {
                     "model": settings.anthropic_model or "claude-haiku-4-5",
-                    "max_tokens": 160,
+                    "max_tokens": 200,
                     "system": system_prompt,
                     "messages": [{"role": "user", "content": user_payload}],
                 },
@@ -125,8 +134,9 @@ def classify_message_ai(settings, body, subject="", previous="", automated=False
                 parsed = json.loads(match.group(0))
                 status = str(parsed.get("status", "")).strip().lower()
                 reason = re.sub(r"[\r\n]+", " ", str(parsed.get("reason", ""))).strip()[:140]
+                meeting_iso = str(parsed.get("meeting_iso") or "").strip()[:48]
                 if status in LEAD_STATUS_SET:
-                    return status, reason or f"AI classified as {status.replace('_', ' ')}"
+                    return status, reason or f"AI classified as {status.replace('_', ' ')}", meeting_iso
         except Exception:
             pass
 
@@ -138,7 +148,7 @@ def classify_message_ai(settings, body, subject="", previous="", automated=False
                 {
                     "model": settings.openai_model,
                     "store": False,
-                    "max_output_tokens": 180,
+                    "max_output_tokens": 200,
                     "instructions": system_prompt,
                     "input": user_payload,
                     "text": {
@@ -151,8 +161,9 @@ def classify_message_ai(settings, body, subject="", previous="", automated=False
                                 "properties": {
                                     "status": {"type": "string", "enum": LEAD_STATUSES},
                                     "reason": {"type": "string"},
+                                    "meeting_iso": {"type": "string"},
                                 },
-                                "required": ["status", "reason"],
+                                "required": ["status", "reason", "meeting_iso"],
                                 "additionalProperties": False,
                             },
                         }
@@ -166,12 +177,21 @@ def classify_message_ai(settings, body, subject="", previous="", automated=False
                         parsed = json.loads(part["text"])
                         status = str(parsed.get("status", "")).strip().lower()
                         reason = re.sub(r"[\r\n]+", " ", str(parsed.get("reason", ""))).strip()[:140]
+                        meeting_iso = str(parsed.get("meeting_iso") or "").strip()[:48]
                         if status in LEAD_STATUS_SET:
-                            return status, reason or f"AI classified as {status.replace('_', ' ')}"
+                            return status, reason or f"AI classified as {status.replace('_', ' ')}", meeting_iso
         except Exception:
             pass
 
-    return _heuristic_classify(body, subject, automated, opted_out)
+    st, rsn = _heuristic_classify(body, subject, automated, opted_out)
+    return st, rsn, ""
+
+
+def classify_message_ai(settings, body, subject="", previous="", automated=False, opted_out=False):
+    status, reason, _ = classify_message_with_meeting(
+        settings, body, subject=subject, previous=previous, automated=automated, opted_out=opted_out,
+    )
+    return status, reason
 
 
 def classify_contact_lead(desk, contact_id, *, force=False):
@@ -189,7 +209,7 @@ def classify_contact_lead(desk, contact_id, *, force=False):
                 "skipped": True,
             }
         inbound = db.execute(
-            """SELECT id, subject, body, status, unsubscribe FROM messages
+            """SELECT id, subject, body, status, unsubscribe, created FROM messages
                WHERE contact_id=? AND kind='inbound' ORDER BY id DESC LIMIT 1""",
             (contact_id,),
         ).fetchone()
@@ -202,13 +222,14 @@ def classify_contact_lead(desk, contact_id, *, force=False):
             (contact_id, inbound["id"]),
         ).fetchone()
 
-    status, reason = classify_message_ai(
+    status, reason, meeting_iso = classify_message_with_meeting(
         desk.s,
         inbound["body"] or "",
         subject=inbound["subject"] or "",
         previous=prev["body"] if prev else "",
         automated=(inbound["status"] == "ignored"),
         opted_out=bool(inbound["unsubscribe"] or contact["suppressed"]),
+        ref_ts=inbound["created"],
     )
     with desk.db(True) as db:
         db.execute(
@@ -224,11 +245,17 @@ def classify_contact_lead(desk, contact_id, *, force=False):
                      AND stage IS NULL""",
                 (mapped_stage, contact_id),
             )
+    booked_slot = None
+    if status == "meeting_booked":
+        booked_slot = appointments.sync_contact_meeting_slot(
+            desk, contact_id, reason=reason, meeting_iso=meeting_iso,
+        )
     return {
         "contact_id": contact_id,
         "lead_status": status,
         "lead_status_source": "ai",
         "lead_status_reason": reason,
+        "booked_slot": booked_slot,
     }
 
 

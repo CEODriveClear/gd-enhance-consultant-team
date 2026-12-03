@@ -574,6 +574,8 @@ class Desk:
                 )
             if {"city", "region", "country"} - profiles:
                 backfill_places(db)
+        import appointments
+        appointments.backfill_booked_meetings(self)
 
     def campaign_window(self, data):
         window = data.get("window")
@@ -2293,9 +2295,9 @@ class Desk:
                    ORDER BY m.created DESC, m.id DESC LIMIT 250""",
             ).fetchall()
             slots = db.execute(
-                """SELECT s.id,s.starts,s.booked,c.name,c.channel,c.id AS contact_id FROM slots s
+                """SELECT s.id,s.starts,s.booked,c.name,c.address,c.channel,c.id AS contact_id FROM slots s
                    LEFT JOIN contacts c ON c.id=s.contact_id WHERE s.starts>? OR s.booked IS NOT NULL
-                   ORDER BY s.starts DESC LIMIT 100""", (now(),),
+                   ORDER BY CASE WHEN s.booked IS NOT NULL THEN 0 ELSE 1 END, s.starts ASC LIMIT 200""", (now(),),
             ).fetchall()
             t_mission = time.monotonic()
             mission = self._mission_payload(db)
@@ -2381,7 +2383,17 @@ class Desk:
                     (mapped, contact_id),
                 )
         self.bump_event("status")
-        return {"contact_id": contact_id, "lead_status": status, "lead_status_source": "manual", "lead_status_reason": reason}
+        booked_slot = None
+        if status == "meeting_booked":
+            import appointments
+            booked_slot = appointments.sync_contact_meeting_slot(self, contact_id, reason=reason)
+        return {
+            "contact_id": contact_id,
+            "lead_status": status,
+            "lead_status_source": "manual",
+            "lead_status_reason": reason,
+            "booked_slot": booked_slot,
+        }
 
     def set_contact_phone(self, data):
         from unibox import normalize_phone

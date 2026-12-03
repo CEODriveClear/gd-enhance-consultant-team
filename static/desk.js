@@ -277,7 +277,7 @@ function renderPageTables(page = activeWorkspacePage) {
     rows("list-rows", state.lists.map(list => [list.name, list.email_total, list.email, list.sms_total, list.sms]), 5, "No lists imported.");
   } else if (page === "appointments") {
     rows("slots", state.slots.map(slot => [
-      campaignDate(slot.starts), slot.booked ? "Booked" : "Available", slot.name || "—",
+      campaignDate(slot.starts), slot.booked ? "Booked" : "Available", slot.name || slot.address || "—",
       slot.booked ? (slot.contact_id ? control("Open conversation", async () => {
         contactId = slot.contact_id;
         location.hash = "inbox";

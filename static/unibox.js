@@ -444,10 +444,11 @@
     stSelect.addEventListener("change", () => run(stSelect, async () => {
       const next = stSelect.value;
       stSelect.dataset.status = next;
-      await api("/api/inbox/status", {contact_id: contact.id, status: next});
+      const res = await api("/api/inbox/status", {contact_id: contact.id, status: next});
       await refresh();
       await openUniboxThread(contact.id);
-      flash(`Status updated to ${STATUS_BY_KEY[next]?.label || next}.`);
+      const calNote = res?.booked_slot?.starts ? ` · Added to Appointments (${campaignDate(res.booked_slot.starts)})` : "";
+      flash(`Status updated to ${STATUS_BY_KEY[next]?.label || next}${calNote}.`);
     }));
 
     // AI Re-classify single thread button
@@ -462,7 +463,8 @@
         const res = await api("/api/inbox/classify", {contact_id: contact.id});
         await refresh();
         await openUniboxThread(contact.id);
-        flash(`AI tagged as ${STATUS_BY_KEY[res.lead_status]?.label || res.lead_status}: ${res.lead_status_reason}`);
+        const calNote = res?.booked_slot?.starts ? ` · Added to Appointments (${campaignDate(res.booked_slot.starts)})` : "";
+        flash(`AI tagged as ${STATUS_BY_KEY[res.lead_status]?.label || res.lead_status}: ${res.lead_status_reason}${calNote}`);
       } finally {
         aiBtn.textContent = "✦ AI classify";
       }

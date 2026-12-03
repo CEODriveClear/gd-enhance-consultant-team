@@ -209,6 +209,81 @@ class UniboxTest(unittest.TestCase):
             {"agent_id": 777, "callee_number": "+19185550177"},
         )
 
+    def test_meeting_booked_reply_transfers_to_calendar_slots(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        import appointments
+
+        tz = ZoneInfo("America/Chicago")
+        # Anchor: Wednesday Dec 2, 2026 at 5:50 PM CST
+        ref_dt = datetime(2026, 12, 2, 17, 50, tzinfo=tz)
+        ref_ts = int(ref_dt.timestamp())
+        expected_fri = int(datetime(2026, 12, 4, 16, 0, tzinfo=tz).timestamp())
+
+        # 1. Deterministic parser extracts "Friday at 4pm" relative to Wednesday
+        self.assertEqual(
+            appointments.extract_meeting_timestamp(["Confirmed meeting time Friday at 4pm"], ref_ts=ref_ts, tz=tz),
+            expected_fri,
+        )
+        # Explicit timezone converts properly
+        expected_est = int(datetime(2026, 12, 5, 14, 30, tzinfo=ZoneInfo("America/New_York")).timestamp())
+        self.assertEqual(
+            appointments.extract_meeting_timestamp(["See you Dec 5 at 2:30 PM EST!"], ref_ts=ref_ts, tz=tz),
+            expected_est,
+        )
+
+        # 2. Inbound reply classified as meeting_booked auto-creates booked slot in Appointments
+        self.desk.receive(
+            "email", "dr.smile@dental.example",
+            "Sounds great, let's lock in Friday at 4pm!",
+            "imap:book-1", subject="Re: 3 videos", sender_name="Dr. Smile", received_at=ref_ts,
+        )
+        cid = next(r["id"] for r in self.desk.dashboard()["inbox"] if r["address"] == "dr.smile@dental.example")
+        claude_resp = {
+            "content": [{"type": "text", "text": json.dumps({
+                "status": "meeting_booked",
+                "reason": "Confirmed meeting time Friday at 4pm",
+                "meeting_iso": "",
+            })}]
+        }
+        with patch("unibox.call", return_value=claude_resp):
+            out = classify_contact_lead(self.desk, cid, force=True)
+        self.assertEqual(out["lead_status"], "meeting_booked")
+        self.assertIsNotNone(out["booked_slot"])
+        self.assertEqual(out["booked_slot"]["starts"], expected_fri)
+        self.assertTrue(out["booked_slot"]["created"])
+
+        # Re-classifying is idempotent (no duplicate slot)
+        with patch("unibox.call", return_value=claude_resp):
+            out2 = classify_contact_lead(self.desk, cid, force=True)
+        self.assertFalse(out2["booked_slot"]["created"])
+
+        # Shows up in Appointments dashboard slots with customer name & address
+        slots = [s for s in self.desk.dashboard()["slots"] if s["contact_id"] == cid]
+        self.assertEqual(len(slots), 1)
+        self.assertEqual(slots[0]["starts"], expected_fri)
+        self.assertEqual(slots[0]["name"], "Dr. Smile")
+        self.assertEqual(slots[0]["address"], "dr.smile@dental.example")
+        self.assertIsNotNone(slots[0]["booked"])
+
+        # 3. Pre-existing meeting_booked contact without a slot gets backfilled on startup/migrate
+        self.desk.receive(
+            "email", "legacy@dental.example",
+            "Yes, confirmed for Friday at 4pm.",
+            "imap:book-legacy", subject="Re: Videos", sender_name="Dr. Legacy", received_at=ref_ts,
+        )
+        legacy_id = next(r["id"] for r in self.desk.dashboard()["inbox"] if r["address"] == "legacy@dental.example")
+        with self.desk.db(True) as db:
+            db.execute(
+                "UPDATE contacts SET lead_status='meeting_booked', lead_status_source='ai', lead_status_reason='Confirmed meeting time Friday at 4pm' WHERE id=?",
+                (legacy_id,),
+            )
+        count = appointments.backfill_booked_meetings(self.desk)
+        self.assertEqual(count, 1)
+        legacy_slots = [s for s in self.desk.dashboard()["slots"] if s["contact_id"] == legacy_id]
+        self.assertEqual(len(legacy_slots), 1)
+        self.assertIsNotNone(legacy_slots[0]["booked"])
+
 
 if __name__ == "__main__":
     unittest.main()
