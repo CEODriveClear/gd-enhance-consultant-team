@@ -48,7 +48,7 @@ PROFILE_UPSERT = f"""
 """
 
 
-def contact_rows(stream, field, read_date, address_for, invalid, yes):
+def contact_rows(stream, field, read_date, address_for, invalid, yes, *, consent_confirmed):
     reader = csv.DictReader(stream, strict=True)
     try:
         header = reader.fieldnames or []
@@ -96,7 +96,7 @@ def contact_rows(stream, field, read_date, address_for, invalid, yes):
                 if not row.get(addr_key, "").strip():
                     continue
                 try:
-                    marker = row.get(consent_key, "").strip().lower()
+                    marker = row.get(consent_key, "").strip().lower() if consent_confirmed else ""
                     if marker not in yes | {"", "no", "false", "0"}:
                         raise invalid(f"Use yes or no for {consent_key}.")
                     consent = marker in yes

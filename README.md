@@ -1,6 +1,6 @@
 # GD Enhance Consultant Team
 
-A self-hosted workspace for public business email research, opt-in outreach, AI-assisted customer conversations, appointment booking, and optional payment attribution.
+A self-hosted workspace for public business email research, outreach, AI-assisted customer conversations, appointment booking, and optional payment attribution.
 
 ## Run the demo on Windows
 
@@ -24,7 +24,7 @@ To import your own list, download the template. Upload UTF-8 CSV files up to 250
 
 Campaign drafts are shared between workspace users. In **Sequences**, choose a list and optional pipeline stage, compose up to five email or three SMS follow-ups, and use **Review campaign** to see eligible recipients, personalized messages, and scheduled times. A/B campaigns split the first message across eligible contacts and share later steps. The report shows variant and sequence results. To reach a larger list, choose **Prepare next batch** in the report. Batches include up to 1,000 contacts.
 
-Each channel needs its own opt-in. Include the dated consent source when importing an opted-in contact, or use **Record permission** on a prospect’s contact method. The app deduplicates normalized addresses by channel and preserves suppressions through re-import. The live database is separate from the demo database.
+Valid email addresses in the selected audience are eligible unless suppressed. SMS requires documented opt-in. To import documented opt-ins, include the dated consent source and check the optional consent box, or use **Record permission** on a prospect’s contact method. The app deduplicates normalized addresses by channel and preserves suppressions through re-import. The live database is separate from the demo database.
 
 ## Run and edit on a Mac
 
@@ -80,7 +80,7 @@ Paste up to five public company website URLs per scan. The finder reads allowed 
 
 Results include the published source, whether the address exists in the contact database, and the domain’s DNS mail status. A positive MX result means the domain advertises mail servers. Individual inbox activity is unverified. The finder uses public website pages and Google's public DNS resolver for MX checks, and does not probe mailboxes.
 
-Export a review CSV if useful. New findings enter the CSV with `email_opt_in=no`. Confirm permission for the intended outreach before adding a customer to an eligible campaign list.
+Export a review CSV if useful. New findings enter the CSV with `email_opt_in=no`, which records that the finder has no opt-in documentation.
 
 ## Planned outreach and execution
 
@@ -105,7 +105,7 @@ Customer lists, conversations, and campaign facts are stored in SQLite on the ho
 
 ## Bulk email with Amazon SES
 
-In **Campaigns → Bulk email**, select a customer list or saved segment, add your message and any follow-ups, then choose **Review bulk campaign**. The review shows the eligible audience, exclusions, expected sends, base SES cost, and effective rolling 24-hour cap. Confirm and choose **Schedule** once. The queue processes the reviewed audience in groups of up to 1,000 and shows progress on the campaign report. Follow-up delays are measured from each recipient’s sends. New audience members require a new campaign. Permission and suppression are checked again just before dispatch.
+In **Campaigns → Bulk email**, select a customer list or saved segment, add your message and any follow-ups, then choose **Review bulk campaign**. The review shows the eligible audience, exclusions, expected sends, base SES cost, and effective rolling 24-hour cap. Choose **Schedule** to queue the reviewed audience and see progress in the campaign report. Follow-up delays are measured from each recipient’s sends. New audience members require a new campaign. The queue checks for suppressions again just before dispatch.
 
 Pause holds pending messages. An in-flight request may still complete. The CRM resumes pending work after a restart and backs off on SES throttling. If SES acceptance is uncertain, the affected attempt stays out of automatic retries. A later verified SES event can update the outcome. The CRM records delivery, permanent bounces, spam complaints, and rejections. A signed unsubscribe link works without CRM sign-in, and confirmed unsubscribes, hard bounces, and complaints suppress the address in the CRM. Replies go to the sender’s mailbox or the optional `SES_REPLY_TO` address.
 

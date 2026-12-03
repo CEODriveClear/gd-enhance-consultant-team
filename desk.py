@@ -479,6 +479,7 @@ class Desk:
                               "window_json": "TEXT NOT NULL DEFAULT '{}'"},
                 "bulk_members": {"variant": "TEXT NOT NULL DEFAULT 'A'"},
                 "bulk_attempts": {"variant": "TEXT NOT NULL DEFAULT 'A'"},
+                "imports": {"consent_confirmed": "INTEGER NOT NULL DEFAULT 1"},
                 "voice_config": {"provider": "TEXT NOT NULL DEFAULT 'cloudtalk'",
                                  "ct_key_id": "TEXT NOT NULL DEFAULT ''",
                                  "ct_key_secret": "TEXT NOT NULL DEFAULT ''",
@@ -666,16 +667,15 @@ class Desk:
     def uploads(self):
         return self.s.db.with_name(self.s.db.name + "-uploads")
 
-    def csv_entries(self, stream):
-        return contact_rows(stream, field, read_date, address_for, Invalid, YES)
+    def csv_entries(self, stream, *, consent_confirmed):
+        return contact_rows(stream, field, read_date, address_for, Invalid, YES, consent_confirmed=consent_confirmed)
 
     def import_csv(self, data):
         name = field(data, "list_name", 80)
         csv_text = field(data, "csv", 2_000_000).lstrip("\ufeff")
-        if data.get("confirm_consent") is not True:
-            raise Invalid("Confirm that opted-in rows have documented consent.")
+        consent_confirmed = data.get("confirm_consent") is True
         rows, errors = [], []
-        for record, problems in self.csv_entries(io.StringIO(csv_text, newline="")):
+        for record, problems in self.csv_entries(io.StringIO(csv_text, newline=""), consent_confirmed=consent_confirmed):
             if record:
                 rows.append(record)
             errors.extend(problems)
@@ -685,11 +685,11 @@ class Desk:
             write_contacts(db, name, rows)
         return {"valid": len({item[:2] for record in rows for item in record.channels}), "errors": errors[:25], "error_count": len(errors)}
 
-    def register_upload(self, job_id, list_name, size):
+    def register_upload(self, job_id, list_name, size, *, consent_confirmed=False):
         with self.db(True) as db:
             db.execute(
-                """INSERT INTO imports(id,list_name,status,size_bytes,created,updated)
-                   VALUES (?,?,'queued',?,?,?)""", (job_id, list_name, size, now(), now()),
+                """INSERT INTO imports(id,list_name,status,size_bytes,created,updated,consent_confirmed)
+                   VALUES (?,?,'queued',?,?,?,?)""", (job_id, list_name, size, now(), now(), consent_confirmed),
             )
 
     def import_jobs(self):
@@ -726,7 +726,8 @@ class Desk:
         completed, count = job["records"], 0
         try:
             with self.bulk_writer() as writer, path.open(encoding="utf-8-sig", newline="") as stream:
-                for count, (record, issues) in enumerate(self.csv_entries(stream), 1):
+                entries = self.csv_entries(stream, consent_confirmed=bool(job["consent_confirmed"]))
+                for count, (record, issues) in enumerate(entries, 1):
                     if stop.is_set():
                         return True
                     if count <= completed:
@@ -969,16 +970,25 @@ class Desk:
     def audience(self, db, data):
         limit = number({"recipient_limit": 1000, **data}, "recipient_limit", 1, 1000)
         after = number({"after_contact_id": 0, **data}, "after_contact_id", 0)
+        channel = channel_of(data)
         scope, clauses, params = self.audience_source(db, data, for_send=True)
-        clauses += ["c.opted_in=1", "c.suppressed=0", "c.id>?"]
-        params.append(after)
+        clauses.append("c.suppressed=0")
         source = AUDIENCE_CONTACTS
         order = "c.id"
-        if prospect_scale.ready(db):
-            source = source.replace("FROM contacts c", "FROM scale_eligible qe CROSS JOIN contacts c ON c.id=qe.id")
-            clauses += ["qe.channel=?", "qe.id>?"]
-            params += [channel_of(data), after]
-            order = "qe.id"
+        if channel == "sms":
+            clauses.append("c.opted_in=1")
+            if prospect_scale.ready(db):
+                source = source.replace("FROM contacts c", "FROM scale_eligible qe CROSS JOIN contacts c ON c.id=qe.id")
+                clauses.append("qe.channel=?")
+                params.append(channel)
+                order = "qe.id"
+        elif list_id := (scope.get("criteria") or scope)["list_id"]:
+            source = source.replace("FROM contacts c", "FROM list_members picked CROSS JOIN contacts c ON c.id=picked.contact_id")
+            clauses.append("picked.list_id=?")
+            params.append(list_id)
+            order = "picked.contact_id"
+        clauses.append(f"{order}>?")
+        params.append(after)
         rows = db.execute(
             f"""SELECT c.id,c.name,c.address,p.name AS prospect_name,p.company,COALESCE(pp.niche_slug,'') AS niche_slug
                 {source}{segments.where(clauses)} ORDER BY {order} LIMIT ?""",
@@ -987,7 +997,7 @@ class Desk:
         scope.update(recipient_limit=limit, after_contact_id=after)
         batch = rows[:limit]
         members = [(row["id"], row["niche_slug"]) for row in batch]
-        ids = json.dumps([scope, data["channel"], members], separators=(",", ":"))
+        ids = json.dumps([scope, channel, members], separators=(",", ":"))
         return scope, batch, len(rows) > limit, hashlib.sha256(ids.encode()).hexdigest()
 
     def recipient_batch(self, data):
@@ -1304,7 +1314,10 @@ class Desk:
                 if current["paused"] and row["kind"] != "manual":
                     self.set_status(db, row["id"], "sending", "queued")
                     return True
-                if (not current["opted_in"] and not (row["kind"] == "manual" and row["channel"] == "email")) or current["suppressed"]:
+                if current["suppressed"]:
+                    self.set_status(db, row["id"], "sending", "skipped", "Contact is suppressed")
+                    return True
+                if not current["opted_in"] and (row["channel"] == "sms" or row["kind"] == "auto_reply"):
                     self.set_status(db, row["id"], "sending", "skipped", "Consent is unavailable")
                     return True
                 if row["kind"] in ("initial", "followup") and self.delay_outreach(db, row, window, now()):
@@ -1371,7 +1384,7 @@ class Desk:
                FROM messages m JOIN contacts c ON c.id=m.contact_id JOIN campaigns p ON p.id=m.campaign_id
                WHERE m.id=?""", (anchor, row["id"]),
         ).fetchone()
-        if state["delivery"] in ("failed", "bounced") or not state["opted_in"] or (
+        if state["delivery"] in ("failed", "bounced") or (row["channel"] == "sms" and not state["opted_in"]) or (
             state["suppressed"] or state["replied"] or state["cancelled"]
         ):
             return
@@ -2248,7 +2261,7 @@ class Desk:
                               COUNT(*) FILTER (WHERE c.channel='sms') AS sms_total,
                               COUNT(*) FILTER (WHERE c.channel='email') AS email_total,
                               SUM(CASE WHEN c.channel='sms' AND c.opted_in=1 AND c.suppressed=0 THEN 1 ELSE 0 END) AS sms,
-                              SUM(CASE WHEN c.channel='email' AND c.opted_in=1 AND c.suppressed=0 THEN 1 ELSE 0 END) AS email
+                              SUM(CASE WHEN c.channel='email' AND c.suppressed=0 THEN 1 ELSE 0 END) AS email
                        FROM lists l LEFT JOIN list_members lm ON lm.list_id=l.id
                        LEFT JOIN contacts c ON c.id=lm.contact_id GROUP BY l.id ORDER BY l.name""",
                 ).fetchall()

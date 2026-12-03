@@ -130,7 +130,8 @@ CREATE TABLE IF NOT EXISTS imports (
     contact_channels INTEGER NOT NULL DEFAULT 0,
     error_count INTEGER NOT NULL DEFAULT 0,
     errors TEXT NOT NULL DEFAULT '[]',
-    detail TEXT NOT NULL DEFAULT ''
+    detail TEXT NOT NULL DEFAULT '',
+    consent_confirmed INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS import_queue ON imports(status,created);
 CREATE INDEX IF NOT EXISTS imports_by_list ON imports(list_name,status);

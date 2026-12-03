@@ -1176,8 +1176,6 @@
 .assistant-quote dd { margin: 4px 0 0; font-size: 1rem; font-weight: 660; color: #fff; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .assistant-quote p { font-size: .82rem; }
 .assistant-quote #assistant-delivery[data-error="true"] { color: #fecdd3; }
-.assistant-check { display: flex; align-items: start; gap: 8px; font-size: .85rem; color: #e5dff7; cursor: pointer; }
-.assistant-check input[type="checkbox"] { width: 16px; height: 16px; margin: 3px 0 0; flex: none; accent-color: var(--studio-violet); }
 .assistant-success {
   border-color: rgba(94, 234, 212, 0.36);
   background: radial-gradient(ellipse at 90% 10%, rgba(94, 234, 212, 0.16), transparent 55%), rgba(12, 18, 26, 0.94);

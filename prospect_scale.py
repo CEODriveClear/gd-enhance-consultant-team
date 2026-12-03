@@ -396,11 +396,11 @@ def list_totals(db):
                 "sms_total": row["sms_total"],
                 "email_total": row["email_total"],
                 "sms": row["sms"],
-                "email": row["email"],
+                "email": row["email_total"] - row["email_out"],
             }
             for row in db.execute(
                 """SELECT list_id, SUM(sms_total) AS sms_total, SUM(email_total) AS email_total,
-                          SUM(sms) AS sms, SUM(email) AS email
+                          SUM(sms) AS sms, SUM(email_out) AS email_out
                    FROM scale_totals WHERE list_id>0 GROUP BY list_id"""
             )
         }

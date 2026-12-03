@@ -82,17 +82,15 @@ class CampaignTest(unittest.TestCase):
         self.assertEqual(self.desk.segments()["segments"], [saved_segment])
         data = self.payload(list_id=0, segment_id=saved_segment["id"])
         initial = self.campaigns.segment_preview({"segment_id": saved_segment["id"]})
-        self.assertEqual((initial["prospect_total"], initial["excludes"]["needs_consent"]), (2, 1))
+        self.assertEqual((initial["prospect_total"], initial["excludes"]["eligible"]), (2, 1))
         self.assertEqual(initial["contacts"][0]["address"], "riley-dallas@example.test")
         draft = self.save(data)
         reviewed = self.reviewed(draft, data)
-        with self.assertRaisesRegex(Invalid, "no eligible recipients"):
-            self.campaigns.launch(reviewed)
         self.desk.import_csv({"list_name": "New matching import", "confirm_consent": True,
                               "csv": SEGMENT_CSV.splitlines()[0] + "\n"
                               "Central Dental,Dentists & Dental Practices,Emerson Dent,emerson-dent@example.test,Austin,Texas,United States,Verified"})
         current = self.campaigns.contact_page(data)
-        self.assertEqual((current["prospect_total"], current["excludes"]["needs_consent"]), (3, 2))
+        self.assertEqual((current["prospect_total"], current["excludes"]["eligible"]), (3, 2))
         self.desk.save_segment({"id": saved_segment["id"], "name": "Dentists in Texas",
                                 "criteria": {"filters": {"niche": [dental], "region": ["US-TX", "US-FL"]}}})
         with self.assertRaisesRegex(Invalid, "audience changed"):
@@ -109,10 +107,10 @@ class CampaignTest(unittest.TestCase):
             "subject": "Dental message for {company}", "body": "Dental introduction.", "steps": [],
         }})
         preview = self.campaigns.preview(data)
-        self.assertEqual(preview["count"], 0)
+        self.assertEqual(preview["count"], 2)
         self.assertEqual(preview["preview_niche"], dental)
         self.assertEqual(preview["messages"][0]["subject"], "Dental message for Lone Dental")
-        self.assertEqual(preview["samples"][0]["status"], "needs_consent")
+        self.assertEqual(preview["samples"][0]["status"], "eligible")
         with self.desk.db() as db:
             before = [tuple(row) for row in db.execute("SELECT id,opted_in,consent_source,consent_at,suppressed FROM contacts")]
         result = self.campaigns.split_drafts({"payload": data, "request_id": "test-split"})
@@ -131,7 +129,7 @@ class CampaignTest(unittest.TestCase):
             after = [tuple(row) for row in db.execute("SELECT id,opted_in,consent_source,consent_at,suppressed FROM contacts")]
             self.assertEqual(before, after)
 
-    def test_preview_lists_unconsented_and_suppressed_contacts_without_queuing_them(self):
+    def test_email_preview_excludes_suppressed_contacts_without_needing_opt_in(self):
         csv = "Business,Contact Name,Email,Phone,Email Verification,Source\n" + "\n".join(
             f"Company {i},Contact {i} Sample,contact{i}@example.test,+1918555{i:04},Verified,lead file"
             for i in range(1, 36)
@@ -142,14 +140,14 @@ class CampaignTest(unittest.TestCase):
         self.desk.suppress_contact(opted_out)
         customer_list = next(item for item in self.desk.dashboard()["lists"] if item["name"] == "Read-only roster")
         self.assertEqual((customer_list["email_total"], customer_list["email"], customer_list["sms_total"], customer_list["sms"]),
-                         (35, 0, 35, 0))
+                         (35, 34, 35, 0))
         payload = self.payload(list_id=customer_list["id"], recipient_limit=1)
         preview = self.campaigns.preview(payload)
-        self.assertEqual((preview["count"], preview["samples"], preview["sample_id"]), (0, [], None))
-        self.assertEqual(preview["excludes"], {"channel_total": 35, "eligible": 0, "opted_out": 1, "needs_consent": 34})
+        self.assertEqual((preview["count"], preview["samples"][0]["address"]), (1, "contact2@example.test"))
+        self.assertEqual(preview["excludes"], {"channel_total": 35, "eligible": 34, "opted_out": 1, "needs_consent": 0})
         self.assertEqual(preview["contacts"][0], {"id": opted_out, "address": "contact1@example.test",
                          "company": "Company 1", "status": "suppressed", "name": "Contact 1 Sample"})
-        self.assertEqual(preview["contacts"][1]["status"], "needs_consent")
+        self.assertEqual(preview["contacts"][1]["status"], "eligible")
         other = self.campaigns.contact_page({**payload, "after": preview["next_contact"]})
         all_addresses = [row["address"] for row in preview["contacts"] + other["contacts"]]
         self.assertEqual(all_addresses, [f"contact{i}@example.test" for i in range(1, 36)])
@@ -157,19 +155,22 @@ class CampaignTest(unittest.TestCase):
         sms = self.campaigns.preview({**payload, "channel": "sms"})
         self.assertEqual((sms["count"], sms["contacts"][0]["address"], sms["contacts"][0]["status"]),
                          (0, "+19185550001", "needs_consent"))
-        with self.assertRaisesRegex(Invalid, "no eligible recipients"):
-            self.campaigns.launch(self.reviewed(self.save(payload), payload))
         with self.desk.db() as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM messages").fetchone()[0], 0)
+        campaign = self.queue(payload)
+        self.assertTrue(self.desk.dispatch())
+        with self.desk.db() as db:
+            messages = db.execute("SELECT kind,status,contact_id FROM messages WHERE campaign_id=? ORDER BY id", (campaign,)).fetchall()
+        self.assertEqual([tuple(row) for row in messages],
+                         [("initial", "accepted", preview["sample_id"]), ("followup", "queued", preview["sample_id"])])
 
     def test_preview_uses_only_the_eligible_batch_for_personalization(self):
         self.desk.import_csv({"list_name": "Pilot", "confirm_consent": True,
                               "csv": "Business,Contact Name,Email\nNew Co,Riley Sample,riley@example.test"})
         preview = self.campaigns.preview(self.payload(recipient_limit=1))
-        self.assertEqual((preview["count"], preview["excludes"]["eligible"]), (1, 3))
+        self.assertEqual((preview["count"], preview["excludes"]["eligible"]), (1, 4))
         self.assertEqual([item["address"] for item in preview["samples"]], ["avery@example.test"])
-        self.assertEqual(preview["contacts"][-1]["status"], "needs_consent")
-        self.assertTrue(all(row["status"] == "eligible" for row in preview["contacts"][:-1]))
+        self.assertTrue(all(row["status"] == "eligible" for row in preview["contacts"]))
 
     def test_review_blocks_same_size_audience_swap_and_duplicate_launch(self):
         payload = self.payload(variant_b={"subject": "Alternative"})

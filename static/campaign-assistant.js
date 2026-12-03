@@ -9,7 +9,6 @@
   const message = $("#assistant-draft");
   const steps = $("#assistant-steps");
   const timing = $("#assistant-timing-form");
-  const confirm = $("#assistant-confirm");
   const send = $("#assistant-send");
   const abToggle = $("#assistant-ab-toggle");
   const domainDialog = $("#domain-setup-dialog");
@@ -406,7 +405,6 @@
 
   function clearQuote() {
     quote = null;
-    confirm.checked = false;
   }
 
   function invalidateDelivery() {
@@ -557,8 +555,8 @@
 
     $("#assistant-preview").textContent = busy === "preview" ? "Checking…" : quote ? "Refresh estimate" : "Check eligibility & cost";
     send.textContent = busy === "send" ? "Scheduling…" : catalog?.demo ? "Schedule demo campaign" : "Launch campaign";
-    confirm.disabled = !quote?.ready || !quote.eligible;
-    send.disabled = Boolean(busy) || confirm.disabled || !confirm.checked;
+    timing.elements.win_end.disabled = timing.elements.win_start.value === "";
+    send.disabled = Boolean(busy) || !quote?.ready || !quote.eligible;
 
     updateCounters();
     renderInboxPreview();
@@ -1415,11 +1413,20 @@
     if (!aud) throw new Error("Choose a list, saved segment, or prospect filter in Step 01 first.");
     const starts = timing.elements.starts.value;
     const dom = selectedDomain();
+    const fromHour = timing.elements.win_start.value;
+    const window = {
+      start: Number(fromHour),
+      end: fromHour === "" ? 24 : Number(timing.elements.win_end.value),
+      days: timing.elements.weekdays_only.checked ? [0, 1, 2, 3, 4] : [0, 1, 2, 3, 4, 5, 6],
+      timezone: state?.timezone || "America/Chicago",
+      daily_limit: 0,
+    };
     const draft = {
       ...draftPayload(),
       ...aud,
       domain_id: dom ? dom.id : 0,
       starts: starts ? new Date(starts).toISOString() : "",
+      window,
     };
     const result = await api(base + "/preview", draft);
     const abText = result.ab_enabled
@@ -1436,7 +1443,7 @@
       ["Estimated SES cost", money.format(result.price_usd)],
       ["Sending domain", domLabel],
       ["24-hour sending cap", result.daily_cap ? count(result.daily_cap) : "Unavailable"],
-      ["Earliest send", starts ? new Date(result.starts * 1000).toLocaleString() : "Right after launch"],
+      ["Earliest send", new Date(result.starts * 1000).toLocaleString()],
     ];
     $("#assistant-facts").replaceChildren(...facts.map(([name, value]) => {
       const item = node("div");
@@ -1444,12 +1451,12 @@
       return item;
     }));
     const deliveryMsg = !result.eligible
-      ? "This audience currently has 0 eligible opted-in email contacts."
+      ? "This audience has no available email addresses. Suppressed addresses are excluded."
       : !result.ready
         ? result.detail
         : catalog?.demo
           ? "Demo mode: sends are simulated cleanly without contacting recipients."
-          : "All checks passed. Ready to schedule.";
+          : "Ready to queue at the selected start time.";
     $("#assistant-delivery").textContent = deliveryMsg;
     $("#assistant-delivery").hidden = !deliveryMsg;
     $("#assistant-delivery").dataset.error = String(!result.ready || !result.eligible);
@@ -1917,23 +1924,13 @@
     event.preventDefault();
     triggerDeliveryReview();
   });
-  confirm.addEventListener("change", sync);
   send.addEventListener("click", () => {
     if (send.disabled) return;
     void runStep("send", async () => {
       requestId ??= crypto.randomUUID();
       const {draft, eligible, audience_key, daily_cap} = quote;
-      const winStartVal = timing.elements.win_start?.value || "";
-      const winPayload = winStartVal !== "" ? {
-        start: Number(winStartVal),
-        end: Number(timing.elements.win_end?.value || 17),
-        days: timing.elements.weekdays_only?.checked ? [0, 1, 2, 3, 4] : [0, 1, 2, 3, 4, 5, 6],
-        timezone: state?.timezone || "America/Chicago",
-        daily_limit: 0,
-      } : undefined;
       const result = await api(base + "/schedule", {
         ...draft, eligible, audience_key, daily_cap, confirmed: true, request_id: requestId,
-        ...(winPayload ? {window: winPayload} : {}),
       });
       scheduled = result.id;
       const dom = selectedDomain();

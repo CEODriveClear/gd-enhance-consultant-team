@@ -1,5 +1,6 @@
 """Regression checks for bulk scheduling, recovery and provider feedback."""
 
+from datetime import date, datetime
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -7,7 +8,9 @@ import unittest
 from unittest.mock import patch
 
 from bulk_campaigns import BulkCampaigns, LEASE_SECONDS
-from desk import Desk, Invalid, Settings
+from desk import Desk, Invalid, Settings, address_for, field, number
+from mailbox import SmtpBulk
+import prospect_scale
 from providers import Providers
 from ses_bulk import SendError, SesBulk
 
@@ -53,13 +56,16 @@ class BulkCampaignTest(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def members(self, count=2, excluded=0, start=0, consent=True):
-        rows = ["first_name,company,email,email_opt_in,consent_source,consent_at"]
-        rows.extend(f"Riley,Sample,lead{index}@example.test,yes,website,2025-01-01T00:00:00Z"
-                    if consent else f"Riley,Sample,lead{index}@example.test,no,,"
-                    for index in range(start, start + count))
-        rows.extend(f",,unknown{index}@example.test,no,," for index in range(excluded))
+    def members(self, count=2, excluded=0, start=0):
+        rows = ["first_name,company,email"]
+        rows.extend(f"Riley,Sample,lead{index}@example.test" for index in range(start, start + count))
+        excluded_addresses = [f"excluded{index}@example.test" for index in range(excluded)]
+        rows.extend(f",,{address}" for address in excluded_addresses)
         self.desk.import_csv({"list_name": "Sample audience", "csv": "\n".join(rows), "confirm_consent": True})
+        if excluded_addresses:
+            with self.desk.db(True) as db:
+                for address in excluded_addresses:
+                    self.desk.suppress(db, "email", address)
         return {"list_id": 1}
 
     def prepare(self, audience=None, **changes):
@@ -68,7 +74,7 @@ class BulkCampaignTest(unittest.TestCase):
         preview = self.bulk.preview(data)
         return {**data, **preview, "starts": data.get("starts", ""), "confirmed": True}
 
-    def test_review_excludes_nonconsenting_and_costs_each_followup(self):
+    def test_review_excludes_suppressed_addresses_and_costs_each_followup(self):
         self.members(1002, excluded=1)
         data = self.prepare(steps=[{"hours": 24, "body": "Following up."}])
         self.assertEqual((data["eligible"], data["excluded"], data["batches"], data["planned"], data["price_usd"]),
@@ -122,7 +128,7 @@ class BulkCampaignTest(unittest.TestCase):
                              "Lee,lee@example.test,Miami,Florida,United States,yes,form,2025-01-01T00:00:00Z"})
         segment = self.desk.save_segment({"name": "Texas", "criteria": {"filters": {"region": ["US-TX"]}}})
         data = self.prepare({"segment_id": segment["id"]})
-        self.assertEqual((data["eligible"], data["excluded"]), (1, 1))
+        self.assertEqual((data["eligible"], data["excluded"]), (2, 0))
         run = self.bulk.schedule(data)["id"]
         with self.desk.db() as db:
             contact = db.execute("SELECT id FROM contacts WHERE address='river@example.test'").fetchone()["id"]
@@ -133,6 +139,79 @@ class BulkCampaignTest(unittest.TestCase):
         self.bulk.dispatch()
         self.assertEqual(self.sender.sent, [])
         self.assertEqual(self.bulk.report(run)["skipped"], 1)
+        self.assertTrue(self.bulk.dispatch())
+        self.assertEqual([send[0] for send in self.sender.sent], ["sol@example.test"])
+
+    def test_indexed_list_send_rechecks_suppression_after_review_and_claim(self):
+        audience = self.members(3, excluded=1)
+        with self.desk.db() as db:
+            self.assertTrue(prospect_scale.ready(db))
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM scale_eligible").fetchone()[0], 0)
+        indexed = self.bulk.audience_preview(audience)
+        self.assertEqual((indexed["eligible"], indexed["excluded"]), (3, 1))
+        self.assertEqual([row["reason"] for row in indexed["samples"]], ["Ready"] * 3 + ["Suppressed"])
+        with patch("prospect_scale.ready", return_value=False):
+            self.assertEqual(self.bulk.audience_preview(audience), indexed)
+
+        stale = self.prepare(audience)
+        with self.desk.db(True) as db:
+            self.desk.suppress(db, "email", "lead0@example.test")
+        with self.assertRaisesRegex(Invalid, "audience changed"):
+            self.bulk.schedule(stale)
+        self.assertEqual(self.bulk.runs()["campaigns"], [])
+        run = self.bulk.schedule(self.prepare(audience))["id"]
+        claim = self.bulk.claim
+
+        def claim_then_unsubscribe(*args):
+            member = claim(*args)
+            self.assertTrue(self.bulk.unsubscribe(self.bulk.token(member["contact_id"])))
+            return member
+
+        with patch.object(self.bulk, "claim", side_effect=claim_then_unsubscribe):
+            self.assertTrue(self.bulk.dispatch())
+        self.assertEqual(self.sender.sent, [])
+        self.assertEqual(self.bulk.report(run)["skipped"], 1)
+        self.stamp += 1
+        self.assertTrue(self.bulk.dispatch())
+        self.assertEqual([send[0] for send in self.sender.sent], ["lead2@example.test"])
+
+    def test_preview_and_schedule_use_the_same_send_window(self):
+        self.members()
+        self.settings.live = True
+        data = {"name": "Windowed outreach", "subject": "Hello", "body": "A quick question", "list_id": 1,
+                "starts": "2027-02-01T04:00:00Z",
+                "window": {"start": 9, "end": 17, "days": [0], "timezone": "UTC", "daily_limit": 0}}
+        with patch.object(self.bulk, "status", return_value=self.sender.status()):
+            preview = self.bulk.preview(data)
+            run = self.bulk.schedule({**preview, **data, "request_id": "windowed", "confirmed": True})["id"]
+        expected = int(datetime.fromisoformat("2027-02-01T09:00:00+00:00").timestamp())
+        self.assertEqual(preview["starts"], expected)
+        self.assertEqual(self.bulk.report(run)["starts"], expected)
+
+    def test_smtp_pool_at_limit_defers_without_falling_back_to_primary(self):
+        self.members(1)
+        mailbox = self.desk.mailbox
+        mailbox.save_mailbox({"email": "sender@example.test", "daily_cap": 1}, address_for, field, number, Invalid)
+        self.settings.live = True
+        self.bulk.sender = SmtpBulk(self.settings, mailbox)
+        run = self.bulk.schedule(self.prepare())["id"]
+        available = self.bulk.status()
+        self.assertEqual(available["available"], 1)
+        with self.desk.db(True) as db:
+            db.execute("UPDATE mailboxes SET sent_today=1,sent_day=?", (date.today().isoformat(),))
+        self.assertEqual(self.bulk.status()["available"], 0)
+        with patch.object(mailbox, "_open_smtp") as network:
+            self.assertFalse(self.bulk.dispatch())
+            with patch.object(self.bulk, "status", return_value=available):
+                self.assertTrue(self.bulk.dispatch())
+            self.assertFalse(self.bulk.dispatch())
+        network.assert_not_called()
+        with self.desk.db(True) as db:
+            member = db.execute("SELECT state,tries FROM bulk_members WHERE run_id=?", (run,)).fetchone()
+            self.assertEqual(tuple(member), ("queued", 0))
+            self.assertEqual(db.execute("SELECT status FROM bulk_attempts").fetchone()[0], "defer")
+            db.execute("DELETE FROM mailboxes")
+        self.assertEqual(mailbox._pick_sending_creds()["email"], "sender@example.test")
 
     def test_pause_retry_and_rolling_cap_survive_reopen(self):
         self.members(2)
@@ -267,14 +346,14 @@ class BulkCampaignTest(unittest.TestCase):
         self.assertIsNotNone(result["criteria"])
         self.assertEqual(result["criteria"]["filters"]["region"], ["US-OK"])
         self.assertEqual(result["preview"]["total"], 3)
-        self.assertEqual(result["preview"]["eligible"], 2)
-        self.assertEqual(result["preview"]["excluded"], 1)
+        self.assertEqual(result["preview"]["eligible"], 3)
+        self.assertEqual(result["preview"]["excluded"], 0)
         self.assertEqual({s["email"] for s in result["preview"]["samples"]},
                          {"ava@sooner.test", "ben@okc.test", "cal@norman.test"})
         self.assertTrue(bool(result["draft"]["variant_b"]))
         self.assertEqual(len(result["draft"]["steps"]), 1)
 
-        # Schedule the pulled Oklahoma slice with A/B test + follow-up and dispatch both initial emails
+        # Schedule the Oklahoma slice with two variants and follow-ups.
         preview = self.bulk.preview({
             "name": "OK A/B Test",
             "subject": "Subject A for {company}",
@@ -285,9 +364,9 @@ class BulkCampaignTest(unittest.TestCase):
             "criteria": result["criteria"],
         })
         self.assertTrue(preview["ab_enabled"])
-        self.assertEqual(preview["variant_split"], {"a": 1, "b": 1})
-        self.assertEqual(preview["eligible"], 2)
-        self.assertEqual(preview["planned"], 4)
+        self.assertEqual(preview["variant_split"], {"a": 2, "b": 1})
+        self.assertEqual(preview["eligible"], 3)
+        self.assertEqual(preview["planned"], 6)
 
         run_id = self.bulk.schedule({
             "name": "OK A/B Test",
@@ -303,15 +382,16 @@ class BulkCampaignTest(unittest.TestCase):
             "audience_key": preview["audience_key"],
             "daily_cap": preview["daily_cap"],
         })["id"]
-        self.assertTrue(self.bulk.dispatch())
-        self.stamp += 1
-        self.assertTrue(self.bulk.dispatch())
+        for _ in range(3):
+            self.assertTrue(self.bulk.dispatch())
+            self.stamp += 1
+        self.assertEqual({s[0] for s in self.sender.sent}, {"ava@sooner.test", "ben@okc.test", "cal@norman.test"})
         subjects = [s[1] for s in self.sender.sent]
         self.assertTrue(any(s.startswith("Subject A for ") for s in subjects))
         self.assertTrue(any(s.startswith("Subject B for ") for s in subjects))
         report = self.bulk.report(run_id)
         self.assertEqual(len(report["variants"]), 2)
-        self.assertEqual({v["variant"]: v["accepted"] for v in report["variants"]}, {"A": 1, "B": 1})
+        self.assertEqual({v["variant"]: v["accepted"] for v in report["variants"]}, {"A": 2, "B": 1})
 
     def test_sending_domains_save_verify_cap_and_ai_helpers(self):
         saved = self.bulk.save_domain({

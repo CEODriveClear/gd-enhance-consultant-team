@@ -939,8 +939,7 @@ class Handler(BaseHTTPRequestHandler):
         size = int(self.headers.get("Content-Length", "0"))
         if not 0 < size <= UPLOAD_LIMIT:
             raise Rejected(413, "Choose a CSV up to 250 MB.")
-        if self.headers.get("X-GD-Consent") != "1":
-            raise Invalid("Confirm that opted-in rows have documented consent.")
+        consent_confirmed = self.headers.get("X-GD-Consent") == "1"
         name = field({"list_name": unquote(self.headers.get("X-GD-List", ""))}, "list_name", 80)
         if any(c in name for c in "\r\n\x00"):
             raise Invalid("Use a single line for the list name.")
@@ -962,7 +961,7 @@ class Handler(BaseHTTPRequestHandler):
                     output.write(block)
                     remaining -= len(block)
             temporary.replace(path)
-            self.desk.register_upload(job_id, name, size)
+            self.desk.register_upload(job_id, name, size, consent_confirmed=consent_confirmed)
         except Exception:
             if temporary:
                 temporary.unlink(missing_ok=True)

@@ -597,8 +597,11 @@
     else if (!data.sender_ready) issue = "Connect your " + channelLabel(content.channel) + " sender in Sender setup.";
     else if (reviewState.stale) issue = "The audience changed. Close and review the campaign again.";
     $("#campaign-review-status").textContent = issue;
-    $("#campaign-confirm").disabled = Boolean(issue);
-    $("#campaign-launch").disabled = Boolean(issue) || !$("#campaign-confirm").checked;
+    const confirm = $("#campaign-confirm");
+    const sms = content.channel === "sms";
+    confirm.closest("label").hidden = !sms;
+    confirm.disabled = Boolean(issue) || !sms;
+    $("#campaign-launch").disabled = Boolean(issue) || (sms && !confirm.checked);
     $("#campaign-review-test").disabled = !data.sender_ready;
   }
 
@@ -946,7 +949,7 @@
     try {
       const result = await api("/api/campaigns/launch", {draft_id: current.draft.id, version: current.draft.version,
         audience_key: current.data.audience_key, expected_recipients: current.data.count,
-        confirm_send: $("#campaign-confirm").checked});
+        confirm_send: current.payload.channel === "email" || $("#campaign-confirm").checked});
       review.close();
       location.hash = "campaigns/" + result.campaign_id;
       await refresh();

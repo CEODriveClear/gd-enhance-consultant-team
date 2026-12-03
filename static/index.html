@@ -588,7 +588,7 @@
               <div class="studio-audience-metrics" id="assistant-audience-metrics" aria-label="Matched audience totals">
                 <div class="studio-metric"><span>Matched emails</span><strong id="af-count-total">—</strong></div>
                 <div class="studio-metric is-mint"><span>Eligible to send</span><strong id="af-count-eligible">—</strong></div>
-                <div class="studio-metric is-amber"><span>Excluded (no opt-in / suppressed)</span><strong id="af-count-excluded">—</strong></div>
+                <div class="studio-metric is-amber"><span>Suppressed emails</span><strong id="af-count-excluded">—</strong></div>
               </div>
 
               <div id="assistant-prospects-wrap" class="studio-prospects-wrap" hidden>
@@ -790,7 +790,7 @@
 
               <form id="assistant-timing-form" class="assistant-draft studio-schedule-form">
                 <div class="studio-schedule-row">
-                  <label>Start time <small>Optional · Blank sends right after launch</small>
+                  <label>Start time <small>Optional · Blank starts in the next send window</small>
                     <input name="starts" type="datetime-local">
                   </label>
                   <button id="assistant-preview" type="submit" class="studio-ghost-btn">Refresh estimate</button>
@@ -799,7 +799,7 @@
                   <summary>Send window &amp; deliverability options <small>(business hours, weekdays, spintax supported via {Hi|Hey|Hello})</small></summary>
                   <div class="studio-filter-grid studio-filter-grid-more">
                     <label>Send from hour
-                      <select name="win_start"><option value="">Anytime</option><option value="8">8:00 AM</option><option value="9">9:00 AM</option><option value="10">10:00 AM</option></select>
+                      <select name="win_start"><option value="">Any hour</option><option value="8">8:00 AM</option><option value="9" selected>9:00 AM</option><option value="10">10:00 AM</option></select>
                     </label>
                     <label>Send until hour
                       <select name="win_end"><option value="17">5:00 PM</option><option value="18">6:00 PM</option><option value="20">8:00 PM</option></select>
@@ -811,9 +811,8 @@
 
               <div id="assistant-quote" class="assistant-quote" aria-label="Delivery estimate" tabindex="-1" hidden>
                 <dl id="assistant-facts"></dl>
-                <p class="studio-muted">Estimated SES base sending cost excludes add-ons. Contacts without documented email permission are automatically excluded.</p>
+                <p class="studio-muted">Messages are paced by the sender’s limits. The SES estimate applies to Amazon SES delivery and excludes add-ons.</p>
                 <p id="assistant-delivery" role="status"></p>
-                <label class="assistant-check"><input id="assistant-confirm" type="checkbox"> I reviewed the pulled audience, email variants, sending domain, and start time.</label>
                 <div class="assistant-actions assistant-edit-actions studio-card-footer">
                   <button type="button" class="studio-ghost-btn" data-back-stage="followups">← Back to Follow-ups</button>
                   <button id="assistant-send" type="button" class="assistant-primary" disabled>Schedule campaign</button>
@@ -1139,7 +1138,7 @@
         <div class="section-head"><h2>Import a list</h2><a href="/sample.csv">Download CSV template</a></div>
         <label>List name<input name="list_name" required maxlength="80" placeholder="Past inquiries"></label>
         <label>Customer CSV<input name="file" type="file" accept=".csv,text/csv" required><small>UTF-8 CSV up to 250 MB. Include an email or phone column. Keep this window open until the upload finishes.</small></label>
-        <label class="check"><input name="confirm_consent" type="checkbox" required> Contacts marked opted-in have documented permission for that channel.</label>
+        <label class="check"><input name="confirm_consent" type="checkbox"> Record opt-ins with a documented source and date (optional)</label>
         <div class="actions"><button type="submit" class="primary">Import customers</button><button type="button" class="secondary" id="demo-import" hidden>Import sample list</button></div>
       </form>
       <section class="panel spaced">
@@ -1985,7 +1984,7 @@
             <label>Audience<select name="audience" required></select></label>
             <label>Start time <small>(your device time)</small><input name="starts" type="datetime-local"></label>
           </div>
-          <p class="campaign-hint">Only contacts with documented email permission can enter the queue. Leave the start time blank to start when you schedule.</p>
+          <p class="campaign-hint">Unsubscribed and suppressed addresses are excluded. Leave the start time blank to start when you schedule.</p>
           <details class="campaign-options" id="bulk-claude">
             <summary>Draft with Claude</summary>
             <p class="campaign-hint" id="bulk-ai-status"></p>
@@ -2016,7 +2015,6 @@
           <h3 id="bulk-review-title" tabindex="-1">Review and schedule</h3>
           <dl id="bulk-facts" class="bulk-facts"></dl>
           <p class="campaign-hint">The estimate is SES base sending cost. Add-ons are billed separately.</p>
-          <label class="check"><input id="bulk-confirm" type="checkbox"> I reviewed the audience, messages, and start time.</label>
           <div class="actions"><button id="bulk-schedule" class="primary" type="button" disabled>Schedule</button></div>
         </section>
       </section>
@@ -2071,7 +2069,7 @@
     <section class="campaign-roster" aria-label="Contacts on the selected list">
       <h3>List contacts</h3>
       <p class="campaign-hint" data-roster-summary role="status"></p>
-      <div class="campaign-roster-list" data-roster-list tabindex="0" role="region" aria-label="Contact addresses and consent" hidden>
+      <div class="campaign-roster-list" data-roster-list tabindex="0" role="region" aria-label="Contact addresses and eligibility" hidden>
         <table><thead><tr><th scope="col">Contact</th><th scope="col">Consent status</th></tr></thead><tbody></tbody></table>
       </div>
       <div class="campaign-roster-pager" role="group" aria-label="List contact pages" hidden>

@@ -125,7 +125,8 @@ const SegmentUI = (() => {
       const channel = selection.channel === "sms" ? "phone numbers" : "email addresses";
       summary.textContent = [data.prospect_total == null ? "" : formatCount(data.prospect_total) + " prospects",
         formatCount(counts.channel_total) + " " + channel,
-        formatCount(counts.eligible) + " eligible", formatCount(counts.needs_consent) + " without consent",
+        formatCount(counts.eligible) + " eligible",
+        selection.channel === "sms" ? formatCount(counts.needs_consent) + " without consent" : "",
         formatCount(counts.opted_out) + " suppressed"].filter(Boolean).join(" · ");
       body.replaceChildren(...data.contacts.map(contact => {
         const row = node("tr");

@@ -17,9 +17,10 @@ GSM_BASIC = frozenset(
 GSM_EXTENDED = frozenset("\f^{}\\[~]|€")
 TONES = {"direct", "friendly", "professional"}
 CONTACT_PAGE_SIZE = 32
-CONTACT_COLUMNS = """c.id,c.address,c.name,p.name AS prospect_name,COALESCE(p.company,'') AS company,
+ELIGIBLE = "(c.channel='email' OR c.opted_in=1)"
+CONTACT_COLUMNS = f"""c.id,c.address,c.name,p.name AS prospect_name,COALESCE(p.company,'') AS company,
     COALESCE(pp.niche_slug,'') AS niche_slug,
-    CASE WHEN c.suppressed!=0 THEN 'suppressed' WHEN c.opted_in=1 THEN 'eligible' ELSE 'needs_consent' END AS status"""
+    CASE WHEN c.suppressed!=0 THEN 'suppressed' WHEN {ELIGIBLE} THEN 'eligible' ELSE 'needs_consent' END AS status"""
 
 
 def sms_segments(text):
@@ -331,6 +332,8 @@ class Campaigns:
             if "prospect_total" in aud:
                 aud.pop("prospect_total")
             excludes = aud
+            if channel == "email":
+                excludes["eligible"] = excludes["channel_total"] - excludes["opted_out"]
             excludes["needs_consent"] = excludes["channel_total"] - excludes["eligible"] - excludes["opted_out"]
             rollup_source, rollup_args = scale.scope(**rollup, contact_totals=True,
                                                    include_orphans="criteria" not in scope)
@@ -342,9 +345,9 @@ class Campaigns:
         else:
             excludes = dict(db.execute(
                 f"""SELECT COUNT(*) AS channel_total,
-                          COUNT(*) FILTER (WHERE c.suppressed=0 AND c.opted_in=1) AS eligible,
+                          COUNT(*) FILTER (WHERE c.suppressed=0 AND {ELIGIBLE}) AS eligible,
                           COUNT(*) FILTER (WHERE c.suppressed!=0) AS opted_out,
-                          COUNT(*) FILTER (WHERE c.suppressed=0 AND c.opted_in!=1) AS needs_consent
+                          COUNT(*) FILTER (WHERE c.suppressed=0 AND NOT {ELIGIBLE}) AS needs_consent
                     {population}""", args,
             ).fetchone())
             niche_rows = db.execute(f"""SELECT COALESCE(pp.niche_slug,'') AS slug, MIN(NULLIF(pp.niche,'')) AS label,
@@ -400,7 +403,7 @@ class Campaigns:
                 if current:
                     continue
                 row = db.execute(f"""SELECT {CONTACT_COLUMNS} {AUDIENCE_CONTACTS}{segments.where(clauses)}
-                                     AND COALESCE(pp.niche_slug,'')=? ORDER BY c.suppressed,c.opted_in DESC,c.id LIMIT 1""",
+                                     AND COALESCE(pp.niche_slug,'')=? ORDER BY c.suppressed,{ELIGIBLE} DESC,c.id LIMIT 1""",
                                  (*args, slug)).fetchone()
                 if row:
                     candidates[row["id"]] = dict(row, preview_only=True)
