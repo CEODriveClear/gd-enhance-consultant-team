@@ -112,7 +112,7 @@ def _normalize_domain(value):
 def _criteria_active(criteria):
     return bool(
         criteria.get("list_id") or criteria.get("q") or criteria.get("stage")
-        or criteria.get("called") or criteria.get("filters")
+        or criteria.get("called") or criteria.get("filters") or criteria.get("engagement")
     )
 
 
@@ -130,6 +130,8 @@ def _describe_criteria(criteria, list_name=""):
             if len(values) > 3:
                 labels.append(f"+{len(values) - 3} more")
             parts.append(", ".join(labels))
+    if criteria.get("engagement"):
+        parts.append(segments.ENGAGEMENT_FILTERS.get(criteria["engagement"], ""))
     if criteria.get("stage"):
         parts.append(f"Stage: {criteria['stage'].title()}")
     if criteria.get("called"):
@@ -556,7 +558,7 @@ class BulkCampaigns:
             return None
         if "criteria" in scope:
             criteria = scope["criteria"]
-            if criteria.get("q"):
+            if criteria.get("q") or criteria.get("engagement"):
                 return None
             return (
                 {"list_id": criteria["list_id"], "called": criteria["called"],
@@ -769,6 +771,8 @@ class BulkCampaigns:
         fingerprint = field(data, "audience_key", 64)
         count = number(data, "eligible", 1)
         expected_cap = number(data, "daily_cap", 1)
+        tracking = data.get("tracking") if isinstance(data.get("tracking"), dict) else {}
+        tracking = {key: tracking[key] for key in ("opens", "clicks") if isinstance(tracking.get(key), bool)}
         with self.desk.db(True) as db:
             prior = db.execute("SELECT id FROM bulk_runs WHERE request_id=?", (request_id,)).fetchone()
             if prior:
@@ -784,15 +788,15 @@ class BulkCampaigns:
             db.execute("PRAGMA temp_store=FILE")
             run_id = db.execute(
                 """INSERT INTO bulk_runs(request_id,name,audience,messages,variant_b,sender_domain,
-                                         from_email,from_name,reply_to,window_json,starts,created,eligible)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                                         from_email,from_name,reply_to,window_json,starts,created,eligible,tracking_json)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (request_id, name, json.dumps(scope), json.dumps(messages), json.dumps(variant_b),
                  domain["domain"] if domain else self.s.ses_domain,
                  domain["from_email"] if domain else self.s.ses_from,
                  domain["from_name"] if domain else "",
                  domain["reply_to"] if domain else self.s.ses_reply_to,
                  json.dumps(window) if window else "{}",
-                 starts, now(), count),
+                 starts, now(), count, json.dumps(tracking)),
             ).lastrowid
             db.execute(
                 f"""INSERT INTO bulk_members(run_id,contact_id,batch,due,variant)
@@ -1621,6 +1625,7 @@ class BulkCampaigns:
                    JOIN bulk_members m ON m.run_id=a.run_id AND m.contact_id=a.contact_id
                    WHERE a.run_id=? ORDER BY a.id DESC LIMIT 20""", (run_id,),
             ).fetchall()
+            parts = campaign_metrics.breakdown(db, "bulk", run_id)
             variants = []
             if run["variant_b"]:
                 v_members = {r["variant"]: r["recipients"] for r in db.execute(
@@ -1644,6 +1649,7 @@ class BulkCampaigns:
                        WHERE bm.run_id=? GROUP BY bm.variant""",
                     (run["created"], run_id),
                 ).fetchall()}
+                v_engaged = parts["variants"]
                 for code in ("A", "B"):
                     stats = v_attempts.get(code, {})
                     acc = stats.get("accepted") or 0
@@ -1657,6 +1663,8 @@ class BulkCampaigns:
                         "replies": rep,
                         "reply_rate": round(100 * rep / acc, 1) if acc else 0.0,
                         "issues": stats.get("issues") or 0,
+                        **{key: v_engaged.get(code, {}).get(key, 0)
+                           for key in ("opened", "clicked", "open_rate", "click_rate", "ctor")},
                     })
             metrics = campaign_metrics.bulk_metrics(db, [run_id]).get(run_id) or campaign_metrics.finalize(
                 {"audience": run["eligible"]})
@@ -1670,10 +1678,8 @@ class BulkCampaigns:
                               THEN 1 ELSE 0 END) AS failed
                    FROM bulk_attempts WHERE run_id=? GROUP BY step ORDER BY step""", (run_id,),
             ).fetchall()
-            opens = {r["step"]: r["opened"] for r in db.execute(
-                """SELECT step, COUNT(*) AS opened FROM messages
-                   WHERE bulk_run_id=? AND opened IS NOT NULL GROUP BY step""", (run_id,),
-            ).fetchall()}
+            tracking = {kind: self.desk.tracking.enabled(kind, run.get("tracking_json"))
+                        for kind in ("opens", "clicks")}
             queued = {r["step"]: r["queued"] for r in db.execute(
                 """SELECT step, COUNT(*) AS queued FROM bulk_members
                    WHERE run_id=? AND state!='done' GROUP BY step""", (run_id,),
@@ -1682,13 +1688,13 @@ class BulkCampaigns:
         step_stats = []
         for index in range(len(run["messages"])):
             entry = step_rows.get(index, {"step": index, "accepted": 0, "delivered": 0, "failed": 0})
-            entry["opened"] = opens.get(index, 0)
+            engaged = parts["steps"].get(index) or campaign_metrics.finalize({})
+            entry.update({key: engaged[key] for key in ("opened", "clicked", "open_rate", "click_rate", "ctor")})
             entry["queued"] = queued.get(index, 0)
-            entry["open_rate"] = round(100 * entry["opened"] / entry["accepted"], 1) if entry["accepted"] else 0.0
             step_stats.append(entry)
         return {**run, "batches": [dict(batch) for batch in batches], "activity": [dict(item) for item in activity],
                 "variants": variants, "sender_status": self.status(), "metrics": metrics, "steps": step_stats,
-                "open_tracking": bool(getattr(self.s, "track_bulk_opens", True))}
+                "open_tracking": tracking["opens"], "tracking": tracking}
 
     def control(self, data):
         run_id = number(data, "id")
@@ -1881,7 +1887,7 @@ class BulkCampaigns:
             return False
         with self.desk.db() as db:
             current = db.execute(
-                f"""SELECT r.status,r.window_json,r.created AS run_created,({EMAIL_ELIGIBLE}) AS eligible
+                f"""SELECT r.status,r.window_json,r.tracking_json,r.created AS run_created,({EMAIL_ELIGIBLE}) AS eligible
                     FROM bulk_runs r CROSS JOIN contacts c
                     WHERE r.id=? AND c.id=?""", (row["run_id"], row["contact_id"]),
             ).fetchone()
@@ -1925,9 +1931,13 @@ class BulkCampaigns:
         url = f"{self.s.base_url}/unsubscribe/{self.token(row['contact_id'])}"
         raw_body = rendered.get("raw_body") or rendered["body"]
         body, html_body = self.desk.mailbox.render_email(raw_body, is_campaign=True, unsubscribe_url=url)
-        stored_html = html_body
-        if getattr(self.s, "track_bulk_opens", True):
-            html_body = self.with_pixel(html_body, self.open_pixel(attempt))
+        plain_body, stored_html = body, html_body
+        # Instrument a copy for the sender; the stored copy (CRM preview) stays clean.
+        opens, clicks = (self.desk.tracking.enabled(kind, current["tracking_json"]) for kind in ("opens", "clicks"))
+        track_ref = f"b{attempt}" if opens or clicks else ""
+        if track_ref:
+            html_body, body = self.desk.tracking.instrument(
+                track_ref, html_body, body, unsubscribe_url=url, opens=opens, clicks=clicks)
         try:
             if isinstance(self.sender, SmtpBulk):
                 provider_id = self.sender.send(
@@ -1935,11 +1945,11 @@ class BulkCampaigns:
                     from_email=row.get("from_email") or None, from_name=row.get("from_name") or None,
                     reply_to=row.get("reply_to") or None, html_body=html_body,
                 )
-            elif row.get("from_email") and isinstance(self.sender, SesBulk):
+            elif isinstance(self.sender, SesBulk):
                 provider_id = self.sender.send(
                     row["address"], rendered["subject"], body, url, attempt,
-                    from_email=row["from_email"], from_name=row.get("from_name") or None,
-                    reply_to=row.get("reply_to") or None,
+                    from_email=row.get("from_email") or None, from_name=row.get("from_name") or None,
+                    reply_to=row.get("reply_to") or None, html_body=html_body,
                 )
             else:
                 provider_id = self.sender.send(row["address"], rendered["subject"], body, url, attempt)
@@ -1956,15 +1966,20 @@ class BulkCampaigns:
                     """INSERT OR IGNORE INTO messages(
                            contact_id, campaign_id, bulk_run_id, kind, subject, body, rendered,
                            body_html, status, due, created, updated, provider_id, source_id,
-                           step, variant, delivery, send_attempted
-                       ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, 'accepted', ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                           step, variant, delivery, send_attempted, track_ref
+                       ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, 'accepted', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
-                        row["contact_id"], row["run_id"], msg_kind, rendered["subject"], raw_body, body,
+                        row["contact_id"], row["run_id"], msg_kind, rendered["subject"], raw_body, plain_body,
                         stored_html, stamp, stamp, stamp, provider_id, f"bulk-attempt:{attempt}",
                         row["step"], row.get("variant") or "A",
-                        "delivered" if not self.s.live else "", stamp,
+                        "delivered" if not self.s.live else "", stamp, track_ref,
                     ),
                 )
+                if track_ref:
+                    message = db.execute("SELECT id FROM messages WHERE source_id=?",
+                                         (f"bulk-attempt:{attempt}",)).fetchone()
+                    if message:
+                        self.desk.tracking.backfill(db, message["id"], track_ref)
         if outcome == "accepted":
             self.desk.bump_event("bulk_send")
         return True

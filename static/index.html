@@ -305,7 +305,7 @@
                   <option value="new">New</option><option value="attempted">Attempted</option><option value="engaged">Engaged</option>
                   <option value="qualified">Qualified</option><option value="booked">Booked</option><option value="won">Won</option><option value="lost">Closed</option>
                 </select>
-                <input id="prospect-bulk-owner" maxlength="80" placeholder="Assign owner…" aria-label="Bulk assign owner" style="max-width:150px;min-height:34px;">
+                <input id="prospect-bulk-owner" maxlength="80" placeholder="Assign owner…" aria-label="Bulk assign owner" class="bulk-owner-input">
                 <button type="button" id="prospect-bulk-apply-owner" class="secondary unibox-btn-xs">Assign</button>
                 <select id="prospect-bulk-list" aria-label="Add selected to list"><option value="">Add to list…</option></select>
                 <button type="button" id="prospect-bulk-dial" class="secondary unibox-btn-xs">☎ Power Dial</button>
@@ -420,7 +420,7 @@
               <button id="refresh" class="secondary" type="button">Refresh</button>
             </div>
           </div>
-          <div class="table-wrap campaign-table"><table><thead><tr><th scope="col">Campaign</th><th scope="col">Channel</th><th scope="col">Status</th><th scope="col">Sent</th><th scope="col" title="Recipients reached ÷ audience">Send rate</th><th scope="col" title="Failed or bounced ÷ send attempts">Fail rate</th><th scope="col" title="Recipients who opened ÷ recipients reached">Open rate</th><th scope="col" title="Recipients who replied ÷ recipients reached">Reply rate</th><th scope="col" title="Recipients marked Won ÷ recipients reached">Close rate</th></tr></thead><tbody id="campaign-rows"></tbody></table></div>
+          <div class="table-wrap campaign-table"><table><thead><tr><th scope="col">Campaign</th><th scope="col">Channel</th><th scope="col">Status</th><th scope="col">Sent</th><th scope="col" title="Recipients reached ÷ audience">Send rate</th><th scope="col" title="Failed or bounced ÷ send attempts">Fail rate</th><th scope="col" title="Recipients who opened ÷ recipients sent to">Open rate</th><th scope="col" title="Recipients who clicked ÷ recipients sent to">Click rate</th><th scope="col" title="Recipients who replied ÷ recipients sent to">Reply rate</th><th scope="col" title="Recipients marked Won ÷ recipients reached">Close rate</th></tr></thead><tbody id="campaign-rows"></tbody></table></div>
           <div id="campaign-empty" class="campaign-empty" hidden><h2>No campaigns yet</h2><p>Create an email or SMS sequence to get started.</p><a class="button secondary" href="#planner">Create a campaign</a></div>
         </section>
       </div>
@@ -963,6 +963,7 @@
         <div class="campaign-progress-wrap" aria-label="Send progress"><div class="campaign-progress-label"><span>Send progress</span><strong id="bulk-report-progress-text"></strong></div><div class="campaign-progress"><span id="bulk-report-progress"></span></div></div>
         <div id="bulk-report-rates" class="campaign-rates" aria-label="Campaign rates"></div>
         <div id="bulk-report-metrics" class="campaign-metrics" aria-label="Campaign counts"></div>
+        <div id="bulk-engagement" aria-label="Email engagement"></div>
         <section class="panel campaign-table-panel">
           <div class="section-head"><div><h2>Campaign details</h2><p>Everything this campaign was launched with.</p></div></div>
           <dl id="bulk-report-details" class="campaign-details"></dl>
@@ -996,6 +997,7 @@
         </header>
         <div id="campaign-report-rates" class="campaign-rates" aria-label="Campaign rates"></div>
         <div id="campaign-report-metrics" class="campaign-metrics" aria-label="Campaign results"></div>
+        <div id="campaign-engagement" aria-label="Email engagement"></div>
         <section class="panel campaign-table-panel" id="campaign-report-variants" hidden>
           <div class="section-head"><div><h2>A/B comparison</h2><p>Reply rates use unique recipients and accepted first messages.</p></div></div>
           <div class="table-wrap campaign-table"><table><thead><tr><th scope="col">Variant</th><th scope="col">Recipients</th><th scope="col">Accepted</th><th scope="col">Delivered</th><th scope="col">Replied</th><th scope="col">Reply rate</th><th scope="col">Opted out</th></tr></thead><tbody id="campaign-variant-rows"></tbody></table></div>
@@ -1043,6 +1045,7 @@
                   <div id="campaign-inline-segment">
                     <div id="campaign-primary-filters" class="facet-grid"></div>
                     <details class="campaign-options"><summary>More filters</summary><div id="campaign-more-filters" class="facet-grid"></div></details>
+                    <label class="engagement-filter">Email engagement<select id="campaign-audience-engagement"><option value="">Anyone</option><option value="opened">Opened</option><option value="clicked">Clicked</option><option value="not_opened">Did not open</option></select></label>
                     <p class="campaign-hint" id="campaign-inline-scope" hidden></p>
                   </div>
                 </div>
@@ -1135,6 +1138,8 @@
                 <div class="campaign-rules">
                   <div><strong>Stop on reply</strong><p>Replies, delivery failures, and opt-outs stop the remaining follow-ups for the contact on this channel.</p></div>
                   <label class="check"><input name="auto_reply" type="checkbox"> Use AI to route and answer eligible replies.</label>
+                  <label class="check" data-email><input name="track_opens" type="checkbox" checked> Track opens</label>
+                  <label class="check" data-email><input name="track_clicks" type="checkbox" checked> Track link clicks</label>
                   <label class="check" id="pay-switch" hidden><input name="auto_payment" type="checkbox"> Include the configured payment link when requested.</label>
                 </div>
                 <p class="campaign-hint" id="campaign-window-hint"></p>
@@ -1584,6 +1589,10 @@
               <div class="unibox-empty-head"><h2>Choose a conversation</h2><p>Select a thread from the list, or click <strong>+ New email</strong> or <strong>☎ Call</strong>.</p></div>
             </div>
             <div id="unibox-context-bar" class="unibox-context-bar" hidden></div>
+            <details id="unibox-engagement" class="unibox-engagement" hidden>
+              <summary id="unibox-engagement-summary">Email activity</summary>
+              <ul id="unibox-engagement-list" class="unibox-engagement-list"></ul>
+            </details>
             <p class="unibox-shortcut-hint" aria-hidden="true">Shortcuts: <kbd>J</kbd>/<kbd>K</kbd> navigate · <kbd>R</kbd> reply · <kbd>C</kbd> call · <kbd>1</kbd>–<kbd>5</kbd> status · <kbd>⌘↵</kbd> send</p>
 
             <!-- Inline Quick Forward Bar (hidden until Forward clicked) -->
@@ -1847,7 +1856,7 @@
             <textarea name="notes" rows="3" maxlength="4000" placeholder="Quick call notes…"></textarea>
             <label class="quick-task-row">
               <small class="hint">Follow-up reminder:</small>
-              <select name="followup_days" style="min-height:30px;padding:3px 8px;font-size:0.78rem;">
+              <select name="followup_days" class="followup-days-select">
                 <option value="0">None</option>
                 <option value="1">Tomorrow</option>
                 <option value="2">In 2 days</option>
@@ -1990,6 +1999,7 @@
         <label>Segment name<input name="name" maxlength="100" placeholder="Dentists in Texas" required></label>
         <div id="segment-primary-filters" class="facet-grid"></div>
         <details class="campaign-options"><summary>More filters</summary><div id="segment-more-filters" class="facet-grid"></div></details>
+        <label class="engagement-filter">Email engagement<select id="segment-engagement"><option value="">Anyone</option><option value="opened">Opened</option><option value="clicked">Clicked</option><option value="not_opened">Did not open</option></select></label>
         <p class="campaign-hint" id="segment-inherited" hidden></p>
         <div id="segment-preview-roster" hidden></div>
         <p class="campaign-hint" id="segment-status" role="status"></p>
@@ -2052,6 +2062,11 @@
           <h3 id="bulk-review-title" tabindex="-1">Review and schedule</h3>
           <dl id="bulk-facts" class="bulk-facts"></dl>
           <p class="campaign-hint">The estimate is SES base sending cost. Add-ons are billed separately.</p>
+          <fieldset class="bulk-tracking">
+            <legend>Tracking for this campaign</legend>
+            <label class="check"><input id="bulk-track-opens" type="checkbox" checked> Track opens</label>
+            <label class="check"><input id="bulk-track-clicks" type="checkbox" checked> Track link clicks</label>
+          </fieldset>
           <div class="actions"><button id="bulk-schedule" class="primary" type="button" disabled>Schedule</button></div>
         </section>
       </section>
@@ -2184,7 +2199,7 @@
     <div class="pd-header">
       <div>
         <strong id="pd-title">Power Dialer</strong>
-        <small id="pd-progress" class="hint" style="margin-left:10px;"></small>
+        <small id="pd-progress" class="hint pd-progress-note"></small>
       </div>
       <div class="pd-stats">
         <span>Dialed: <strong id="pd-stat-dialed">0</strong></span>
@@ -2240,6 +2255,7 @@
         <button type="button" role="tab" data-settings-tab="appearance" aria-selected="true">Appearance &amp; Themes</button>
         <button type="button" role="tab" data-settings-tab="team" aria-selected="false">Team Accounts</button>
         <button type="button" role="tab" data-settings-tab="mailboxes" aria-selected="false">Multi-Inbox Rotation</button>
+        <button type="button" role="tab" data-settings-tab="tracking" aria-selected="false">Email Tracking</button>
       </div>
 
       <section data-settings-pane="appearance" class="stack compact">
@@ -2262,6 +2278,25 @@
             <label>CloudTalk Agent ID (optional)<input name="ct_agent_id" maxlength="40" placeholder="e.g. 102"></label>
           </div>
           <div class="actions"><button type="submit" class="primary">Add team member</button></div>
+        </form>
+      </section>
+
+      <section data-settings-pane="tracking" class="stack compact" hidden>
+        <form id="settings-tracking-form" class="panel stack compact">
+          <h3>Email tracking</h3>
+          <p class="hint">Opens and clicks are tracked by this app for every campaign. Individual campaigns can switch them off when launching.</p>
+          <label class="check"><input name="track_opens" type="checkbox"> Track opens (hidden pixel)</label>
+          <label class="check"><input name="track_clicks" type="checkbox"> Track link clicks</label>
+          <label class="check"><input name="track_personal_emails" type="checkbox"> Also track one-to-one replies sent from the inbox</label>
+          <div class="grid">
+            <label>Tracking domain<input name="tracking_base_url" maxlength="300" placeholder="https://t.yourdomain.com (blank = app URL)"></label>
+            <label>Keep event detail for (days)<input name="tracking_retention_days" type="number" min="1" max="3650"></label>
+          </div>
+          <p id="settings-tracking-domain-note" class="hint" role="status"></p>
+          <div class="actions">
+            <button type="button" id="settings-tracking-check" class="secondary">Check CNAME</button>
+            <button type="submit" class="primary">Save tracking settings</button>
+          </div>
         </form>
       </section>
 

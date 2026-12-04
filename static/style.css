@@ -723,7 +723,8 @@ legend { color: #e4ddfa; font-size: .85rem; font-weight: 640; padding: 0 .35rem;
   nav a { padding: 6px 8px; font-size: .77rem; min-height: 34px; }
   .connection { margin: 0; padding: 9px; }
   .workspace-shell { margin-left: 0; }
-  .workspace-bar { min-height: 49px; padding: 6px 12px; }
+  .workspace-bar { min-height: 49px; padding: 6px 12px; flex-wrap: wrap; row-gap: 6px; }
+  .workspace-bar-right { flex-wrap: wrap; justify-content: flex-end; min-width: 0; max-width: 100%; }
   .workspace-search { min-width: 0; min-height: 33px; padding: 5px 10px; }
   .workspace-search kbd { display: none; }
   .workspace { padding: 18px 12px 34px; }
@@ -1018,3 +1019,9 @@ legend { color: #e4ddfa; font-size: .85rem; font-weight: 640; padding: 0 .35rem;
   color: #1746a2;
   text-decoration: underline;
 }
+
+/* Classes replacing inline style="" attributes (blocked by the CSP) */
+.bulk-owner-input { max-width: 150px; min-height: 34px; }
+.followup-days-select { min-height: 30px; padding: 3px 8px; font-size: 0.78rem; }
+.pd-progress-note { margin-left: 10px; }
+.engagement-filter { display: block; max-width: 260px; }

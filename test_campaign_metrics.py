@@ -75,9 +75,14 @@ class CampaignMetricsTest(unittest.TestCase):
         self.assertEqual(metrics["send_rate"], 100.0)
         self.assertEqual(metrics["failed"], 1)
         self.assertEqual(metrics["fail_rate"], 25.0)
+        # Engagement rates use ``sent`` (accepted minus the bounced one) as the denominator.
+        self.assertEqual(metrics["sent"], 3)
         self.assertEqual(metrics["opened"], 2)
-        self.assertEqual(metrics["open_rate"], 50.0)
+        self.assertEqual(metrics["open_rate"], 66.7)
         self.assertEqual(metrics["replied"], 1)
+        self.assertEqual(metrics["reply_rate"], 33.3)
+        self.assertEqual(metrics["bounced"], 1)
+        self.assertEqual(metrics["bounce_rate"], 25.0)        # bounced / attempts (3 sent + 1 failed)
         self.assertEqual(metrics["closed"], 1)
         self.assertEqual(metrics["close_rate"], 25.0)
 

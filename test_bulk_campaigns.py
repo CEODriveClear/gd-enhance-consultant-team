@@ -467,7 +467,12 @@ class BulkCampaignTest(unittest.TestCase):
         self.assertTrue(self.bulk.dispatch())
         _, subj, body, _, _ = self.sender.sent[0]
         self.assertEqual(subj, "For Practice Owner at Sooner Dental in Tulsa, Oklahoma")
-        self.assertIn("Hi Ava, love what you do in Dentists & Dental Practices at https://soonerdental.test (Tulsa, Oklahoma).", body)
+        # The plain-text link is tracked; the redirect target must still be the merged website.
+        with self.desk.db() as db:
+            original = db.execute("SELECT url FROM email_links WHERE ref='b1' AND idx=0").fetchone()["url"]
+        self.assertEqual(original, "https://soonerdental.test")
+        tracked = self.desk.tracking.click_url("b1", 0)
+        self.assertIn(f"Hi Ava, love what you do in Dentists & Dental Practices at {tracked} (Tulsa, Oklahoma).", body)
 
     def test_selected_prospect_ids_campaign_preview_assist_and_dispatch(self):
         self.desk.import_csv({

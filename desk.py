@@ -287,10 +287,18 @@ class Settings:
         self.email_from = get("EMAIL_FROM", self.smtp_user)
         self.email_reply_to = get("EMAIL_REPLY_TO", self.smtp_user)
         self.email_stream = get("EMAIL_BROADCAST_STREAM", "")
-        self.track_opens = get("TRACK_EMAIL_OPENS", "false").lower() in YES
-        self.track_clicks = get("TRACK_EMAIL_CLICKS", "false").lower() in YES
-        # Bulk / Campaign Studio emails embed a 1x1 open-tracking pixel unless turned off.
+        # Self-hosted engagement tracking (tracking.py) is on for every send path unless switched off.
+        # TRACK_BULK_OPENS is the legacy name for the open switch and is only read when
+        # TRACK_EMAIL_OPENS is unset.
         self.track_bulk_opens = get("TRACK_BULK_OPENS", "true").lower() in YES
+        self.track_opens = get("TRACK_EMAIL_OPENS", "true" if self.track_bulk_opens else "false").lower() in YES
+        self.track_clicks = get("TRACK_EMAIL_CLICKS", "true").lower() in YES
+        self.tracking_base_url = (get("TRACKING_BASE_URL", "").strip() or self.base_url).rstrip("/")
+        self.track_personal_emails = get("TRACK_PERSONAL_EMAILS", "false").lower() in YES
+        try:
+            self.tracking_retention_days = max(1, int(get("TRACKING_RETENTION_DAYS", "395") or "395"))
+        except ValueError:
+            self.tracking_retention_days = 395
         self.openai_key = get("OPENAI_API_KEY", "")
         self.openai_model = get("OPENAI_MODEL", "gpt-4.1-mini")
         self.anthropic_key = get("ANTHROPIC_API_KEY", "").strip()
@@ -383,8 +391,17 @@ class Desk:
         from unibox import VoiceManager
         self.mailbox = MailboxManager(self)
         self.voice = VoiceManager(self)
+        from tracking import Tracker
+        self.tracking = Tracker(self)
+        import tracking_settings
+        tracking_settings.apply(self)  # DB-saved tracking settings override the environment defaults
         if hasattr(self.providers, "attach_mailbox"):
             self.providers.attach_mailbox(self.mailbox)
+
+    def tracking_nightly(self):
+        """Nightly upkeep hook: purge old email events and refresh hot-lead status."""
+        import tracking_settings
+        return tracking_settings.nightly(self)
 
     def bump_event(self, kind="update"):
         with self._event_lock:
@@ -462,14 +479,16 @@ class Desk:
                               "window_json": "TEXT NOT NULL DEFAULT '{}'",
                               "audience_json": "TEXT NOT NULL DEFAULT '{}'",
                               "variant_b_json": "TEXT NOT NULL DEFAULT '{}'",
-                              "cancelled": "INTEGER NOT NULL DEFAULT 0"},
+                              "cancelled": "INTEGER NOT NULL DEFAULT 0",
+                              "tracking_json": "TEXT NOT NULL DEFAULT '{}'"},
                 "messages": {"step": "INTEGER NOT NULL DEFAULT 0", "variant": "TEXT NOT NULL DEFAULT 'A'",
                              "delivery": "TEXT NOT NULL DEFAULT ''", "delivery_detail": "TEXT NOT NULL DEFAULT ''",
                              "send_attempted": "INTEGER", "clicked": "INTEGER",
                              "unsubscribe": "INTEGER NOT NULL DEFAULT 0", "niche_slug": "TEXT NOT NULL DEFAULT ''",
                              "email_message_id": "TEXT NOT NULL DEFAULT ''",
                              "body_html": "TEXT NOT NULL DEFAULT ''",
-                             "bulk_run_id": "INTEGER"},
+                             "bulk_run_id": "INTEGER",
+                             "track_ref": "TEXT NOT NULL DEFAULT ''"},
                 "prospects": {"deal_value_cents": "INTEGER NOT NULL DEFAULT 0",
                               "deal_probability": "INTEGER NOT NULL DEFAULT 0",
                               "expected_close": "TEXT NOT NULL DEFAULT ''"},
@@ -478,7 +497,8 @@ class Desk:
                               "from_email": "TEXT NOT NULL DEFAULT ''",
                               "from_name": "TEXT NOT NULL DEFAULT ''",
                               "reply_to": "TEXT NOT NULL DEFAULT ''",
-                              "window_json": "TEXT NOT NULL DEFAULT '{}'"},
+                              "window_json": "TEXT NOT NULL DEFAULT '{}'",
+                              "tracking_json": "TEXT NOT NULL DEFAULT '{}'"},
                 "bulk_members": {"variant": "TEXT NOT NULL DEFAULT 'A'"},
                 "bulk_attempts": {"variant": "TEXT NOT NULL DEFAULT 'A'"},
                 "imports": {"consent_confirmed": "INTEGER NOT NULL DEFAULT 1"},
@@ -544,6 +564,7 @@ class Desk:
                 db.execute(f"CREATE INDEX IF NOT EXISTS prospect_profiles_{column} ON prospect_profiles({column},prospect_id)")
             db.execute("CREATE INDEX IF NOT EXISTS message_review_contact ON messages(contact_id) WHERE status='review'")
             db.execute("CREATE INDEX IF NOT EXISTS message_bulk_run ON messages(bulk_run_id, contact_id, id)")
+            db.execute("CREATE INDEX IF NOT EXISTS message_track_ref ON messages(track_ref) WHERE track_ref != ''")
             db.execute("CREATE INDEX IF NOT EXISTS prospects_deals ON prospects(stage, deal_value_cents, deal_probability) WHERE deal_value_cents > 0")
             db.execute("CREATE INDEX IF NOT EXISTS contacts_lead_status ON contacts(lead_status) WHERE lead_status != 'lead' AND suppressed = 0")
             db.execute("CREATE INDEX IF NOT EXISTS messages_inbound_kind ON messages(kind, status, contact_id, id) WHERE kind = 'inbound'")
@@ -870,6 +891,12 @@ class Desk:
         with self.db(True) as db:
             return self.queue_campaign(db, data)
 
+    @staticmethod
+    def tracking_choice(data):
+        """Per-campaign ``{"opens": bool, "clicks": bool}`` override saved atomically with the campaign."""
+        tracking = data.get("tracking") if isinstance(data.get("tracking"), dict) else {}
+        return {key: tracking[key] for key in ("opens", "clicks") if isinstance(tracking.get(key), bool)}
+
     def queue_campaign(self, db, data):
         if data.get("confirm_send") is not True:
             raise Invalid("Confirm the campaign send.")
@@ -900,11 +927,13 @@ class Desk:
         next_batch = contacts[-1]["id"] if has_more else None
         campaign = db.execute(
             """INSERT INTO campaigns(request_id,name,channel,subject,body,followup,delay_hours,auto_reply,auto_payment,
-                      created,offer_json,sequence_json,starts,next_batch,window_json,audience_json,variant_b_json)
-               VALUES (?,?,?,?,?,'',0,?,?,?,?,?,?,?,?,?,?)""",
+                      created,offer_json,sequence_json,starts,next_batch,window_json,audience_json,variant_b_json,
+                      tracking_json)
+               VALUES (?,?,?,?,?,'',0,?,?,?,?,?,?,?,?,?,?,?)""",
             (request_id, name, channel, subject, body, data.get("auto_reply") is True,
              data.get("auto_payment") is True, now(), json.dumps(offer), json.dumps(sequence), starts,
-             next_batch, json.dumps(window), json.dumps(audience), json.dumps(variant or {})),
+             next_batch, json.dumps(window), json.dumps(audience), json.dumps(variant or {}),
+             json.dumps(self.tracking_choice(data))),
         ).lastrowid
         db.executemany("INSERT INTO campaign_niche_sequences VALUES (?,?,?,?,?)", (
             (campaign, slug, copy["subject"], copy["body"], json.dumps(copy["steps"])) for slug, copy in overrides.items()
@@ -945,6 +974,10 @@ class Desk:
             facets, facet_values = segments.predicates(criteria["filters"])
             clauses += ["p.id IS NOT NULL", *selected, *facets]
             params += values + facet_values
+            if criteria.get("engagement"):
+                engaged, engaged_values = segments.engagement_predicate(criteria["engagement"])
+                clauses.append(engaged)
+                params += engaged_values
             if stage and stage != criteria["stage"]:
                 clauses.append(f"{prospects.STAGE_SQL}=?")
                 params.append(stage)
@@ -1298,6 +1331,30 @@ class Desk:
         )
         return True
 
+    def instrument_outgoing(self, db, row, outgoing):
+        """Add the tracking pixel and click links to an email that is about to be sent (ref ``m{id}``).
+
+        Personal one-to-one mail is left alone unless TRACK_PERSONAL_EMAILS is on, and a campaign's
+        ``tracking_json`` can switch opens / clicks off for its own mail.  Call inside the write transaction.
+        """
+        if row["channel"] != "email" or not (outgoing.get("html_body") or outgoing.get("body")):
+            return outgoing
+        if row["kind"] not in ("initial", "followup") and not self.s.track_personal_emails:
+            return outgoing
+        overrides = ""
+        if row["campaign_id"]:
+            campaign = db.execute("SELECT tracking_json FROM campaigns WHERE id=?", (row["campaign_id"],)).fetchone()
+            overrides = campaign["tracking_json"] if campaign else ""
+        opens, clicks = (self.tracking.enabled(kind, overrides) for kind in ("opens", "clicks"))
+        if not (opens or clicks):
+            return outgoing
+        ref = f"m{row['id']}"
+        markup, plain = self.tracking.instrument(
+            ref, outgoing.get("html_body") or "", outgoing.get("body") or "",
+            unsubscribe_url=outgoing.get("unsubscribe_url") or "", opens=opens, clicks=clicks, db=db)
+        db.execute("UPDATE messages SET track_ref=? WHERE id=?", (ref, row["id"]))
+        return dict(outgoing, html_body=markup, body=plain)
+
     def dispatch(self):
         row = self.claim("queued", "sending")
         if row is None:
@@ -1354,6 +1411,8 @@ class Desk:
                     stored_html = stored_html.replace("cid:gd-signature-banner", self.mailbox.signature()["banner_url"])
                 db.execute("UPDATE messages SET subject=?,rendered=?,body_html=?,send_attempted=? WHERE id=?",
                            (outgoing["subject"], outgoing["body"], stored_html, now(), row["id"]))
+                # Stored copies stay clean (the CRM preview must not fire the pixel); only the sender gets tracking.
+                outgoing = self.instrument_outgoing(db, row, outgoing)
             provider_id = self.providers.send(outgoing)
         except (ProviderError, Invalid) as exc:
             status = "unknown" if isinstance(exc, ProviderError) and exc.uncertain else "failed"
@@ -1430,8 +1489,11 @@ class Desk:
             raise Invalid("Choose a valid prospect stage.")
         if called not in ("", "called", "uncalled"):
             raise Invalid("Choose a valid call filter.")
-        return {"list_id": number({"list_id": 0, **data}, "list_id", 0), "q": field(data, "q", 120, False),
-                "stage": stage, "called": called, "filters": segments.clean_filters(data.get("filters", {}), Invalid)}
+        criteria = {"list_id": number({"list_id": 0, **data}, "list_id", 0), "q": field(data, "q", 120, False),
+                    "stage": stage, "called": called, "filters": segments.clean_filters(data.get("filters", {}), Invalid)}
+        if engagement := segments.clean_engagement(data.get("engagement"), Invalid):
+            criteria["engagement"] = engagement
+        return criteria
 
     def directory_settings(self, data):
         criteria = self.prospect_criteria(data)
@@ -2747,15 +2809,37 @@ class Desk:
                                   WHERE campaign_id=? AND contact_id=? AND kind='followup' AND status='queued'""",
                                (stamp, row["campaign_id"], row["contact_id"]))
 
-    def demo_open(self, message_id):
+    DEMO_BROWSER = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) "
+                    "Version/17.0 Safari/605.1.15")
+
+    def demo_open(self, message_id, click=False):
+        """Demo mode: simulate a person opening the email, or (``click``) clicking its first tracked link."""
+        from tracking import HONEYPOT_IDX, TOO_FAST_SECONDS
         with self.db() as db:
             row = db.execute(
-                """SELECT m.provider_id FROM messages m JOIN contacts c ON c.id=m.contact_id
+                """SELECT m.provider_id,m.track_ref,m.send_attempted FROM messages m JOIN contacts c ON c.id=m.contact_id
                    WHERE m.id=? AND m.status='accepted' AND c.channel='email'""", (message_id,),
             ).fetchone()
-        if not row:
-            raise Invalid("Select an email accepted by the demo sender.")
-        self.record_open(row["provider_id"])
+            if not row:
+                raise Invalid("Select an email accepted by the demo sender.")
+            link = None
+            if click:
+                link = db.execute(
+                    "SELECT idx FROM email_links WHERE ref=? AND idx<? ORDER BY idx LIMIT 1",
+                    (row["track_ref"] or "", HONEYPOT_IDX)).fetchone() if row["track_ref"] else None
+                if link is None:
+                    raise Invalid("This email has no tracked link to click.")
+        if row["track_ref"]:
+            token = self.tracking.open_url(row["track_ref"]).rsplit("/t/o/", 1)[1]
+            self.tracking.record("open", token, method="GET", user_agent=self.DEMO_BROWSER, ip="203.0.113.7")
+        else:   # sent before tracking existed: only the first-open cache can record it
+            self.record_open(row["provider_id"])
+        if link is not None:
+            ref = row["track_ref"]
+            token = self.tracking.click_url(ref, link["idx"]).rsplit("/t/c/", 1)[1]
+            # A real person needs a moment; clicks inside TOO_FAST_SECONDS of the send are classed as scanners.
+            at = max(int(time.time()), (row["send_attempted"] or 0) + TOO_FAST_SECONDS)
+            self.tracking.record("click", token, method="GET", user_agent=self.DEMO_BROWSER, ip="203.0.113.7", at=at)
 
 
     def known_emails(self, addresses):

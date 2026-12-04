@@ -340,8 +340,76 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.handle_api(False)
 
+    def do_HEAD(self):
+        # Link scanners probe with HEAD; only the tracking endpoints answer it.
+        if re.fullmatch(r"/t/(o|c)/[A-Za-z0-9_.-]{1,120}", urlsplit(self.path).path):
+            self.handle_api(False)
+        else:
+            self.send_error(405)
+
     def do_POST(self):
         self.handle_api(True)
+
+    def client_ip(self):
+        if self.settings.live:
+            # Behind the platform proxy the last X-Forwarded-For entry is the one the proxy appended.
+            forwarded = self.headers.get("X-Forwarded-For", "").split(",")[-1].strip()
+            if forwarded:
+                return forwarded[:64]
+        return str(self.client_address[0])[:64]
+
+    def tracking_rate_ok(self, token):
+        """Limit repeat hits on one email from one IP: over 120/min we still serve but skip recording.
+
+        Keyed by IP *and* tracked email, not IP alone: Gmail/Outlook/Apple image proxies fetch for thousands of
+        recipients from a few shared IPs, and a per-IP cap would silently drop real opens after a big send.
+        Tokens are HMAC-signed, so a client cannot mint new refs to dodge the limit.
+        """
+        hits = self.server.__dict__.setdefault("_tracking_hits", {})
+        minute = int(time.time() // 60)
+        key = (self.client_ip(), token.split(".", 1)[0])
+        if len(hits) > 50000:
+            hits.clear()
+        window = hits.get(key)
+        if window is None or window[0] != minute:
+            window = hits[key] = [minute, 0]
+        window[1] += 1
+        return window[1] <= 120
+
+    def tracking_lookup(self, kind, token):
+        with self.desk.db(True) as db:
+            parsed = self.desk.tracking._parse(kind, token, db)
+            if parsed is None:
+                return None
+            if kind == "open":
+                return ""
+            row = db.execute("SELECT url FROM email_links WHERE ref=? AND idx=?", parsed).fetchone()
+            return row["url"] if row else None
+
+    def tracking_hit(self, kind, token, post):
+        if post:
+            raise Rejected(405, "Method not allowed.")
+        tracker = self.desk.tracking
+        head = self.command == "HEAD"
+        if self.tracking_rate_ok(token):
+            result = tracker.record(kind, token, method=self.command, user_agent=self.headers.get("User-Agent", ""),
+                                    ip=self.client_ip())
+        else:
+            result = self.tracking_lookup(kind, token)  # rate limited: serve, don't record
+        if kind == "open":
+            self.output(200, b"" if head else OPEN_PIXEL, "image/gif", {
+                "Cache-Control": "no-store, no-cache, must-revalidate, private", "Pragma": "no-cache"},
+                compress=False, cache_control="no-store, no-cache, must-revalidate, private")
+            return
+        if not result:
+            self.output(404, "" if head else "Link not found.", "text/plain; charset=utf-8")
+            return
+        self.send_response(302)
+        self.send_header("Location", result)
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Length", "0")
+        self._send_security_headers("no-store")
+        self.end_headers()
 
     def do_PATCH(self):
         self.handle_api(True)
@@ -391,9 +459,13 @@ class Handler(BaseHTTPRequestHandler):
                 payload = self.server.studio.route_public(self.command, path, query, data)
                 self.output(200, payload)
                 return
+            if tracked := re.fullmatch(r"/t/(o|c)/([A-Za-z0-9_.-]{1,120})", path):
+                self.tracking_hit("open" if tracked[1] == "o" else "click", tracked[2], post)
+                return
             if open_pixel := re.fullmatch(r"/o/([1-9][0-9]{0,18}-[0-9a-f]{32})\.gif", path):
-                if not post:
-                    self.server.bulk_campaigns.record_open(open_pixel[1])
+                if not post and self.tracking_rate_ok(open_pixel[1]):
+                    self.desk.tracking.legacy_open(open_pixel[1], user_agent=self.headers.get("User-Agent", ""),
+                                                   ip=self.client_ip())
                 self.output(200, OPEN_PIXEL, "image/gif", compress=False)
                 return
             if bulk_link := re.fullmatch(r"/(?:bulk-)?unsubscribe/([1-9][0-9]{0,18}-[0-9a-f]{64})", path):
@@ -515,6 +587,27 @@ class Handler(BaseHTTPRequestHandler):
                     self.output(200, self.server.bulk_campaigns.runs())
                 elif path == "/api/campaigns/performance":
                     self.output(200, campaign_metrics.overview(self.desk))
+                elif (engagement_path := re.fullmatch(
+                        r"/api/campaigns/(bulk/)?([0-9]{1,16})/engagement|/api/contacts/([0-9]{1,16})/engagement", path)):
+                    query = parse_qs(urlsplit(self.path).query, max_num_fields=10)
+                    bucket = query.get("bucket", [None])[0]
+                    if bucket not in (None, "hour", "day"):
+                        raise Invalid("Choose hour or day buckets.")
+                    bots = query.get("include_bots", ["0"])[0] == "1"
+                    try:
+                        if engagement_path[3]:
+                            with self.desk.db() as db:
+                                payload = campaign_metrics.contact_engagement(db, int(engagement_path[3]), include_bots=bots)
+                        else:
+                            kind = "bulk_run_id" if engagement_path[1] else "campaign_id"
+                            payload = campaign_metrics.engagement_for(
+                                self.desk, **{kind: int(engagement_path[2])}, bucket=bucket, include_bots=bots)
+                    except LookupError:
+                        raise Rejected(404, "Campaign was not found.") from None
+                    self.output(200, payload)
+                elif path == "/api/tracking/settings":
+                    import tracking_settings
+                    self.output(200, tracking_settings.current(self.desk))
                 elif path == "/api/campaigns/bulk/assistant":
                     self.output(200, self.server.bulk_campaigns.assistant_catalog())
                 elif path == "/api/campaigns/bulk/domains":
@@ -892,6 +985,15 @@ class Handler(BaseHTTPRequestHandler):
             result = desk.compose_email(data)
         elif path == "/api/inbox/lookup":
             result = desk.lookup_email_recipient(data.get("email") or data.get("to") or "")
+        elif path == "/api/tracking/settings":
+            import tracking_settings
+            result = tracking_settings.save(desk, data, Invalid)
+        elif path == "/api/tracking/check-domain":
+            import tracking_settings
+            result = tracking_settings.check_domain(desk, field(data, "domain", 300))
+        elif path == "/api/tracking/campaign":
+            import tracking_settings
+            result = tracking_settings.set_campaign(desk, data.get("kind"), data.get("id"), data, Invalid)
         elif path == "/api/inbox/config":
             result = desk.mailbox.save_config(data, address_for, field, number, Invalid)
         elif path == "/api/inbox/disconnect":
@@ -939,7 +1041,7 @@ class Handler(BaseHTTPRequestHandler):
             desk.receive(contact["channel"], contact["address"], field(data, "body", 4000),
                          "demo:" + uuid.uuid4().hex)
         elif path == "/api/demo/open" and not self.settings.live:
-            desk.demo_open(number(data, "message_id"))
+            desk.demo_open(number(data, "message_id"), click=data.get("click") is True)
         else:
             raise Rejected(404, "Action not found.")
         self.output(200, result)
@@ -1136,10 +1238,20 @@ class Handler(BaseHTTPRequestHandler):
         detail, suppress = "", False
         if kind == "Delivery":
             event = "delivered"
-        elif kind == "Open" and s.track_opens:
-            event = "open"
-        elif kind == "Click" and s.track_clicks:
-            event = "click"
+        elif kind in ("Open", "Click"):
+            # Mail sent before our own engine was switched on still reports through Postmark.
+            metadata = data.get("Metadata")
+            local = metadata.get("crm_id") if isinstance(metadata, dict) else None
+            if isinstance(local, str) and re.fullmatch(r"[0-9]{1,16}", local):
+                received = data.get("ReceivedAt")
+                try:
+                    at = int(datetime.fromisoformat(str(received).replace("Z", "+00:00")).timestamp())
+                except ValueError:
+                    at = None
+                self.desk.tracking.record_external(
+                    int(local), "open" if kind == "Open" else "click", at=at,
+                    url=str(data.get("OriginalLink") or "")[:2000], user_agent=str(data.get("UserAgent") or "")[:300])
+            return
         elif kind == "Bounce":
             event, detail = "bounced", "Email bounced"
             suppress = data.get("Inactive") is True or data.get("Type") == "HardBounce"
@@ -1212,6 +1324,7 @@ def worker(desk, stop):
                 desk.recover_stale()
                 recovered = now_mono + 30
             classified = desk.process_inbound()
+            desk.tracking_nightly()
             if now_mono >= next_ai_tag:
                 if classify_pending_contacts(desk, limit=3):
                     classified = True

@@ -128,6 +128,11 @@ class Campaigns:
                 raise Invalid("Use a valid variant B.")
             clean["variant_b"] = {"body": field(variant, "body", limit, False),
                                   "subject": field(variant, "subject", 130, False)}
+        tracking = payload.get("tracking")
+        if tracking is not None:
+            if not isinstance(tracking, dict):
+                raise Invalid("Use valid tracking settings.")
+            clean["tracking"] = {key: tracking[key] for key in ("opens", "clicks") if isinstance(tracking.get(key), bool)}
         clean["segment_id"] = number({"segment_id": 0, **payload}, "segment_id", 0)
         if payload.get("criteria") is not None or "filters" in payload:
             clean["criteria"] = self.desk.prospect_criteria(payload.get("criteria", payload))
@@ -314,7 +319,7 @@ class Campaigns:
         if not scale.ready(db):
             return None
         if criteria := scope.get("criteria"):
-            if criteria["q"]:
+            if criteria["q"] or criteria.get("engagement"):
                 return None
             return {key: criteria[key] for key in ("list_id", "filters", "called")} | {
                 "stage": criteria["stage"] or scope["stage"],
@@ -519,6 +524,8 @@ class Campaigns:
                                               "steps": json.loads(row["sequence_json"])}
                          for row in db.execute("SELECT * FROM campaign_niche_sequences WHERE campaign_id=?", (campaign_id,))}
             metrics = campaign_metrics.desk_metrics(db, [campaign_id]).get(campaign_id) or campaign_metrics.finalize({})
+            by_variant = campaign_metrics.breakdown(db, "campaign", campaign_id)["variants"]
+            tracking = campaign_metrics.tracking_flags(self.desk, db, campaign_id=campaign_id)
         audience = json.loads(campaign["audience_json"])
         sequence = json.loads(campaign["sequence_json"])
         if not sequence and campaign["followup"]:
@@ -539,10 +546,11 @@ class Campaigns:
             "id": campaign_id, "paused": bool(campaign["paused"]), "cancelled": bool(campaign["cancelled"]),
             "next_batch": campaign["next_batch"], "starts": campaign["starts"], "payload": payload,
             "list_name": audience.get("list_name") or audience.get("segment_name") or ("Prospect segment" if payload["criteria"] else ""),
-            "stats": [dict(row) for row in rows],
+            "stats": [{**dict(row), **{key: by_variant.get(row["variant"], {}).get(key, 0)
+                                       for key in ("opened", "clicked")}} for row in rows],
             "steps": [dict(row) for row in stages], "activity": [dict(row) for row in events[:30]],
             "next": events[29]["id"] if len(events) > 30 else None,
-            "metrics": metrics,
+            "metrics": metrics, "tracking": tracking,
         }
 
     def cancel(self, data):

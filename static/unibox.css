@@ -1333,3 +1333,9 @@ a.button,
     max-height: 260px;
   }
 }
+
+.unibox-engagement { margin: 0 0 8px; font-size: 13px; }
+.unibox-engagement summary { cursor: pointer; font-weight: 600; }
+.unibox-engagement-list { list-style: none; margin: 6px 0 0; padding: 0; max-height: 180px; overflow: auto; }
+.unibox-engagement-item { display: flex; flex-wrap: wrap; gap: 4px 10px; padding: 3px 0; }
+.bulk-tracking { border: 0; padding: 0; margin: 0 0 8px; display: flex; flex-wrap: wrap; gap: 4px 16px; }

@@ -350,6 +350,41 @@
     }
   }
 
+  // Email engagement timeline for the open contact (opens / clicks, humans only).
+  async function renderEngagement(id) {
+    const box = $("#unibox-engagement");
+    if (!box) return;
+    let recent = [];
+    try {
+      recent = (await api("/api/contacts/" + id + "/engagement")).recent || [];
+    } catch {
+      recent = [];
+    }
+    if (contactId !== id) return;
+    const list = $("#unibox-engagement-list");
+    box.hidden = !recent.length;
+    if (!recent.length) {
+      list.replaceChildren();
+      return;
+    }
+    const opens = recent.filter(e => e.kind === "open").length;
+    const clicks = recent.length - opens;
+    $("#unibox-engagement-summary").textContent = `Email activity · ${opens} open${opens === 1 ? "" : "s"} · ${clicks} click${clicks === 1 ? "" : "s"}`;
+    list.replaceChildren(...recent.slice(0, 30).map(event => {
+      const item = node("li", undefined, "unibox-engagement-item");
+      item.append(node("strong", event.kind === "click" ? "Clicked" : "Opened"));
+      if (event.kind === "click" && event.url) {
+        const link = node("span", event.url.length > 60 ? event.url.slice(0, 57) + "…" : event.url, "hint");
+        link.title = event.url;
+        item.append(link);
+      }
+      const where = [event.campaign, event.step ? "step " + (event.step + 1) : ""].filter(Boolean).join(" · ");
+      if (where) item.append(node("span", where, "hint"));
+      item.append(node("time", campaignDate(event.at), "hint"));
+      return item;
+    }));
+  }
+
   function renderContextBar(prospect, contact) {
     const bar = $("#unibox-context-bar");
     if (!bar) return;
@@ -405,6 +440,7 @@
     if (contactId !== id) return;
     currentContact = contact;
     renderContextBar(prospect, contact);
+    void renderEngagement(id);
     if (changed) {
       $("#reply").reset();
       $("#simulate").reset();

@@ -198,6 +198,11 @@ const SegmentUI = (() => {
   }
 
 
+  function withEngagement(scope, value) {
+    const {engagement: _drop, ...rest} = scope;
+    return value ? {...rest, engagement: value} : rest;
+  }
+
   function withFilter(scope, key, values) {
     const filters = {...scope.filters};
     if (values.length) filters[key] = values;
@@ -251,6 +256,17 @@ const SegmentUI = (() => {
     }
   }
 
+  const engagement = $("#segment-engagement");
+  engagement.addEventListener("change", () => {
+    const {engagement: _drop, ...rest} = criteria;
+    criteria = engagement.value ? {...rest, engagement: engagement.value} : rest;
+    request?.abort();
+    clearTimeout(timer);
+    rosterPanel.clear();
+    save.disabled = true;
+    timer = setTimeout(preview, 125);
+  });
+
   function change(key, values) {
     criteria = withFilter(criteria, key, values);
     request?.abort();
@@ -270,6 +286,7 @@ const SegmentUI = (() => {
     done = onSave;
     criteria = {...(record?.criteria || scope), filters: {...(record?.criteria || scope).filters}};
     form.reset();
+    engagement.value = criteria.engagement || "";
     form.querySelector("details.campaign-options").open = false;
     name.value = record?.name || "";
     named = Boolean(record);
@@ -331,5 +348,5 @@ const SegmentUI = (() => {
     }
   });
 
-  return {filterMenus, roster, open, useInCampaign: audienceToPlanner, takeAudience, withFilter, valid, primaryFields, otherFields};
+  return {filterMenus, roster, open, useInCampaign: audienceToPlanner, takeAudience, withFilter, withEngagement, valid, primaryFields, otherFields};
 })();

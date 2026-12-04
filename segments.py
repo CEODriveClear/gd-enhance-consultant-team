@@ -158,3 +158,37 @@ def format_options(key, filters, scope, labels, *, available_only=False):
             item["group"] = COUNTRIES.get(item["value"].split("-", 1)[0], "")
     return sorted(choices, key=lambda item: (not item["value"], item.get("group") == "Canada",
                                                     item["label"].casefold()))
+
+
+# Engagement segment filters (email tracking).  They are contact-level predicates over ``email_events``
+# (human traffic only) and combine with the prospect facets above through the ``contacts`` alias.
+ENGAGEMENT_FILTERS = {"opened": "Opened", "clicked": "Clicked", "not_opened": "Did not open"}
+
+
+def clean_engagement(value, invalid):
+    if value in (None, ""):
+        return ""
+    if value not in ENGAGEMENT_FILTERS:
+        raise invalid("Choose a valid engagement filter.")
+    return value
+
+
+def engagement_predicate(value, *, contact="c", since=0):
+    """``(sql, params)`` selecting contacts by engagement; ``('', ())`` when ``value`` is empty.
+
+    "Opened" counts a human open or human click (a click implies an open). "Did not open" means the
+    contact received at least one tracked email and has no human open or click.  ``since`` limits events to
+    those at or after that unix time.
+    """
+    if not value:
+        return "", ()
+    if value not in ENGAGEMENT_FILTERS:
+        raise ValueError("Unknown engagement filter.")
+    human = f"SELECT 1 FROM email_events e WHERE e.contact_id={contact}.id AND e.agent='human' AND e.at>=?"
+    if value == "clicked":
+        return f"EXISTS ({human} AND e.kind='click')", (int(since),)
+    if value == "opened":
+        return f"EXISTS ({human})", (int(since),)
+    sent = (f"SELECT 1 FROM messages m WHERE m.contact_id={contact}.id AND m.track_ref!='' "
+            "AND m.status='accepted' AND m.delivery NOT IN ('failed','bounced','complained','rejected')")
+    return f"(EXISTS ({sent}) AND NOT EXISTS ({human}))", (int(since),)

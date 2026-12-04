@@ -164,6 +164,14 @@
     plannerRoster.show(hasAudience(selection) && (!inline || selection.channel === "sms") ? selection : null);
   }
 
+  const campaignEngagement = $("#campaign-audience-engagement");
+  campaignEngagement.addEventListener("change", () => {
+    inlineCriteria = SegmentUI.withEngagement(inlineCriteria, campaignEngagement.value);
+    fields.after_contact_id.value = 0;
+    showPlannerRoster();
+    changed();
+  });
+
   function changeInlineFilter(key, values) {
     inlineCriteria = SegmentUI.withFilter(inlineCriteria, key, values);
     fields.after_contact_id.value = 0;
@@ -175,6 +183,7 @@
     if (!selection) return;
     fields.audience_mode.value = "segment";
     inlineCriteria = selection.criteria || {filters: {}};
+    campaignEngagement.value = inlineCriteria.engagement || "";
     setSegmentChoices(selection.segment_id || 0);
     fields.after_contact_id.value = 0;
     showPlannerRoster();
@@ -195,20 +204,22 @@
   const RATE_INFO = [
     ["send_rate", "Send rate", "reached", "audience", "recipients reached", "send"],
     ["fail_rate", "Fail rate", "failed", "attempts", "sends failed or bounced", "triangle-alert"],
-    ["open_rate", "Open rate", "opened", "reached", "recipients opened", "mail"],
-    ["reply_rate", "Reply rate", "replied", "reached", "recipients replied", "message-square"],
+    ["open_rate", "Open rate", "opened", "recipients", "recipients opened", "mail"],
+    ["reply_rate", "Reply rate", "replied", "recipients", "recipients replied", "message-square"],
     ["close_rate", "Close rate", "closed", "reached", "recipients closed (won)", "calendar-check"],
   ];
 
-  function rateCards(container, metrics, {openTracking = true} = {}) {
+  // Report pages show open/reply rates in the engagement row, so they pass ``skip`` to avoid repeating them.
+  const REPORT_SKIP = ["open_rate", "reply_rate"];
+  function rateCards(container, metrics, {skip = []} = {}) {
     const target = $(container);
     if (!target) return;
     if (!metrics) { target.replaceChildren(); return; }
-    target.replaceChildren(...RATE_INFO.map(([key, label, part, whole, caption, glyph]) => {
+    target.replaceChildren(...RATE_INFO.filter(([key]) => !skip.includes(key)).map(([key, label, part, whole, caption, glyph]) => {
       const card = node("div", undefined, "campaign-rate campaign-rate-" + key.replace("_rate", ""));
       const top = node("div", undefined, "campaign-metric-label");
       top.append(node("span", label), icon(glyph));
-      const value = node("strong", key === "open_rate" && !openTracking && !metrics.opened ? "Off" : percent(metrics[key]));
+      const value = node("strong", percent(metrics[key]));
       const bar = node("div", undefined, "campaign-rate-bar");
       const fill = node("span");
       fill.style.width = Math.min(100, Number(metrics[key]) || 0) + "%";
@@ -217,6 +228,271 @@
       card.title = label + ": " + formatCount(metrics[part]) + " ÷ " + formatCount(metrics[whole]);
       return card;
     }));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Engagement analytics (BUILD_PLAN §2.4 / §2.5)
+  // ---------------------------------------------------------------------------
+  async function fetchEngagement(base, {bucket, includeBots}) {
+    const query = new URLSearchParams({...(bucket ? {bucket} : {}), ...(includeBots ? {include_bots: "1"} : {})});
+    return api(base + "/engagement" + (query.toString() ? "?" + query : ""));
+  }
+
+  const KPI = [
+    ["sent", "Sent", "send", "sent", null], ["open_rate", "Open rate", "mail", "opened", "recipients"],
+    ["click_rate", "Click rate", "mail-search", "clicked", "recipients"], ["ctor", "Click-to-open", "mail-search", "clicked", "opened"],
+    ["reply_rate", "Reply rate", "message-square", "replied", "recipients"], ["unsubscribe_rate", "Unsubscribe rate", "mail", "unsubscribed", "recipients"],
+    ["bounce_rate", "Bounce rate", "triangle-alert", "bounced", "sent"],
+  ];
+  const SVG = "http://www.w3.org/2000/svg";
+  const svgEl = (tag, attrs = {}, className) => {
+    const el = document.createElementNS(SVG, tag);
+    for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value);
+    if (className) el.setAttribute("class", className);
+    return el;
+  };
+  const section = (title, hint, ...children) => {
+    const panel = node("section", undefined, "panel campaign-table-panel");
+    const head = node("div", undefined, "section-head");
+    const text = node("div");
+    text.append(node("h2", title), ...(hint ? [node("p", hint)] : []));
+    head.append(text);
+    panel.append(head, ...children);
+    return panel;
+  };
+  const tableWrap = (headers, body) => {
+    const wrap = node("div", undefined, "table-wrap campaign-table");
+    const table = node("table");
+    const head = node("tr");
+    for (const h of headers) { const th = node("th", h); th.scope = "col"; head.append(th); }
+    table.append(node("thead"), body);
+    table.firstChild.append(head);
+    wrap.append(table);
+    return wrap;
+  };
+  const fillRows = (body, records, columns, empty) => {
+    body.replaceChildren();
+    if (!records.length) {
+      const row = node("tr"); const cell = node("td", empty, "pill"); cell.colSpan = columns; row.append(cell); body.append(row);
+    }
+    for (const record of records) {
+      const row = node("tr");
+      for (const value of record) {
+        const cell = node("td");
+        if (value instanceof Node) cell.append(value); else cell.textContent = value ?? "—";
+        row.append(cell);
+      }
+      body.append(row);
+    }
+  };
+  const segmented = (label, options, current, onPick) => {
+    const group = node("div", undefined, "eng-toggle");
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", label);
+    for (const [value, text] of options) {
+      const button = node("button", text, "secondary eng-toggle-btn");
+      button.type = "button";
+      button.setAttribute("aria-pressed", String(value === current));
+      button.addEventListener("click", () => onPick(value));
+      group.append(button);
+    }
+    return group;
+  };
+
+  function engagementKpis(data) {
+    const t = data.totals, {opens, clicks} = data.tracking;
+    const off = {open_rate: !opens, click_rate: !clicks, ctor: !opens || !clicks};
+    const cards = KPI.map(([key, label, glyph, part, whole]) => {
+      const card = node("div", undefined, "campaign-rate eng-kpi");
+      const top = node("div", undefined, "campaign-metric-label");
+      top.append(node("span", label), icon(glyph));
+      const disabled = off[key] && !t[part];
+      card.append(top, node("strong", disabled ? "Off" : key === "sent" ? formatCount(t.sent) : percent(t[key])),
+        node("small", disabled ? "Tracking is off" : whole ? formatCount(t[part]) + " of " + formatCount(t[whole]) + " " + part : "emails accepted"));
+      return card;
+    });
+    const wrap = node("div", undefined, "campaign-rates eng-kpis");
+    wrap.setAttribute("aria-label", "Engagement rates");
+    wrap.append(...cards);
+    const note = node("p", t.machine_opens ? formatCount(t.machine_opens) + " machine opens (Apple Privacy) — not counted in open rate." : "", "campaign-hint eng-note");
+    note.hidden = !t.machine_opens;
+    return [wrap, note];
+  }
+
+  // Same timezone as the activity feed (campaignDate). Day buckets start at UTC midnight, so label them at midday
+  // to keep the calendar date stable in any US/EU timezone.
+  const shortDate = (t, bucket) => bucket === "hour" ? campaignDate(t, state.timezone, "hour") :
+    campaignDate(t + 12 * 3600, state.timezone, "day");
+
+  function engagementChart(data, view) {
+    const {points, bucket} = data.timeline;
+    const W = 720, H = 240, m = {l: 40, r: 12, t: 12, b: 26};
+    const top = Math.max(4, ...points.flatMap(p => [p.opens, p.clicks]));
+    const niceTop = Math.ceil(top / 4) * 4;
+    const x = i => m.l + (points.length < 2 ? 0 : i * (W - m.l - m.r) / (points.length - 1));
+    const y = v => m.t + (H - m.t - m.b) * (1 - v / niceTop);
+    const wrap = node("div", undefined, "eng-chart");
+    const svg = svgEl("svg", {viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Opens and clicks over time"}, "eng-svg");
+    for (let g = 0; g <= 4; g++) {
+      const value = niceTop * g / 4;
+      svg.append(svgEl("line", {x1: m.l, x2: W - m.r, y1: y(value), y2: y(value)}, "eng-grid"));
+      const label = svgEl("text", {x: m.l - 6, y: y(value) + 4, "text-anchor": "end"}, "eng-axis");
+      label.textContent = formatCount(value);
+      svg.append(label);
+    }
+    const ticks = Math.min(points.length, 6);
+    for (let k = 0; k < ticks; k++) {
+      const i = ticks < 2 ? 0 : Math.round(k * (points.length - 1) / (ticks - 1));
+      const label = svgEl("text", {x: x(i), y: H - 6, "text-anchor": k === 0 ? "start" : k === ticks - 1 ? "end" : "middle"}, "eng-axis");
+      label.textContent = shortDate(points[i].t, bucket);
+      svg.append(label);
+    }
+    for (const key of ["opens", "clicks"]) {
+      if (!data.tracking[key]) continue;
+      svg.append(svgEl("polyline", {points: points.map((p, i) => x(i).toFixed(1) + "," + y(p[key]).toFixed(1)).join(" ")}, "eng-line eng-line-" + key));
+    }
+    const hair = svgEl("line", {y1: m.t, y2: H - m.b, visibility: "hidden"}, "eng-hair");
+    const dots = ["opens", "clicks"].map(key => svgEl("circle", {r: 4, visibility: "hidden"}, "eng-dot eng-dot-" + key));
+    svg.append(hair, ...dots);
+    const hit = svgEl("rect", {x: m.l, y: m.t, width: W - m.l - m.r, height: H - m.t - m.b, fill: "transparent", tabindex: 0}, "eng-hit");
+    svg.append(hit);
+    const tip = node("div", undefined, "eng-tip");
+    tip.hidden = true;
+    const show = index => {
+      const p = points[index];
+      hair.setAttribute("x1", x(index)); hair.setAttribute("x2", x(index)); hair.setAttribute("visibility", "visible");
+      ["opens", "clicks"].forEach((key, k) => {
+        dots[k].setAttribute("cx", x(index)); dots[k].setAttribute("cy", y(p[key]));
+        dots[k].setAttribute("visibility", data.tracking[key] ? "visible" : "hidden");
+      });
+      tip.replaceChildren(node("small", shortDate(p.t, bucket)));
+      for (const key of ["opens", "clicks"]) {
+        if (!data.tracking[key]) continue;
+        const row = node("div", undefined, "eng-tip-row");
+        row.append(node("i", undefined, "eng-key eng-key-" + key), node("strong", formatCount(p[key])), node("span", key === "opens" ? "Opens" : "Clicks"));
+        tip.append(row);
+      }
+      tip.hidden = false;
+      tip.style.left = Math.min(88, Math.max(12, x(index) / W * 100)) + "%";
+    };
+    const hide = () => { tip.hidden = true; hair.setAttribute("visibility", "hidden"); dots.forEach(d => d.setAttribute("visibility", "hidden")); };
+    const nearest = event => {
+      const box = svg.getBoundingClientRect();
+      const px = (event.clientX - box.left) / box.width * W;
+      return Math.max(0, Math.min(points.length - 1, Math.round((px - m.l) / ((W - m.l - m.r) / Math.max(1, points.length - 1)))));
+    };
+    hit.addEventListener("pointermove", event => show(nearest(event)));
+    hit.addEventListener("pointerleave", hide);
+    let focused = 0;
+    hit.addEventListener("focus", () => show(focused));
+    hit.addEventListener("blur", hide);
+    hit.addEventListener("keydown", event => {
+      if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+      event.preventDefault();
+      focused = Math.max(0, Math.min(points.length - 1, focused + (event.key === "ArrowRight" ? 1 : -1)));
+      show(focused);
+    });
+    const legend = node("div", undefined, "eng-legend");
+    for (const [key, text] of [["opens", "Opens"], ["clicks", "Clicks"]]) {
+      if (!data.tracking[key]) continue;
+      const item = node("span", undefined, "eng-legend-item");
+      item.append(node("i", undefined, "eng-key eng-key-" + key), text);
+      legend.append(item);
+    }
+    const table = tableWrap(["Time", "Opens", "Clicks"], node("tbody"));
+    table.hidden = view !== "table";
+    fillRows(table.querySelector("tbody"), points.map(p => [shortDate(p.t, bucket), formatCount(p.opens), formatCount(p.clicks)]), 3, "No data yet.");
+    svg.hidden = view === "table";
+    legend.hidden = view === "table";
+    wrap.append(svg, tip, legend, table);
+    if (!points.some(p => p.opens || p.clicks)) wrap.append(node("p", "No opens or clicks recorded yet.", "campaign-hint"));
+    return wrap;
+  }
+
+  function metricsRow(label, m) {
+    return [label, formatCount(m.sent), formatCount(m.opened), percent(m.open_rate), formatCount(m.clicked), percent(m.click_rate),
+      percent(m.ctor), formatCount(m.replied), percent(m.reply_rate), formatCount(m.unsubscribed), formatCount(m.bounced)];
+  }
+  const METRIC_HEADS = ["Sent", "Opened", "Open rate", "Clicked", "Click rate", "CTOR", "Replied", "Reply rate", "Unsubscribed", "Bounced"];
+
+  function variantLeader(variants) {
+    const a = variants.A, b = variants.B;
+    if (!a || !b || a.sent < 100 || b.sent < 100) return "";
+    const key = a.click_rate !== b.click_rate ? "click_rate" : "open_rate";
+    return a[key] === b[key] ? "" : a[key] > b[key] ? "A" : "B";
+  }
+
+  function agentBadge(agent) {
+    return agent === "human" ? null : badge(agent === "proxy" ? "Apple/proxy" : "Bot", "muted");
+  }
+
+  function mountEngagement(root, base) {
+    const ui = {bucket: "", includeBots: false, view: "chart", data: null, seq: 0};
+    root.replaceChildren(node("p", "Loading engagement…", "campaign-hint"));
+    async function load() {
+      const seq = ++ui.seq;
+      const data = await fetchEngagement(base, ui);
+      if (seq !== ui.seq || !root.isConnected) return;
+      ui.data = data;
+      ui.bucket = data.timeline.bucket;
+      draw();
+    }
+    const reload = () => load().catch(error => flash(error.message, true));
+    function draw() {
+      const data = ui.data;
+      const chartHost = node("div");
+      const controls = node("div", undefined, "eng-controls");
+      controls.append(segmented("Time bucket", [["hour", "Hourly"], ["day", "Daily"]], ui.bucket, value => { ui.bucket = value; reload(); }),
+        segmented("Chart view", [["chart", "Chart"], ["table", "Table"]], ui.view, value => { ui.view = value; draw(); }));
+      chartHost.append(controls, engagementChart(data, ui.view));
+      const stepRows = node("tbody");
+      fillRows(stepRows, data.steps.map(s => metricsRow(titleForStep(s.step), s)), 11, "No steps yet.");
+      const leader = variantLeader(data.variants);
+      const variantRows = node("tbody");
+      const names = Object.keys(data.variants);
+      fillRows(variantRows, names.map(name => {
+        const label = node("span", "Variant " + name);
+        if (leader === name) label.append(" ", badge("Leader", "teal"));
+        return metricsRow(label, data.variants[name]);
+      }), 11, "No variants.");
+      const linkRows = node("tbody");
+      fillRows(linkRows, data.links.map(l => {
+        const name = node("div", undefined, "campaign-table-name");
+        name.append(node("strong", l.label || l.url), ...(l.label ? [node("small", l.url)] : []));
+        const share = node("div", undefined, "eng-share");
+        const bar = node("div", undefined, "campaign-rate-bar");
+        const fill = node("span");
+        fill.style.width = Math.min(100, Number(l.share) || 0) + "%";
+        bar.append(fill);
+        share.append(bar, node("span", percent(l.share)));
+        return [name, formatCount(l.clicked), formatCount(l.clicks_total), share];
+      }), 4, data.tracking.clicks ? "No link clicks yet." : "Click tracking is off.");
+      const feedRows = node("tbody");
+      fillRows(feedRows, data.recent.map(e => {
+        const who = node("div", undefined, "campaign-table-name");
+        who.append(node("strong", e.name || e.email), ...(e.name ? [node("small", e.email)] : []));
+        const what = node("div", undefined, "campaign-table-name");
+        what.append(node("span", e.kind === "click" ? "Clicked" : "Opened"), ...(e.url ? [node("small", e.url)] : []));
+        const status = agentBadge(e.agent);
+        return [who, what, status || "Human", campaignDate(e.at)];
+      }), 4, "No recent activity.");
+      const botToggle = node("label", undefined, "eng-bots");
+      const check = node("input");
+      check.type = "checkbox";
+      check.checked = ui.includeBots;
+      check.addEventListener("change", () => { ui.includeBots = check.checked; reload(); });
+      botToggle.append(check, " Show bot traffic");
+      const feed = section("Recent activity", "Latest 50 opens and clicks.", tableWrap(["Contact", "Event", "Source", "When"], feedRows));
+      feed.querySelector(".section-head").append(botToggle);
+      const blocks = [...engagementKpis(data),
+        section("Opens & clicks over time", "Human opens and clicks only; machine opens are excluded.", chartHost),
+        section("Performance by step", null, tableWrap(["Step", ...METRIC_HEADS], stepRows))];
+      if (names.length > 1) blocks.push(section("A vs B", leader ? "Leader has the higher click rate (open rate on a tie)." :
+        "A leader is shown once both variants have 100+ sent.", tableWrap(["Variant", ...METRIC_HEADS], variantRows)));
+      blocks.push(section("Top links", "Unique clickers and total clicks per link.", tableWrap(["Link", "Clickers", "Total clicks", "Share"], linkRows)), feed);
+      root.replaceChildren(...blocks);
+    }
+    reload();
   }
 
   function bulkPhase(run) {
@@ -241,10 +517,12 @@
     return ["Completed", "muted", "finished"];
   }
 
-  function rateCells(metrics) {
-    if (!metrics) return ["—", "—", "—", "—", "—", "—"];
+  function rateCells(metrics, {openTracking = true, clickTracking = true} = {}) {
+    if (!metrics) return ["—", "—", "—", "—", "—", "—", "—"];
+    const off = (key, count, on) => !on && !metrics[count] ? "Off" : percent(metrics[key]);
     return [formatCount(metrics.sent), percent(metrics.send_rate), percent(metrics.fail_rate),
-      percent(metrics.open_rate), percent(metrics.reply_rate), percent(metrics.close_rate)];
+      off("open_rate", "opened", openTracking), off("click_rate", "clicked", clickTracking),
+      percent(metrics.reply_rate), percent(metrics.close_rate)];
   }
 
   function overview() {
@@ -268,7 +546,7 @@
       const item = node("div", undefined, "campaign-table-name");
       item.append(link(campaign.name || "Untitled draft", "#planner/" + campaign.id),
         node("small", "Edited " + campaignDate(campaign.updated)));
-      return {sort: campaign.updated || 0, cells: [item, channelLabel(campaign.channel), badge("Draft", "violet"), "—", "—", "—", "—", "—", "—"]};
+      return {sort: campaign.updated || 0, cells: [item, channelLabel(campaign.channel), badge("Draft", "violet"), "—", "—", "—", "—", "—", "—", "—"]};
     });
     const sends = state.campaigns.filter(campaign => matches(campaign, phase(campaign)[2])).map(campaign => {
       const [label, tone] = phase(campaign);
@@ -277,7 +555,8 @@
         "Created " + campaignDate(campaign.created);
       item.append(link(campaign.name, "#campaigns/" + campaign.id), node("small", subtitle));
       return {sort: campaign.created || 0, cells: [item, channelLabel(campaign.channel), badge(label, tone),
-        ...rateCells(perf?.campaigns?.[campaign.id])]};
+        ...rateCells(perf?.campaigns?.[campaign.id], {openTracking: campaign.channel !== "email" || (perf?.campaign_tracking?.[campaign.id]?.opens ?? state.open_tracking),
+          clickTracking: campaign.channel !== "email" || (perf?.campaign_tracking?.[campaign.id]?.clicks ?? state.click_tracking)})]};
     });
     const bulk = bulkRuns.filter(run => matches({...run, channel: "email"}, bulkPhase(run)[2])).map(run => {
       const [label, tone] = bulkPhase(run);
@@ -286,13 +565,13 @@
         "Launched " + campaignDate(run.created);
       item.append(link(run.name, "#campaigns/bulk/" + run.id),
         node("small", "Campaign Studio · " + formatCount(run.eligible) + " recipients · " + subtitle));
-      return {sort: run.created || 0, cells: [item, "Email", badge(label, tone), ...rateCells(run.metrics)]};
+      return {sort: run.created || 0, cells: [item, "Email", badge(label, tone), ...rateCells(run.metrics, {openTracking: run.open_tracking !== false, clickTracking: run.click_tracking !== false})]};
     });
     const all = [...drafts, ...sends, ...bulk].sort((a, b) => b.sort - a.sort).map(row => row.cells);
     const empty = !draftRows.length && !state.campaigns.length && !bulkRuns.length && overviewFilter === "all" && !query && !channel;
     $("#campaign-empty").hidden = !empty;
     $("#campaign-home .campaign-table").hidden = empty;
-    rows("campaign-rows", all, 9, "No campaigns match these filters.");
+    rows("campaign-rows", all, 10, "No campaigns match these filters.");
   }
 
   function showConnections(connections, origin) {
@@ -392,13 +671,11 @@
     $("#campaign-report-pause").hidden = !active;
     $("#campaign-report-pause").textContent = data.paused ? "Resume" : "Pause";
     $("#campaign-report-cancel").hidden = !active;
-    rateCards("#campaign-report-rates", data.metrics, {openTracking: payload.channel === "email" && state.open_tracking});
+    rateCards("#campaign-report-rates", data.metrics, {skip: REPORT_SKIP});
     metricCards("#campaign-report-metrics", [
       ["Accepted", totals("accepted"), "send"], ["Delivered", totals("delivered"), "calendar-check"],
-      ["Recipients replied", totals("replied"), "message-square"], ["Queued", totals("queued"), "calendar-check"],
+      ["Queued", totals("queued"), "calendar-check"],
       ["Opted out", totals("opted_out"), "mail"], ["Delivery issues", totals("issues"), "triangle-alert"],
-      ...(payload.channel === "email" && state.open_tracking ? [["Recipients opened", totals("opened"), "mail"]] : []),
-      ...(payload.channel === "email" && state.click_tracking ? [["Recipients clicked", totals("clicked"), "mail-search"]] : []),
     ]);
     $("#campaign-report-variants").hidden = !payload.variant_b;
     if (payload.variant_b) rows("campaign-variant-rows", data.stats.map(row => [
@@ -415,6 +692,8 @@
     }), 5, "No messages in the sequence.");
     rows("campaign-activity-rows", activityRows(data.activity), 4, "No recipient activity yet.");
     $("#campaign-activity-more").hidden = !data.next;
+    if (payload.channel === "email") mountEngagement($("#campaign-engagement"), "/api/campaigns/" + data.id);
+    else $("#campaign-engagement").replaceChildren();
   }
 
   async function loadOverview(signal) {
@@ -501,11 +780,11 @@
     $("#bulk-report-pause").hidden = !live;
     $("#bulk-report-pause").textContent = data.status === "paused" ? "Resume" : "Pause";
     $("#bulk-report-cancel").hidden = !live;
-    rateCards("#bulk-report-rates", m, {openTracking: data.open_tracking});
+    rateCards("#bulk-report-rates", m, {skip: REPORT_SKIP});
     metricCards("#bulk-report-metrics", [
       ["Audience", m.audience, "send"], ["Sent", m.sent, "mail"], ["Delivered", m.delivered, "calendar-check"],
-      ["Failed / bounced", m.failed, "triangle-alert"], ["Opened", m.opened, "mail-search"],
-      ["Replied", m.replied, "message-square"], ["Meetings booked", m.booked, "calendar-check"],
+      ["Failed / bounced", m.failed, "triangle-alert"],
+      ["Meetings booked", m.booked, "calendar-check"],
       ["Closed (won)", m.closed, "calendar-check"], ["Skipped", data.skipped, "mail"], ["Still queued", m.queued, "send"],
     ]);
     const sender = [data.from_name, data.from_email ? "<" + data.from_email + ">" : ""].filter(Boolean).join(" ");
@@ -554,6 +833,7 @@
       if (a.detail) result.append(node("small", a.detail));
       return [a.address, titleForStep(a.step) + (a.variant && a.variant !== "A" ? " · B" : ""), result, campaignDate(a.tried)];
     }), 4, "No send attempts yet.");
+    mountEngagement($("#bulk-engagement"), "/api/campaigns/bulk/" + data.id);
   }
 
   async function loadBulkReport(signal) {
@@ -619,6 +899,7 @@
         timezone: fields.send_timezone.value, daily_limit: fields.daily_limit.valueAsNumber},
       auto_reply: fields.auto_reply.checked && !fields.auto_reply.disabled,
       auto_payment: fields.auto_payment.checked && state.payments_ready,
+      tracking: {opens: fields.track_opens.checked, clicks: fields.track_clicks.checked},
       brief: fields.brief.value, tone: fields.tone.value, ai_followups: Number(fields.ai_followups.value),
     };
   }
@@ -671,6 +952,9 @@
     copyTarget = null;
     nicheCopy = new Map(Object.entries(data.niche_sequences || {}));
     inlineCriteria = data.criteria || {filters: {}};
+    campaignEngagement.value = inlineCriteria.engagement || "";
+    fields.track_opens.checked = data.tracking?.opens !== false;
+    fields.track_clicks.checked = data.tracking?.clicks !== false;
     primaryFilters.render({}, inlineCriteria.filters);
     moreFilters.render({}, inlineCriteria.filters);
     fields.audience_mode.value = data.list_id && !data.criteria && !data.segment_id ? "list" : "segment";

@@ -315,9 +315,11 @@
     syncSchedule();
     notice();
     try {
+      const opens = $("#bulk-track-opens")?.checked !== false, clicks = $("#bulk-track-clicks")?.checked !== false;
       const data = await api(base + "/schedule", {
         ...approved.copy, request_id: requestId, confirmed: true, eligible: approved.eligible,
         audience_key: approved.audience_key, daily_cap: approved.daily_cap,
+        tracking: opens && clicks ? {} : {opens, clicks},
       });
       if (dialog.open) await openReport(data.id);
     } catch (error) {
