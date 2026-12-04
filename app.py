@@ -47,10 +47,12 @@ STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/favicon.svg": ("favicon.svg", "image/svg+xml"),
     "/favicon.ico": ("favicon.ico", "image/x-icon"),
-    "/tokens.css": ("tokens.css", "text/css; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/upgrades.css": ("upgrades.css", "text/css; charset=utf-8"),
     "/geist.woff2": ("geist.woff2", "font/woff2"),
+    "/inter.woff2": ("inter.woff2", "font/woff2"),
+    "/app.css": ("app.css", "text/css; charset=utf-8"),
+    "/theme-init.js": ("theme-init.js", "text/javascript; charset=utf-8"),
     "/workspace-icons.woff2": ("workspace-icons.woff2", "font/woff2"),
     "/orbit.js": ("orbit.js", "text/javascript; charset=utf-8"),
     "/desk.js": ("desk.js", "text/javascript; charset=utf-8"),
@@ -68,10 +70,6 @@ STATIC = {
     "/prospect-map.js": ("prospect-map.js", "text/javascript; charset=utf-8"),
     "/atlas.js": ("atlas.js", "text/javascript; charset=utf-8"),
     "/atlas-layout.js": ("atlas-layout.js", "text/javascript; charset=utf-8"),
-    "/people-finder.js": ("people-finder.js", "text/javascript; charset=utf-8"),
-    "/people-finder.css": ("people-finder.css", "text/css; charset=utf-8"),
-    "/lead-finder.js": ("lead-finder.js", "text/javascript; charset=utf-8"),
-    "/territory.js": ("territory.js", "text/javascript; charset=utf-8"),
     "/mission.js": ("mission.js", "text/javascript; charset=utf-8"),
     "/mission-globe.js": ("mission-globe.js", "text/javascript; charset=utf-8"),
     "/mission-globe-land.json": ("mission-globe-land.json", "application/json"),
@@ -1169,9 +1167,9 @@ class Handler(BaseHTTPRequestHandler):
         else:
             main = f'<main class="public-page panel"><p class="eyebrow">{business}{mode}</p><h1>{title}</h1>{content}</main>'
         self.output(status, f"""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport"
-            content="width=device-width,initial-scale=1"><meta name="theme-color" content="#07060d">
-            <title>{title}</title><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="icon" href="/favicon.ico" sizes="32x32"><link rel="stylesheet" href="/style.css">
-            <link rel="stylesheet" href="/workspace-brand.css">{main}</html>""",
+            content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f6f6f7">
+            <title>{title}</title><script src="/theme-init.js"></script><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="icon" href="/favicon.ico" sizes="32x32"><link rel="stylesheet" href="/style.css">
+            <link rel="stylesheet" href="/workspace-brand.css"><link rel="stylesheet" href="/app.css">{main}</html>""",
             "text/html; charset=utf-8", extra)
 
     def webhook(self, path):

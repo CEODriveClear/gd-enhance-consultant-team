@@ -752,6 +752,7 @@ class VoiceManager:
     def start_call(self, data, field_validator, number_validator, invalid_cls):
         to_number = normalize_phone(data.get("to_number", ""), invalid_cls)
         contact_id = number_validator({"contact_id": 0, **data}, "contact_id", 0) or None
+        prospect_id = number_validator({"prospect_id": 0, **data}, "prospect_id", 0) or None
         contact_name = field_validator(data, "contact_name", 120, False)
         prefer_device = data.get("mode") == "device"
         c = self._creds()
@@ -759,6 +760,18 @@ class VoiceManager:
 
         # Save phone onto contact if provided and contact has none yet.
         with self.desk.db(True) as db:
+            if not contact_id and prospect_id:
+                # Log the call on the prospect that was clicked, never on another record sharing the number:
+                # prefer its contact with this exact phone, then any of its contacts.
+                linked = db.execute(
+                    """SELECT c.id FROM prospect_channels pc JOIN contacts c ON c.id=pc.contact_id
+                       WHERE pc.prospect_id=?
+                       ORDER BY (c.phone=? OR (c.channel='sms' AND c.address=?)) DESC, c.channel='sms' DESC, c.id
+                       LIMIT 1""",
+                    (prospect_id, to_number, to_number),
+                ).fetchone()
+                if linked:
+                    contact_id = linked["id"]
             if contact_id:
                 row = db.execute("SELECT name, phone FROM contacts WHERE id=?", (contact_id,)).fetchone()
                 if row:
@@ -766,7 +779,7 @@ class VoiceManager:
                         contact_name = row["name"] or ""
                     if not row["phone"]:
                         db.execute("UPDATE contacts SET phone=? WHERE id=?", (to_number, contact_id))
-            else:
+            elif not prospect_id:
                 # Try matching an existing SMS or email contact by phone.
                 found = db.execute(
                     "SELECT id, name FROM contacts WHERE phone=? OR (channel='sms' AND address=?) LIMIT 1",
@@ -851,6 +864,7 @@ class VoiceManager:
             raise invalid_cls("Choose a valid call outcome.")
         duration_sec = number_validator({"duration_sec": 0, **data}, "duration_sec", 0, 86400)
         notes = field_validator(data, "notes", 4000, False)
+        prospect_id = number_validator({"prospect_id": 0, **data}, "prospect_id", 0) or None
         stamp = int(time.time())
         with self.desk.db(True) as db:
             existing = db.execute("SELECT * FROM calls WHERE id=?", (call_id,)).fetchone()
@@ -874,13 +888,23 @@ class VoiceManager:
                         (existing["contact_id"],),
                     )
                 # Also record in CRM prospect timeline if contact is linked to a prospect.
-                link = db.execute("SELECT prospect_id FROM prospect_channels WHERE contact_id=?", (existing["contact_id"],)).fetchone()
+                link = db.execute(
+                    "SELECT prospect_id FROM prospect_channels WHERE contact_id=? ORDER BY prospect_id=? DESC LIMIT 1",
+                    (existing["contact_id"], prospect_id or 0),
+                ).fetchone()
                 if link and outcome:
                     db.execute(
                         """INSERT OR IGNORE INTO prospect_events(prospect_id, kind, value, note, created, request_id)
                            VALUES (?, 'call', ?, ?, ?, ?)""",
                         (link["prospect_id"], outcome, notes[:500], stamp, f"voice-call:{call_id}"),
                     )
+            elif prospect_id and outcome and db.execute("SELECT 1 FROM prospects WHERE id=?", (prospect_id,)).fetchone():
+                # A prospect with no contact records yet: the call still counts on the prospect that was dialed.
+                db.execute(
+                    """INSERT OR IGNORE INTO prospect_events(prospect_id, kind, value, note, created, request_id)
+                       VALUES (?, 'call', ?, ?, ?, ?)""",
+                    (prospect_id, outcome, notes[:500], stamp, f"voice-call:{call_id}"),
+                )
             updated = dict(db.execute("SELECT * FROM calls WHERE id=?", (call_id,)).fetchone())
         return {"call": updated}
 

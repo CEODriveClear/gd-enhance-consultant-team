@@ -18,50 +18,48 @@
 
 .prospect-stage-strip {
   min-width: 0; padding: 9px 12px; margin-bottom: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.085); border-radius: 16px;
-  background:
-    radial-gradient(ellipse at 0% 0%, rgba(168, 85, 247, 0.16), transparent 60%),
-    rgba(12, 11, 21, 0.96);
-  box-shadow: inset 0 1px rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--border); border-radius: 16px;
+  background: none;
+  box-shadow: none;
 }
 .prospect-stage-heading,
 .prospect-stage-heading > div,
 .prospect-stage-heading dl,
 .prospect-stage-heading dl > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; }
 .prospect-stage-heading { justify-content: space-between; padding: 0 2px 7px; }
-.prospect-stage-heading h2 { font-size: .84rem; color: #ffffff; }
-.prospect-stage-heading :is(span, dt) { color: #9a94b4; font-size: .71rem; }
+.prospect-stage-heading h2 { font-size: .84rem; color: var(--text); }
+.prospect-stage-heading :is(span, dt) { color: var(--text-muted); font-size: .71rem; }
 .prospect-stage-heading abbr { text-decoration: none; }
 .prospect-stage-heading dl { gap: 2px 14px; margin: 0; }
-.prospect-stage-heading dd { margin: 0; color: #efe7ff; font-size: .77rem; font-weight: 660; font-variant-numeric: tabular-nums; }
+.prospect-stage-heading dd { margin: 0; color: var(--text); font-size: .77rem; font-weight: 660; font-variant-numeric: tabular-nums; }
 .prospect-stage-strip .atlas-legend {
   grid-template-columns: repeat(7, minmax(98px, 1fr)); gap: 5px;
-  overflow-x: auto; scrollbar-width: thin; scrollbar-color: rgba(196, 168, 255, 0.3) transparent;
+  overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--accent) transparent;
 }
 .prospect-stage-strip .atlas-legend-item {
   grid-template-columns: 8px minmax(0, 1fr) auto; min-height: 33px;
   padding: 4px 9px; gap: 5px; border-radius: 10px;
-  background: rgba(18, 16, 32, 0.88); border-color: rgba(255, 255, 255, 0.085); font-size: .71rem;
+  background: var(--surface); border-color: var(--border); font-size: .71rem;
   transition: border-color .16s cubic-bezier(0.16, 1, 0.3, 1), background-color .16s, box-shadow .16s;
 }
 .prospect-stage-strip .atlas-legend-item:is(:hover, [aria-pressed="true"]) {
-  background: rgba(42, 26, 74, 0.9); border-color: var(--tone);
+  background: var(--surface); border-color: var(--tone);
   box-shadow: 0 0 14px color-mix(in srgb, var(--tone) 26%, transparent);
 }
 .prospect-stage-strip .atlas-legend-item .stage-track { display: none; }
 
 .directory-mode .map-panel {
   overflow: visible;
-  border-color: rgba(255, 255, 255, 0.085);
+  border-color: var(--border);
   border-radius: 20px;
-  background: rgba(12, 11, 21, 0.94);
-  box-shadow: inset 0 1px rgba(255, 255, 255, 0.08), 0 20px 52px rgba(0, 0, 0, 0.5);
+  background: var(--surface);
+  box-shadow: none;
 }
 .directory-mode .map-panel-head, .directory-mode .map-footer { display: none; }
 .directory-mode .map-filters {
   grid-template-columns: minmax(0, 1fr) minmax(115px, 230px) minmax(110px, 145px) auto;
-  background: rgba(14, 13, 25, 0.94);
-  border-color: rgba(255, 255, 255, 0.08);
+  background: var(--surface);
+  border-color: var(--border);
   border-radius: 20px 20px 0 0;
 }
 
@@ -69,8 +67,8 @@
   --directory-inset: clamp(10px, 1.25cqi, 16px);
   container: prospect-directory / inline-size;
   border-radius: 0 0 20px 20px;
-  background: #080710;
-  color: #f8f7ff;
+  background: var(--surface);
+  color: var(--text);
 }
 #prospect-list-view .prospect-panel-head {
   display: flex;
@@ -79,39 +77,39 @@
   gap: 8px 14px;
   align-items: center;
   padding: 10px var(--directory-inset);
-  border-color: rgba(255, 255, 255, 0.08);
-  background: rgba(14, 13, 25, 0.88);
+  border-color: var(--border);
+  background: var(--surface);
 }
 .prospect-scope { min-width: 0; overflow-wrap: anywhere; }
 #prospect-list-view .prospect-panel-head h2 {
   font-size: clamp(.96rem, 2.8cqi, 1.12rem);
   letter-spacing: -.035em;
   line-height: 1.2;
-  color: #ffffff;
+  color: var(--text);
 }
-#prospect-list-view .prospect-panel-head p { margin: 2px 0 0; color: #9a94b4; font-size: .73rem; font-variant-numeric: tabular-nums; }
+#prospect-list-view .prospect-panel-head p { margin: 2px 0 0; color: var(--text-muted); font-size: .73rem; font-variant-numeric: tabular-nums; }
 .prospect-quick-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
 .prospect-quick-controls :is(button, select) {
   min-height: 34px;
   padding: 5px 12px;
-  background: rgba(18, 16, 32, 0.9);
-  border-color: rgba(255, 255, 255, 0.12);
+  background: var(--surface);
+  border-color: var(--border);
   font-size: .76rem;
 }
 #prospect-filters-toggle[aria-expanded="true"], #prospect-columns[aria-pressed="true"] {
-  border-color: rgba(216, 180, 254, 0.55);
-  background: rgba(45, 28, 82, 0.85);
-  color: #ffffff;
+  border-color: var(--accent-border);
+  background: var(--accent);
+  color: var(--on-accent);
 }
 #prospect-filter-count {
   padding: 1px 7px; border-radius: 999px;
-  background: rgba(168, 85, 247, 0.36); color: #f5ecff; font-size: .7rem;
+  background: var(--accent-soft); color: var(--text); font-size: .7rem;
 }
 
 .prospect-filter-bar {
   padding: 13px var(--directory-inset) 14px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(12, 11, 22, 0.92);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
   display: grid;
   gap: 11px;
 }
@@ -119,32 +117,32 @@
 .facet-menu { min-width: 0; position: relative; }
 .facet-menu summary {
   display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; justify-content: space-between;
-  min-height: 37px; padding: 7px 11px; border: 1px solid rgba(255, 255, 255, 0.11); border-radius: 11px;
-  background: #0b0a15; color: #f0ebff; font-size: .76rem; font-weight: 600; cursor: pointer;
+  min-height: 37px; padding: 7px 11px; border: 1px solid var(--border); border-radius: 11px;
+  background: var(--surface); color: var(--text); font-size: .76rem; font-weight: 600; cursor: pointer;
   list-style: none;
   transition: border-color .16s cubic-bezier(0.16, 1, 0.3, 1), background-color .16s;
 }
 .facet-menu summary::-webkit-details-marker { display: none; }
 .facet-menu summary:is(:hover, :focus-visible), .facet-menu[open] summary {
-  border-color: rgba(207, 182, 255, 0.52); background: rgba(28, 22, 50, 0.94);
+  border-color: var(--accent-border); background: var(--surface);
 }
-.facet-selection { color: #cfb6ff; white-space: nowrap; font-size: .7rem; }
+.facet-selection { color: var(--accent-text); white-space: nowrap; font-size: .7rem; }
 .facet-popover {
   position: absolute; z-index: 6; width: max(100%, 216px); max-width: 315px; top: calc(100% + 5px);
   max-height: 250px; padding: 5px; overflow-y: auto;
-  border: 1px solid rgba(196, 168, 255, 0.32); border-radius: 14px;
-  background: rgba(14, 13, 25, 0.99);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.68);
+  border: 1px solid var(--accent-border); border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
 }
 .facet-menu:last-child .facet-popover { right: 0; }
 .facet-popover label {
   display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 7px; align-items: start;
-  padding: 6px 8px; border-radius: 8px; font-size: .75rem; color: #eae4fb; cursor: pointer;
+  padding: 6px 8px; border-radius: 8px; font-size: .75rem; color: var(--text); cursor: pointer;
 }
-.facet-popover label:is(:hover, :has(:checked)) { background: rgba(168, 85, 247, 0.2); }
-.facet-popover label input { margin: 3px 0 0; accent-color: #a855f7; }
-.facet-popover label small { color: #5eead4; font-variant-numeric: tabular-nums; }
-.facet-group { padding: 6px 8px; font-size: .7rem; text-transform: uppercase; letter-spacing: .06em; color: #9a94b4; font-weight: 650; }
+.facet-popover label:is(:hover, :has(:checked)) { background: var(--accent-soft); }
+.facet-popover label input { margin: 3px 0 0; accent-color: var(--accent); }
+.facet-popover label small { color: var(--success); font-variant-numeric: tabular-nums; }
+.facet-group { padding: 6px 8px; font-size: .7rem; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); font-weight: 650; }
 .filter-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .filter-actions :is(button, select, .check) { min-height: 34px; font-size: .75rem; }
 .filter-actions .check { margin: 0; white-space: nowrap; }
@@ -153,17 +151,17 @@
 #prospect-list-view .prospect-results { min-height: 240px; max-height: none; overflow: visible; }
 #prospect-list-view .prospect-results[aria-busy="true"] { opacity: .44; }
 #prospect-list-view .prospect-results.is-grouped,
-.prospect-table-scroll { max-height: max(290px, calc(100dvh - 383px)); overflow: auto; scrollbar-color: rgba(196, 168, 255, 0.32) #080710; }
+.prospect-table-scroll { max-height: max(290px, calc(100dvh - 383px)); overflow: auto; scrollbar-color: var(--accent) var(--shadow-color); }
 .prospect-table-scroll { max-width: 100%; border-radius: 0 0 20px 20px; }
 .prospect-panel:has(.pager:not([hidden])) .prospect-table-scroll { border-radius: 0; }
 .prospect-group .prospect-table-scroll { max-height: min(430px, 55dvh); border-radius: 0; }
 .prospect-table { width: 100%; table-layout: fixed; border-spacing: 0; }
-.prospect-table :is(th,td) { padding: 8px 11px; border-bottom: 1px solid rgba(255, 255, 255, 0.045); font-size: .79rem; overflow-wrap: anywhere; text-align: left; }
+.prospect-table :is(th,td) { padding: 8px 11px; border-bottom: 1px solid var(--border); font-size: .79rem; overflow-wrap: anywhere; text-align: left; }
 .prospect-table thead th {
-  position: sticky; top: 0; z-index: 2; background: #121020; white-space: nowrap;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.085);
+  position: sticky; top: 0; z-index: 2; background: var(--surface); white-space: nowrap;
+  border-bottom: 1px solid var(--border);
 }
-.prospect-table tbody th { background: #0c0b16; }
+.prospect-table tbody th { background: var(--surface); }
 .prospect-table :is([data-column="name"], [data-column="email"]) { width: 21%; }
 .prospect-table [data-column="company"] { width: 16%; }
 .prospect-table [data-column="niche"] { width: 13%; }
@@ -178,42 +176,42 @@
 .show-all-columns .prospect-table thead [data-column="name"] { z-index: 3; }
 .show-all-columns .prospect-table [data-column="email"] { min-width: 170px; }
 .prospect-identity-company, .prospect-identity-email { display: none; }
-.prospect-table tbody tr:nth-child(even) :is(th, td) { background: rgba(255, 255, 255, 0.015); }
-.prospect-table tbody tr:is(:hover, :focus-within) :is(th, td) { background: rgba(168, 85, 247, 0.11); }
+.prospect-table tbody tr:nth-child(even) :is(th, td) { background: var(--surface-2); }
+.prospect-table tbody tr:is(:hover, :focus-within) :is(th, td) { background: var(--accent-soft); }
 .prospect-table tbody tr { cursor: pointer; transition: background-color .14s; }
 .prospect-sort, .prospect-open {
   min-height: 24px; padding: 1px 0; border: 0; border-radius: 0; background: transparent;
-  color: #f3effe; font-size: inherit; text-align: left; box-shadow: none;
+  color: var(--text); font-size: inherit; text-align: left; box-shadow: none;
 }
-.prospect-sort:hover, .prospect-open:hover { transform: none; box-shadow: none; background: transparent; color: #e9d5ff; }
-.prospect-sort { display: inline-flex; align-items: center; gap: 6px; text-transform: uppercase; letter-spacing: .05em; font-size: .7rem; color: #9a94b4; }
+.prospect-sort:hover, .prospect-open:hover { transform: none; box-shadow: none; background: transparent; color: var(--accent-text); }
+.prospect-sort { display: inline-flex; align-items: center; gap: 6px; text-transform: uppercase; letter-spacing: .05em; font-size: .7rem; color: var(--text-muted); }
 .prospect-name-head { display: inline-flex; align-items: center; gap: 8px; }
-.prospect-select-all { margin: 0; width: 15px; height: 15px; accent-color: #a855f7; cursor: pointer; flex: none; }
+.prospect-select-all { margin: 0; width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; flex: none; }
 .prospect-check-all-btn {
   display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 5px 12px;
   cursor: pointer; user-select: none; font-size: .76rem; font-weight: 600;
 }
-.prospect-check-all-btn input { margin: 0; width: 14px; height: 14px; accent-color: #a855f7; cursor: pointer; }
+.prospect-check-all-btn input { margin: 0; width: 14px; height: 14px; accent-color: var(--accent); cursor: pointer; }
 .prospect-check-all-btn.is-active {
-  border-color: rgba(196, 168, 255, 0.48);
-  background: rgba(124, 58, 237, 0.24);
-  color: #ffffff;
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text);
 }
-.prospect-table tbody input[data-prospect-checkbox] { accent-color: #a855f7; cursor: pointer; vertical-align: middle; }
-.prospect-sort span:last-child { color: #9a94b4; }
-.prospect-table th[aria-sort] .prospect-sort, .prospect-table th[aria-sort] .prospect-sort span:last-child { color: #cfb6ff; }
+.prospect-table tbody input[data-prospect-checkbox] { accent-color: var(--accent); cursor: pointer; vertical-align: middle; }
+.prospect-sort span:last-child { color: var(--text-muted); }
+.prospect-table th[aria-sort] .prospect-sort, .prospect-table th[aria-sort] .prospect-sort span:last-child { color: var(--accent-text); }
 .prospect-open { white-space: normal; overflow-wrap: anywhere; font-weight: 600; }
-.prospect-table-email { color: #5eead4; display: block; }
-.prospect-table-email small { margin-left: 4px; color: #c4b5fd; }
+.prospect-table-email { color: var(--success); display: block; }
+.prospect-table-email small { margin-left: 4px; color: var(--accent-text); }
 .prospect-table .stage-tag { white-space: nowrap; }
-.prospect-group { border-bottom: 1px solid rgba(255, 255, 255, 0.07); }
-.prospect-group summary { padding: 12px var(--directory-inset); cursor: pointer; background: rgba(18, 16, 32, 0.9); font-size: .84rem; font-weight: 600; }
-.prospect-group summary span { margin-left: 10px; color: #9a94b4; font-size: .76rem; }
+.prospect-group { border-bottom: 1px solid var(--border); }
+.prospect-group summary { padding: 12px var(--directory-inset); cursor: pointer; background: var(--surface); font-size: .84rem; font-weight: 600; }
+.prospect-group summary span { margin-left: 10px; color: var(--text-muted); font-size: .76rem; }
 .prospect-group .hint { padding: 12px var(--directory-inset); }
 #prospect-list-view .prospect-empty { min-height: 200px; padding-inline: var(--directory-inset); }
-#prospect-list-view .pager { min-height: 48px; padding-inline: var(--directory-inset); background: rgba(14, 13, 25, 0.94); border-color: rgba(255, 255, 255, 0.08); border-radius: 0 0 20px 20px; }
+#prospect-list-view .pager { min-height: 48px; padding-inline: var(--directory-inset); background: var(--surface); border-color: var(--border); border-radius: 0 0 20px 20px; }
 #prospect-list-view .pager button { min-height: 34px; }
-.territory-segment-actions { display: flex; flex-wrap: wrap; gap: 7px; padding: 9px 13px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
+.territory-segment-actions { display: flex; flex-wrap: wrap; gap: 7px; padding: 9px 13px; border-bottom: 1px solid var(--border); }
 .territory-segment-actions button { min-height: 32px; padding: 5px 12px; font-size: .76rem; }
 
 @media (max-width: 560px) {
@@ -241,7 +239,7 @@
 }
 @container prospect-directory (max-width: 605px) {
   #prospect-list-view:not(.show-all-columns) :is([data-column="company"], [data-column="niche"]) { display: none; }
-  #prospect-list-view:not(.show-all-columns) .prospect-identity-company { display: block; color: #9a94b4; font-weight: 450; }
+  #prospect-list-view:not(.show-all-columns) .prospect-identity-company { display: block; color: var(--text-muted); font-weight: 450; }
   .prospect-table [data-column="stage"] { width: 20%; }
   .prospect-table [data-column="name"] { width: 43%; }
   .prospect-table [data-column="email"] { width: 37%; }
@@ -250,7 +248,7 @@
 }
 @container prospect-directory (max-width: 420px) {
   #prospect-list-view:not(.show-all-columns) [data-column="email"] { display: none; }
-  #prospect-list-view:not(.show-all-columns) .prospect-identity-email { display: block; color: #5eead4; font-weight: 450; }
+  #prospect-list-view:not(.show-all-columns) .prospect-identity-email { display: block; color: var(--success); font-weight: 450; }
   .prospect-identity-company, .prospect-identity-email { line-height: 1.28; }
   .prospect-table [data-column="name"] { width: 72%; }
   .prospect-table [data-column="stage"] { width: 28%; }

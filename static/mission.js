@@ -7,6 +7,50 @@ let countFrame = 0;
 const missionFilters = {list_id: 0, q: "", niche: "", called: "", stage: ""};
 let missionMapRequest = 0;
 let missionCity = null;
+const tooltip = $("#map-tooltip");
+let tooltipTitle = "";
+let tooltipDetail = "";
+let tooltipWidth = 0;
+let tooltipHeight = 0;
+let territoryCache = null;
+let pendingTerritory = null;
+
+// Prospect totals by city/region for the globe (one cached request at a time).
+async function territoryData(filters) {
+  const key = JSON.stringify(filters);
+  if (territoryCache?.key === key) return territoryCache.data;
+  if (pendingTerritory?.key === key) return pendingTerritory.promise;
+  const promise = api("/api/territory", filters).then(data => {
+    if (pendingTerritory?.promise === promise) territoryCache = {key, data};
+    return data;
+  }).finally(() => {
+    if (pendingTerritory?.promise === promise) pendingTerritory = null;
+  });
+  pendingTerritory = {key, promise};
+  return promise;
+}
+
+function invalidateTerritoryData() {
+  territoryCache = null;
+  pendingTerritory = null;
+}
+
+function placeTooltip(event, title, detail) {
+  tooltip.hidden = false;
+  if (title !== tooltipTitle || detail !== tooltipDetail) {
+    tooltip.replaceChildren(node("strong", title), node("span", detail));
+    tooltipTitle = title;
+    tooltipDetail = detail;
+    tooltipWidth = tooltip.offsetWidth;
+    tooltipHeight = tooltip.offsetHeight;
+  }
+  const pad = 14;
+  let x = event.clientX + 16;
+  let y = event.clientY + 16;
+  if (x + tooltipWidth > window.innerWidth - pad) x = event.clientX - tooltipWidth - 12;
+  if (y + tooltipHeight > window.innerHeight - pad) y = event.clientY - tooltipHeight - 12;
+  tooltip.style.transform = `translate(${Math.max(pad, x)}px, ${Math.max(pad, y)}px)`;
+}
 
 function money(cents, digits = true) {
   const value = Math.trunc(Number(cents) || 0);
@@ -128,7 +172,6 @@ function selectMissionCity(city) {
     const region = city.region ? city.region.split("-").at(-1) : "";
     $("#mission-location-name").textContent = isArea ? city.city : `${city.city}, ${region}`;
     $("#mission-location-count").textContent = `${city.total.toLocaleString()} ${city.total === 1 ? "prospect" : "prospects"}`;
-    $("#mission-location-link").href = city.region ? "#territory/" + city.region : "#territory";
   }
   for (const button of $$("#mission-hotspots button")) {
     button.setAttribute("aria-pressed", String(button.dataset.city === missionCityKey(city)));
@@ -195,7 +238,7 @@ async function renderMissionMap() {
   await Promise.resolve();
   if (token !== missionMapRequest || $("#mission").hidden) return;
   try {
-    const data = await GDMap.territoryData(missionFilters);
+    const data = await territoryData(missionFilters);
     if (token !== missionMapRequest || $("#mission").hidden) return;
     const cities = data.cities.filter(city => Number.isFinite(city.lon) && Number.isFinite(city.lat));
     const plotted = cities.reduce((sum, city) => sum + city.total, 0);
@@ -309,6 +352,7 @@ document.addEventListener("gd:navigate", event => {
   void renderMissionMap();
 });
 document.addEventListener("gd:refresh", () => {
+  invalidateTerritoryData();
   if ($("#mission").hidden) return;
   renderMission(false);
   void renderMissionMap();
@@ -320,3 +364,4 @@ if (state?.mode !== "locked" && !$("#mission").hidden) {
   renderMission(true);
   void renderMissionMap();
 }
+document.addEventListener("gd:prospect-updated", invalidateTerritoryData);

@@ -740,8 +740,9 @@
       empty.append(node("strong", filtered ? "No matching prospects" : "No prospects yet"),
                    node("p", filtered ? "Adjust the search or filters." : "Import a list to start tracking engagement."));
       if (!filtered) {
-        const importLink = node("a", "Import a list", "button primary");
-        importLink.href = "#lists";
+        const importLink = node("button", "Import CSV", "primary");
+        importLink.type = "button";
+        importLink.dataset.openImport = "";
         empty.append(importLink);
       }
       results.replaceChildren(empty);
@@ -788,7 +789,7 @@
     const callNowBtn = $("#detail-call-now");
     if (callNowBtn) {
       const pPhone = record.phone || record.channels?.find(c => c.channel === "sms")?.address || "";
-      callNowBtn.textContent = pPhone ? `☎ Call ${pPhone}` : "☎ Call";
+      callNowBtn.textContent = pPhone ? `Call ${pPhone}` : "Call";
     }
     $("#detail-name").textContent = record.display_name;
     const country = {US: "United States", CA: "Canada"}[record.country] || record.country;

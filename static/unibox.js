@@ -2,24 +2,33 @@
 
 (() => {
   const STATUS_META = [
-    {key: "all", label: "All", icon: "◈"},
-    {key: "lead", label: "Lead", icon: "◎"},
-    {key: "interested", label: "Interested", icon: "👍"},
-    {key: "meeting_booked", label: "Meeting booked", icon: "📅"},
-    {key: "meeting_completed", label: "Meeting completed", icon: "✓"},
-    {key: "won", label: "Won", icon: "★"},
-    {key: "out_of_office", label: "Out of office", icon: "✈"},
-    {key: "wrong_person", label: "Wrong person", icon: "✕"},
-    {key: "not_interested", label: "Not interested", icon: "👎"},
+    {key: "all", label: "All"},
+    {key: "lead", label: "Lead"},
+    {key: "interested", label: "Interested"},
+    {key: "meeting_booked", label: "Meeting booked"},
+    {key: "meeting_completed", label: "Meeting completed"},
+    {key: "won", label: "Won"},
+    {key: "out_of_office", label: "Out of office"},
+    {key: "wrong_person", label: "Wrong person"},
+    {key: "not_interested", label: "Not interested"},
   ];
   const STATUS_BY_KEY = Object.fromEntries(STATUS_META.map(s => [s.key, s]));
+  const OUTCOME_LABELS = {
+    connected: "Connected", booked: "Meeting booked", voicemail: "Voicemail", no_answer: "No answer",
+    callback: "Callback", not_interested: "Not interested", wrong_number: "Wrong number",
+    ringing: "Ringing", "in-progress": "In progress", completed: "Completed",
+  };
 
-  let activeChannel = "email"; // email | calls | sms | all
+  let activeChannel = "email"; // email | sms | all
+  let callSearch = "";
   let activeStatus = "all";
   let activeCampaign = "";
   let searchQuery = "";
   let dialerOpen = false;
   let dialerContactId = 0;
+  let dialerProspectId = 0;
+  let dialerPrefill = "";   // digits of the number the keypad was opened with for a known person
+  let activeCallProspectId = 0;
   let activeCallId = 0;
   let activeCallOutcome = "";
   let activeCallStarted = 0;
@@ -29,27 +38,6 @@
   let softphoneOpen = false;
   let forwardId = crypto.randomUUID();
   let currentContact = null;
-
-  // ---- 1. Slim Icon-Only Sidebar Toggle ----
-  const RAIL_KEY = "gd_sidebar_expanded";
-  function syncRailState(expanded) {
-    document.body.classList.toggle("rail-expanded", expanded);
-    const btn = $("#rail-expand-toggle");
-    if (btn) {
-      btn.setAttribute("data-tooltip", expanded ? "Collapse sidebar" : "Expand sidebar");
-      btn.setAttribute("aria-expanded", String(expanded));
-    }
-  }
-  try {
-    syncRailState(localStorage.getItem(RAIL_KEY) === "1");
-  } catch {
-    syncRailState(false);
-  }
-  $("#rail-expand-toggle")?.addEventListener("click", () => {
-    const next = !document.body.classList.contains("rail-expanded");
-    syncRailState(next);
-    try { localStorage.setItem(RAIL_KEY, next ? "1" : "0"); } catch {}
-  });
 
   // ---- Helpers ----
   const shortTimeFmt = new Intl.DateTimeFormat(undefined, {hour: "numeric", minute: "2-digit"});
@@ -80,7 +68,6 @@
 
   function channelMatches(thread) {
     if (activeChannel === "all") return true;
-    if (activeChannel === "calls") return false;
     return thread.channel === activeChannel;
   }
 
@@ -104,15 +91,13 @@
   function renderStatusRail() {
     if (!state) return;
     const allInbox = state.inbox || [];
-    const allCalls = state.calls || [];
     const emailCount = allInbox.filter(x => x.channel === "email").length;
     const smsCount = allInbox.filter(x => x.channel === "sms").length;
     $("#unibox-count-email").textContent = String(emailCount);
-    $("#unibox-count-calls").textContent = String(allCalls.length);
     $("#unibox-count-sms").textContent = String(smsCount);
     $("#unibox-count-all").textContent = String(allInbox.length);
 
-    const channelPool = allInbox.filter(t => activeChannel === "all" || activeChannel === "calls" ? true : t.channel === activeChannel);
+    const channelPool = allInbox.filter(t => activeChannel === "all" ? true : t.channel === activeChannel);
     const counts = {all: channelPool.length};
     for (const t of channelPool) {
       const k = t.lead_status || "lead";
@@ -128,12 +113,11 @@
         btn.setAttribute("role", "option");
         btn.setAttribute("aria-selected", String(activeStatus === meta.key));
         const left = node("span", undefined, "unibox-status-left");
-        left.append(node("span", meta.icon, "st-badge st-" + meta.key), document.createTextNode(meta.label));
+        left.append(node("span", "", "st-badge st-" + meta.key), document.createTextNode(meta.label));
         const cnt = node("span", String(counts[meta.key] || 0), "unibox-status-cnt");
         btn.append(left, cnt);
         btn.addEventListener("click", () => {
           activeStatus = meta.key;
-          if (activeChannel === "calls") setChannel("email");
           renderStatusRail();
           renderUniboxList();
         });
@@ -189,7 +173,7 @@
       if (badge) { badge.textContent = "Connected"; badge.dataset.state = "ok"; }
       if (modeBadge) modeBadge.textContent = "CloudTalk · " + (voice.cloudtalk_agent_name || "Ready");
       if (readyTitle) readyTitle.textContent = "CloudTalk connected · " + (voice.cloudtalk_agent_name || "Ready");
-      if (readySub) readySub.textContent = "All setup options are tucked inside ⚙ Phone settings. Click ☎ Call anytime to pop up the keypad.";
+      if (readySub) readySub.textContent = "All setup options are tucked inside Phone settings. Click Call anytime to pop up the keypad.";
       if (discBtn) discBtn.hidden = false;
       if (syncBtn) syncBtn.hidden = false;
     } else if (voice.ready_to_dial) {
@@ -212,7 +196,7 @@
       if (syncBtn) syncBtn.hidden = !voice.cloudtalk_connected;
     }
 
-    // Once connected, hide setup clutter into ⚙ Phone settings automatically.
+    // Once connected, hide setup clutter into Phone settings automatically.
     if (settingsPanel) settingsPanel.hidden = isConnected && !voiceSettingsOpen;
     if (settingsClose) settingsClose.hidden = !isConnected;
     if (readyBanner) readyBanner.hidden = !isConnected || voiceSettingsOpen;
@@ -238,23 +222,9 @@
   // ---- 3. Render Thread List & Calls List ----
   function renderUniboxList() {
     const convEl = $("#conversations");
-    const callsEl = $("#unibox-calls-list");
     const titleEl = $("#unibox-list-title");
-    if (!convEl || !callsEl) return;
-
-    const showingCalls = activeChannel === "calls";
-    convEl.hidden = showingCalls;
-    callsEl.hidden = !showingCalls;
-    if (titleEl) {
-      titleEl.textContent = showingCalls
-        ? "Recent Calls"
-        : (activeStatus === "all" ? "Inbox" : (STATUS_BY_KEY[activeStatus]?.label || "Inbox"));
-    }
-
-    if (showingCalls) {
-      renderCallsList();
-      return;
-    }
+    if (!convEl) return;
+    if (titleEl) titleEl.textContent = activeStatus === "all" ? "Inbox" : (STATUS_BY_KEY[activeStatus]?.label || "Inbox");
 
     const items = filteredThreads();
     convEl.replaceChildren();
@@ -281,7 +251,7 @@
         void run(null, () => openUniboxThread(thread.id));
       });
 
-      const iconBadge = node("span", meta.icon, "st-badge st-" + st);
+      const iconBadge = node("span", "", "st-badge st-" + st);
       iconBadge.title = meta.label;
       const body = node("div", undefined, "unibox-card-body");
       const topRow = node("div", undefined, "unibox-card-row");
@@ -297,11 +267,11 @@
       if (thread.lead_status_reason || thread.phone) {
         const tags = node("div", undefined, "unibox-card-tags");
         if (thread.lead_status_reason) {
-          const prefix = thread.lead_status_source === "ai" ? "✦ " : "";
+          const prefix = thread.lead_status_source === "ai" ? "" : "";
           tags.append(node("span", prefix + thread.lead_status_reason, "unibox-ai-chip"));
         }
         if (thread.phone) {
-          tags.append(node("span", "☎", "unibox-card-date"));
+          tags.append(node("span", "Has phone", "unibox-card-date"));
         }
         body.append(tags);
       }
@@ -314,22 +284,22 @@
   function renderCallsList() {
     const callsEl = $("#unibox-calls-list");
     if (!callsEl) return;
-    const q = searchQuery.trim().toLowerCase();
+    const q = callSearch.trim().toLowerCase();
     const calls = ((state && state.calls) || []).filter(c => {
       if (!q) return true;
       return `${c.contact_name || ""} ${c.to_number || ""} ${c.from_number || ""} ${c.notes || ""} ${c.outcome || ""}`.toLowerCase().includes(q);
     });
     callsEl.replaceChildren();
     if (!calls.length) {
-      callsEl.append(node("p", "No calls logged yet. Use the dialer to place your first call.", "pill"));
+      callsEl.append(node("p", q ? "No calls match this search." : "No calls logged yet. Open the keypad to place your first call.", "empty-note"));
       return;
     }
     for (const c of calls) {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "unibox-thread-card";
-      const iconEl = node("span", c.direction === "inbound" ? "↙" : "↗",
-        "st-badge " + (c.outcome === "booked" ? "st-meeting_booked" : c.direction === "inbound" ? "st-out_of_office" : "st-interested"));
+      btn.className = "call-row";
+      btn.title = "Dial this number again";
+      const iconEl = node("span", c.direction === "inbound" ? "In" : "Out", "call-dir call-dir-" + (c.direction === "inbound" ? "in" : "out"));
       const body = node("div", undefined, "unibox-card-body");
       const top = node("div", undefined, "unibox-card-row");
       const target = c.direction === "inbound" ? c.from_number : c.to_number;
@@ -338,7 +308,7 @@
         node("span", shortDate(c.created), "unibox-card-date"),
       );
       body.append(top);
-      const metaLine = `${c.direction === "inbound" ? "Inbound" : "Outbound"} · ${c.outcome || c.status}` +
+      const metaLine = `${c.contact_name ? target + " · " : ""}${OUTCOME_LABELS[c.outcome] || OUTCOME_LABELS[c.status] || c.outcome || c.status || "Logged"}` +
         (c.duration_sec ? ` · ${formatDuration(c.duration_sec)}` : "");
       body.append(node("div", metaLine, "unibox-card-subject"));
       if (c.notes) body.append(node("div", c.notes, "unibox-card-snippet"));
@@ -491,10 +461,10 @@
     const aiBtn = document.createElement("button");
     aiBtn.type = "button";
     aiBtn.className = "unibox-ai-btn";
-    aiBtn.textContent = "✦ AI classify";
+    aiBtn.textContent = "AI classify";
     aiBtn.title = "Have Claude AI read this reply and set status";
     aiBtn.addEventListener("click", () => run(aiBtn, async () => {
-      aiBtn.textContent = "✦ Reading…";
+      aiBtn.textContent = "Reading…";
       try {
         const res = await api("/api/inbox/classify", {contact_id: contact.id});
         await refresh();
@@ -502,7 +472,7 @@
         const calNote = res?.booked_slot?.starts ? ` · Added to Appointments (${campaignDate(res.booked_slot.starts)})` : "";
         flash(`AI tagged as ${STATUS_BY_KEY[res.lead_status]?.label || res.lead_status}: ${res.lead_status_reason}${calNote}`);
       } finally {
-        aiBtn.textContent = "✦ AI classify";
+        aiBtn.textContent = "AI classify";
       }
     }));
 
@@ -510,7 +480,7 @@
     const callBtn = document.createElement("button");
     callBtn.type = "button";
     callBtn.className = "secondary unibox-btn-sm unibox-call-pill";
-    callBtn.textContent = contact.phone ? "☎ Call" : "+ Phone";
+    callBtn.textContent = contact.phone ? "Call" : "+ Phone";
     callBtn.addEventListener("click", () => {
       if (contact.phone) {
         openDialerFor(contact.phone, contact.name || contact.address, contact.id);
@@ -534,7 +504,7 @@
     const elements = [];
     if (contact.lead_status_reason) {
       const bar = node("div", undefined, "unibox-ai-reason-bar");
-      const src = contact.lead_status_source === "ai" ? "✦ Claude AI" : "Status note";
+      const src = contact.lead_status_source === "ai" ? "Claude AI" : "Status note";
       bar.append(node("strong", src + ":"), document.createTextNode(" " + contact.lead_status_reason));
       elements.push(bar);
     }
@@ -546,7 +516,7 @@
         const card = node("div", undefined, "call-log-card");
         const top = node("div", undefined, "call-log-top");
         top.append(
-          node("strong", `☎ ${c.direction === "inbound" ? "Inbound" : "Outbound"} call · ${c.outcome || c.status}` +
+          node("strong", `${c.direction === "inbound" ? "Inbound" : "Outbound"} call · ${c.outcome || c.status}` +
             (c.duration_sec ? ` (${formatDuration(c.duration_sec)})` : "")),
           node("span", campaignDate(c.created), "unibox-card-date"),
         );
@@ -597,14 +567,13 @@
 
   // ---- 5. Channel Tabs & Dialer View Switching ----
   function syncDetailView() {
-    const showDialer = dialerOpen || activeChannel === "calls";
-    $("#unibox-thread-view").hidden = showDialer;
-    $("#unibox-dialer-view").hidden = !showDialer;
+    const view = $("#unibox-thread-view");
+    if (view) view.hidden = false;
   }
 
   function setChannel(tab) {
     activeChannel = tab;
-    if (tab !== "calls") dialerOpen = false;
+    dialerOpen = false;
     for (const btn of $$("[data-unibox-tab]")) {
       const active = btn.dataset.uniboxTab === tab;
       btn.classList.toggle("is-active", active);
@@ -615,8 +584,18 @@
     renderUniboxList();
   }
 
-  function openDialerFor(phone = "", name = "", cid = 0) {
+  const phoneDigits = value => String(value || "").replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
+
+  function openDialerFor(phone = "", name = "", cid = 0, prospectId = 0) {
+    if (activeCallId) {
+      // A call is in progress: just bring the keypad back instead of re-targeting it.
+      const widget = $("#call-modal");
+      if (widget) { widget.hidden = false; widget.classList.remove("is-minimized"); }
+      return;
+    }
     dialerContactId = cid || 0;
+    dialerProspectId = prospectId || 0;
+    dialerPrefill = (cid || prospectId) && phone ? phoneDigits(phone) : "";
     const widget = $("#call-modal");
     const numInput = $("#dialer-number");
     const nameInput = $("#dialer-name");
@@ -719,14 +698,13 @@
 
   $("#rim-open-settings")?.addEventListener("click", () => {
     voiceSettingsOpen = true;
-    if (location.hash !== "#inbox") location.hash = "inbox";
-    setChannel("calls");
+    if (location.hash !== "#calls") location.hash = "calls";
     renderVoiceStatus();
   });
 
   $("#calls-open-keypad-btn")?.addEventListener("click", () => openDialerFor("", "", 0));
   $("#voice-ready-dial-btn")?.addEventListener("click", () => openDialerFor("", "", 0));
-  $("#global-dialer-toggle")?.addEventListener("click", () => {
+  $("#call-fab")?.addEventListener("click", () => {
     const widget = $("#call-modal");
     if (widget && !widget.hidden && !widget.classList.contains("is-minimized")) {
       closeCallModal();
@@ -825,20 +803,12 @@
     renderUniboxList();
   });
 
-  $("#unibox-open-dialer")?.addEventListener("click", () => {
-    if (currentContact && !dialerOpen) {
-      openDialerFor(currentContact.phone || "", currentContact.name || currentContact.address, currentContact.id);
-    } else {
-      openDialerFor("", "", 0);
-    }
+  $("#calls-search")?.addEventListener("input", e => {
+    callSearch = e.target.value || "";
+    renderCallsList();
   });
-
-  $("#unibox-setup-phone-btn")?.addEventListener("click", () => setChannel("calls"));
-
-  $("#dialer-back-btn")?.addEventListener("click", () => {
-    dialerOpen = false;
-    if (activeChannel === "calls") setChannel("email");
-    else syncDetailView();
+  $("#calls-power-uncalled")?.addEventListener("click", () => {
+    window.GDPowerDialer?.startFromCriteria("Prospects not called yet", {called: "uncalled"});
   });
 
   // ---- 6. Reply, Forward, Contact Phone & AI Classify-All ----
@@ -896,7 +866,7 @@
   $("#unibox-ai-classify-all")?.addEventListener("click", event => run(event.currentTarget, async () => {
     const btn = $("#unibox-ai-classify-all");
     const prev = btn.textContent;
-    btn.textContent = "✦ Tagging…";
+    btn.textContent = "Tagging…";
     try {
       const res = await api("/api/inbox/classify-all", {force: false});
       await refresh();
@@ -925,6 +895,8 @@
     const chip = $("#rim-contact-chip");
     if (chip) { chip.hidden = true; chip.textContent = ""; }
     dialerContactId = 0;
+    dialerProspectId = 0;
+    dialerPrefill = "";
   });
 
   function stopCallTimer() {
@@ -955,11 +927,17 @@
   });
 
   listen($("#dialer-form"), async e => {
+    // If the number was changed after opening the keypad for a person, it is a different number:
+    // don't log it against that person.
+    const samePerson = dialerPrefill && phoneDigits(e.to_number.value) === dialerPrefill;
     const res = await api("/api/calls/start", {
       to_number: e.to_number.value,
-      contact_name: e.contact_name.value,
-      contact_id: dialerContactId || 0,
+      contact_name: samePerson ? e.contact_name.value : "",
+      contact_id: samePerson ? dialerContactId || 0 : 0,
+      prospect_id: samePerson ? dialerProspectId || 0 : 0,
     });
+    activeCallProspectId = samePerson ? dialerProspectId || 0 : 0;
+    if (!samePerson) dialerContactId = res.call.contact_id || 0;
     activeCallId = res.call.id;
     activeCallOutcome = "";
     for (const b of $$("#call-outcome-pills button")) b.classList.remove("is-selected");
@@ -988,6 +966,7 @@
       outcome: activeCallOutcome || "connected",
       duration_sec: elapsed,
       notes: e.notes.value,
+      prospect_id: activeCallProspectId || 0,
     });
     if (followDays > 0 && window.GDTasks) {
       await window.GDTasks.quickSchedule({
@@ -1004,7 +983,7 @@
     activeCallId = 0;
     closeCallModal();
     await refresh();
-    if (contactId && activeChannel !== "calls") await openUniboxThread(contactId);
+    if (contactId && !$('[data-view="inbox"]').hidden) await openUniboxThread(contactId);
     flash("Call outcome and notes saved to CRM.");
   });
 
@@ -1113,7 +1092,7 @@
   // ---- 9. Cross-view Dialer Event, Claude AI Reply Copilot & Keyboard Shortcuts ----
   document.addEventListener("gd:open-dialer", ev => {
     const d = ev.detail || {};
-    openDialerFor(d.phone || "", d.name || "", d.contactId || 0);
+    openDialerFor(d.phone || "", d.name || "", d.contactId || 0, d.prospectId || 0);
   });
 
   $("#unibox-copilot-bar")?.addEventListener("click", ev => {
@@ -1121,7 +1100,7 @@
     if (!btn || !contactId) return;
     const intent = btn.dataset.aiIntent;
     const prev = btn.textContent;
-    btn.textContent = "✦ Drafting…";
+    btn.textContent = "Drafting…";
     void run(btn, async () => {
       try {
         const res = await api("/api/inbox/draft-reply", {contact_id: contactId, intent});
@@ -1196,6 +1175,9 @@
       msgEl.replaceChildren();
     }
     $("#conversations")?.replaceChildren();
+  }
+
+  function releaseCallsDom() {
     $("#unibox-calls-list")?.replaceChildren();
     if (!softphoneOpen && !activeCallStarted) {
       const phoneFrame = $("#cloudtalk-phone-frame");
@@ -1205,14 +1187,25 @@
     }
   }
 
+  function renderCallsPage() {
+    renderVoiceStatus();
+    renderCallsList();
+  }
+
   document.addEventListener("gd:navigate", ev => {
+    const ready = state && state.mode !== "locked";
     if (ev.detail === "inbox") {
-      if (state && state.mode !== "locked") {
+      if (ready) {
         renderStatusRail();
         renderUniboxList();
       }
     } else {
       releaseUniboxDom();
+    }
+    if (ev.detail === "calls") {
+      if (ready) renderCallsPage();
+    } else {
+      releaseCallsDom();
     }
   });
 
@@ -1221,8 +1214,19 @@
     if (inboxView && !inboxView.hidden) {
       renderStatusRail();
       renderUniboxList();
+    } else if (!$('[data-view="calls"]')?.hidden) {
+      renderCallsPage();
     } else {
       renderVoiceStatus();
     }
   });
+})();
+
+// Hide the floating call button while the keypad is open (they share the bottom-right corner).
+(() => {
+  const keypad = document.getElementById("call-modal");
+  if (!keypad) return;
+  const sync = () => document.body.classList.toggle("call-open", !keypad.hidden);
+  new MutationObserver(sync).observe(keypad, {attributes: true, attributeFilter: ["hidden"]});
+  sync();
 })();

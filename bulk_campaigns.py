@@ -826,10 +826,12 @@ class BulkCampaigns:
             rows = db.execute(
                 """SELECT r.id,r.name,r.status,r.eligible,r.finished,r.accepted,r.delivered,r.issues,r.skipped,r.starts,
                           r.sender_domain,r.from_email,r.variant_b,r.paused_reason,
-                          (SELECT COUNT(DISTINCT m.contact_id) FROM messages m
-                           JOIN bulk_members bm ON bm.run_id=r.id AND bm.contact_id=m.contact_id
+                          (SELECT COUNT(DISTINCT m.contact_id)
+                           FROM (SELECT contact_id, MIN(tried) AS sent_at FROM bulk_attempts
+                                 WHERE run_id=r.id AND status='accepted' GROUP BY contact_id) s
+                           JOIN messages m ON m.contact_id=s.contact_id
                            WHERE m.kind='inbound' AND m.status!='ignored' AND m.unsubscribe=0
-                             AND m.created>=r.created) AS replies
+                             AND m.created>=s.sent_at) AS replies
                    FROM bulk_runs r ORDER BY r.id DESC LIMIT 100""",
             ).fetchall()
             lists = db.execute("SELECT id,name FROM lists ORDER BY name").fetchall()
@@ -1611,12 +1613,14 @@ class BulkCampaigns:
             run["variant_b"] = json.loads(run.get("variant_b") or "{}")
             run["window"] = json.loads(run.get("window_json") or "{}")
             run["batch_count"] = math.ceil(run["eligible"] / BATCH_SIZE)
+            # Replies count only from people this run emailed, after its first email reached them.
+            reached = campaign_metrics.bulk_reached_sql("=?")
             run["replies"] = db.execute(
-                """SELECT COUNT(DISTINCT m.contact_id) FROM messages m
-                   JOIN bulk_members bm ON bm.run_id=? AND bm.contact_id=m.contact_id
-                   WHERE m.kind='inbound' AND m.status!='ignored' AND m.unsubscribe=0
-                     AND m.created>=?""",
-                (run_id, run["created"]),
+                f"""SELECT COUNT(DISTINCT m.contact_id) FROM ({reached}) s
+                    JOIN messages m ON m.contact_id=s.contact_id
+                    WHERE m.kind='inbound' AND m.status!='ignored' AND m.unsubscribe=0
+                      AND m.created>=s.sent_at""",
+                (run_id,),
             ).fetchone()[0]
             run["reply_rate"] = round(100 * run["replies"] / run["accepted"], 1) if run["accepted"] else 0.0
             batches = db.execute(
@@ -1647,12 +1651,13 @@ class BulkCampaigns:
                     (run_id,),
                 ).fetchall()}
                 v_replies = {r["variant"]: r["replies"] for r in db.execute(
-                    """SELECT bm.variant, COUNT(DISTINCT m.contact_id) AS replies
-                       FROM bulk_members bm
-                       JOIN messages m ON m.contact_id=bm.contact_id AND m.kind='inbound'
-                        AND m.status!='ignored' AND m.unsubscribe=0 AND m.created>=?
-                       WHERE bm.run_id=? GROUP BY bm.variant""",
-                    (run["created"], run_id),
+                    f"""SELECT bm.variant, COUNT(DISTINCT m.contact_id) AS replies
+                        FROM ({reached}) s
+                        JOIN bulk_members bm ON bm.run_id=s.run_id AND bm.contact_id=s.contact_id
+                        JOIN messages m ON m.contact_id=s.contact_id AND m.kind='inbound'
+                         AND m.status!='ignored' AND m.unsubscribe=0 AND m.created>=s.sent_at
+                        GROUP BY bm.variant""",
+                    (run_id,),
                 ).fetchall()}
                 v_engaged = parts["variants"]
                 for code in ("A", "B"):

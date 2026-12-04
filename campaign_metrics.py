@@ -120,6 +120,17 @@ def _scope(kind, ids):
     return col, f"IN ({','.join('?' * len(ids))})", ids
 
 
+def bulk_reached_sql(cond):
+    """``(run_id, contact_id, sent_at)`` for each contact a bulk run actually sent to (first accepted send).
+
+    Inbound replies are not linked to a bulk run, so they are credited by contact and time. Joining on this
+    (not on ``bulk_members``) keeps replies / opt-outs from people the run has not emailed yet -- still
+    queued, skipped, failed -- or from before its first email reached them out of the run's numbers.
+    """
+    return (f"SELECT run_id, contact_id, MIN(tried) AS sent_at FROM bulk_attempts "
+            f"WHERE run_id {cond} AND status='accepted' GROUP BY run_id, contact_id")
+
+
 # The ref an event row carries for message ``m``: tracking ref, else the bulk attempt, else ``m{id}``.
 _MESSAGE_REF = ("CASE WHEN m.track_ref!='' THEN m.track_ref "
                 "WHEN m.source_id LIKE 'bulk-attempt:%' THEN 'b'||substr(m.source_id,14) "
@@ -186,10 +197,10 @@ def _unsub_times(db, kind, ids=None):
                       "AND contact_id IN ({marks})")
     else:
         rows = db.execute(
-            f"""SELECT bm.run_id AS id, m.contact_id AS contact_id, m.created AS at
-                FROM bulk_members bm JOIN bulk_runs r ON r.id=bm.run_id
-                JOIN messages m ON m.contact_id=bm.contact_id AND m.created>=r.created AND {optout}
-                WHERE bm.run_id {cond}""", args).fetchall()
+            f"""SELECT s.run_id AS id, m.contact_id AS contact_id, m.created AS at
+                FROM ({bulk_reached_sql(cond)}) s
+                JOIN messages m ON m.contact_id=s.contact_id AND m.created>=s.sent_at AND {optout}""",
+            args).fetchall()
         suppressed = db.execute(
             f"""SELECT DISTINCT a.run_id AS id, a.contact_id AS contact_id
                 FROM bulk_attempts a JOIN contacts c ON c.id=a.contact_id
@@ -308,11 +319,11 @@ def bulk_metrics(db, run_ids=None):
     in_ids = ",".join(str(int(x)) for x in result)
     _merge_engagement(db, "bulk", list(result), result)
     replies = db.execute(
-        f"""SELECT bm.run_id AS id, COUNT(DISTINCT m.contact_id) AS replied
-            FROM bulk_members bm JOIN bulk_runs r ON r.id=bm.run_id
-            JOIN messages m ON m.contact_id=bm.contact_id AND m.kind='inbound' AND m.status!='ignored'
-                 AND m.unsubscribe=0 AND m.detail NOT IN ('Opted out','Contact opted out') AND m.created>=r.created
-            WHERE bm.run_id IN ({in_ids}) GROUP BY bm.run_id""",
+        f"""SELECT s.run_id AS id, COUNT(DISTINCT m.contact_id) AS replied
+            FROM ({bulk_reached_sql(f"IN ({in_ids})")}) s
+            JOIN messages m ON m.contact_id=s.contact_id AND m.kind='inbound' AND m.status!='ignored'
+                 AND m.unsubscribe=0 AND m.detail NOT IN ('Opted out','Contact opted out') AND m.created>=s.sent_at
+            GROUP BY s.run_id""",
     ).fetchall()
     for row in replies:
         result[row["id"]]["replied"] = row["replied"]
@@ -454,10 +465,10 @@ def _contact_times(db, kind, scope_id, what):
         else:
             rows = db.execute(
                 f"""SELECT m.contact_id AS contact_id, MIN(m.created) AS at
-                    FROM bulk_members bm JOIN bulk_runs r ON r.id=bm.run_id
-                    JOIN messages m ON m.contact_id=bm.contact_id AND m.kind='inbound' AND m.status!='ignored'
-                         AND m.unsubscribe=0 AND m.detail NOT IN {OPTOUT_DETAIL} AND m.created>=r.created
-                    WHERE bm.run_id=? GROUP BY m.contact_id""", (scope_id,)).fetchall()
+                    FROM ({bulk_reached_sql("=?")}) s
+                    JOIN messages m ON m.contact_id=s.contact_id AND m.kind='inbound' AND m.status!='ignored'
+                         AND m.unsubscribe=0 AND m.detail NOT IN {OPTOUT_DETAIL} AND m.created>=s.sent_at
+                    GROUP BY m.contact_id""", (scope_id,)).fetchall()
     else:
         return _unsub_times(db, kind, [scope_id]).get(scope_id, {})
     return {row["contact_id"]: row["at"] for row in rows}

@@ -3,20 +3,16 @@
 const $ = (selector, parent = document) => parent.querySelector(selector);
 const $$ = (selector, parent = document) => [...parent.querySelectorAll(selector)];
 const notice = $("#notice");
-const pageNames = ["mission", "territory", "overview", "campaigns", "lists", "leads", "discovery", "inbox", "appointments"];
+const pageNames = ["mission", "overview", "inbox", "calls", "campaigns", "appointments"];
 const commands = [
   ["mission", "Mission", "Revenue goal and prospect globe"],
-  ["territory", "Territory", "United States and Canada"],
-  ["overview", "Prospects", "Pipeline map and prospect list"],
-  ["lists", "Customer lists", "Import and review lists"],
-  ["leads", "Lead Finder", "Search for businesses"],
-  ["discovery", "Email finder", "Public company emails"],
-  ["inbox", "Inbox", "Conversations"],
+  ["overview", "Prospects", "Prospect list, board and map"],
+  ["inbox", "Inbox", "Email and text conversations"],
+  ["calls", "Calls", "Call log and power dialer"],
   ["campaigns", "Campaigns", "Sends and replies"],
   ["appointments", "Appointments", "Open times"],
 ];
 let state;
-let discovered = [];
 let importPoll;
 let activeImports = false;
 let contactId = null;
@@ -68,9 +64,11 @@ function rows(id, records, columns, emptyText) {
 }
 
 function flash(message, error = false) {
-  notice.textContent = message;
-  notice.classList.toggle("error", error);
-  notice.hidden = false;
+  // The page notice sits behind open dialogs, so a dialog with its own notice shows the message instead.
+  const target = [...document.querySelectorAll("dialog[open] [data-flash]")].at(-1) || notice;
+  target.textContent = message;
+  target.classList.toggle("error", error);
+  target.hidden = false;
 }
 
 async function api(route, data, {signal} = {}) {
@@ -146,16 +144,13 @@ function navigate() {
     if (tab.dataset.page === page) tab.setAttribute("aria-current", "page");
     else tab.removeAttribute("aria-current");
   }
-  const side = $(`.sidebar [data-page="${page}"]`);
+  const side = $(`.sidebar [data-page="${page}"] .nav-text`);
   if (side) $("#workspace-page").textContent = side.textContent.trim();
+  if (page === "overview" && location.hash.split("/")[1] === "import" && state) openImportDialog();
   if (page !== activeWorkspacePage) {
     window.scrollTo(0, 0);
     if (page === "mission" && mission) mission.scrollTop = 0;
-    if (activeWorkspacePage === "lists") {
-      window.clearTimeout(importPoll);
-      $("#list-rows")?.replaceChildren();
-      $("#imports")?.replaceChildren();
-    } else if (activeWorkspacePage === "appointments") {
+    if (activeWorkspacePage === "appointments") {
       $("#slots")?.replaceChildren();
     } else if (activeWorkspacePage === "inbox") {
       const msgEl = $("#messages");
@@ -168,7 +163,6 @@ function navigate() {
   }
   if (state) renderPageTables(page);
   if (page === "inbox" && contactId) void run(null, () => openThread(contactId));
-  if (page === "lists" && state) void run(null, refreshImports);
   document.dispatchEvent(new CustomEvent("gd:navigate", {detail:page}));
 }
 
@@ -202,10 +196,10 @@ function renderCommands(query) {
   box.replaceChildren();
   const quickActions = [
     ["+ New prospect", "Create a prospect directly in CRM", () => $("#prospect-new-open")?.click()],
-    ["☎ Power Dial uncalled leads", "Start a rapid calling session", () => window.GDPowerDialer?.startFromCriteria("Uncalled Prospects", {called: "uncalled"})],
-    ["✦ AI Campaign Studio", "Build & A/B test a campaign with Claude", () => { location.hash = "campaigns/assistant"; }],
-    ["▦ Kanban Pipeline Board", "Drag deals across pipeline stages", () => { location.hash = "overview/board"; }],
-    ["⚙ Workspace Settings & Themes", "Switch theme, manage team & mailboxes", () => window.GDSettings?.open("appearance")],
+    ["Power Dial uncalled leads", "Start a rapid calling session", () => window.GDPowerDialer?.startFromCriteria("Uncalled Prospects", {called: "uncalled"})],
+    ["AI Campaign Studio", "Build & A/B test a campaign with Claude", () => { location.hash = "campaigns/assistant"; }],
+    ["Kanban Pipeline Board", "Drag deals across pipeline stages", () => { location.hash = "overview/board"; }],
+    ["Workspace Settings & Themes", "Switch theme, manage team & mailboxes", () => window.GDSettings?.open("appearance")],
   ];
   for (const [label, hint, action] of quickActions) {
     if (needle && !`${label} ${hint}`.toLowerCase().includes(needle)) continue;
@@ -253,7 +247,7 @@ function renderCommands(query) {
             pBtn.type = "button";
             pBtn.setAttribute("role", "option");
             const sub = [rec.display_company, rec.methods?.email?.address, rec.city || rec.region_name].filter(Boolean).join(" · ");
-            pBtn.append(node("strong", "👤 " + (rec.display_name || "Prospect")), node("small", sub || "Open prospect drawer"));
+            pBtn.append(node("strong", "" + (rec.display_name || "Prospect")), node("small", sub || "Open prospect drawer"));
             pBtn.addEventListener("click", () => {
               $("#command-palette").close();
               location.hash = "overview/list";
@@ -279,9 +273,8 @@ function openPalette() {
 
 function renderPageTables(page = activeWorkspacePage) {
   if (!state || state.mode === "locked") return;
-  if (page === "lists") {
-    rows("list-rows", state.lists.map(list => [list.name, list.email_total, list.email, list.sms_total, list.sms]), 5, "No lists imported.");
-  } else if (page === "appointments") {
+  if ($("#import-dialog")?.open) renderListRows();
+  if (page === "appointments") {
     rows("slots", state.slots.map(slot => [
       campaignDate(slot.starts), slot.booked ? "Booked" : "Available", slot.name || slot.address || "—",
       slot.booked ? (slot.contact_id ? control("Open conversation", async () => {
@@ -315,12 +308,6 @@ function render() {
       (state.ai_ready || state.claude_ready) ? "AI enabled" : "AI offline"].join(" · ");
   $("#demo-import").hidden = state.mode !== "demo";
   renderPageTables();
-  const discSel = $("#discovery-save-list");
-  if (discSel) {
-    const prev = discSel.value;
-    discSel.replaceChildren(new Option("New customer list", "0"), ...state.lists.map(l => new Option(l.name, l.id)));
-    discSel.value = [...discSel.options].some(o => o.value === prev) ? prev : "0";
-  }
   if (state.pulse) updatePulseBadges(state.pulse);
 }
 
@@ -628,6 +615,29 @@ async function refresh() {
   }
 }
 
+function renderListRows() {
+  rows("list-rows", state.lists.map(list => [list.name, list.email_total.toLocaleString(), list.email.toLocaleString(),
+    list.sms_total.toLocaleString(), list.sms.toLocaleString()]), 5, "No lists imported yet.");
+}
+
+function openImportDialog() {
+  const dialog = $("#import-dialog");
+  if (!dialog || !state || state.mode === "locked") return;
+  if (!dialog.open) {
+    dialog.querySelector("[data-flash]").hidden = true;
+    dialog.showModal();
+  }
+  renderListRows();
+  void run(null, refreshImports);
+}
+
+document.addEventListener("click", event => {
+  if (event.target.closest("[data-open-import]")) openImportDialog();
+});
+$("#import-dialog")?.addEventListener("close", () => {
+  if (location.hash.startsWith("#overview/import")) history.replaceState(null, "", "#overview");
+});
+
 async function refreshImports() {
   window.clearTimeout(importPoll);
   const {jobs} = await api("/api/import-jobs");
@@ -666,9 +676,10 @@ listen($("#import"), async e => {
     if (!response.ok) throw Error(result.error || "Upload failed.");
     activeImports = true;
     await refreshImports();
-    flash("CSV received. Track its progress in Import activity.");
+    $("#import").reset();
+    flash("CSV received. Its progress is shown under Import progress.");
   } finally {
-    button.textContent = "Import customers";
+    button.textContent = "Import CSV";
   }
 });
 
@@ -676,6 +687,7 @@ $("#demo-import").addEventListener("click", event => run(event.currentTarget, as
   const sample = await (await fetch("/sample.csv")).text();
   await api("/api/import", {list_name: "Sample customers", csv: sample, confirm_consent: true});
   await refresh();
+  await refreshImports();
   flash("Sample customers imported.");
 }));
 
@@ -775,10 +787,10 @@ listen($("#compose-email-form"), async e => {
         const parts = [info.name || info.first_name, info.company].filter(Boolean);
         if (hint) {
           hint.textContent = info.suppressed
-            ? "⚠ This contact has opted out and cannot be emailed."
+            ? "This contact has opted out and cannot be emailed."
             : parts.length
-              ? `✓ Detected in CRM: ${parts.join(" · ")} — {first_name} & {company} will autofill automatically.`
-              : "✓ Contact found in CRM — add a name or company above to personalize {first_name} & {company}.";
+              ? `Detected in CRM: ${parts.join(" · ")} — {first_name} & {company} will autofill automatically.`
+              : "Contact found in CRM — add a name or company above to personalize {first_name} & {company}.";
           hint.hidden = false;
         }
       } else {
@@ -1076,67 +1088,6 @@ if ($("#recurring-slot-form")) {
     flash(`Generated ${res.created} new open appointment slot(s).`);
   });
 }
-
-function showDiscovery(result) {
-  discovered = result.hits;
-  const sites = $("#scan-status");
-  sites.hidden = !result.sites.length;
-  sites.replaceChildren(...result.sites.map(site =>
-    node("li", new URL(site.site).hostname + " · " + site.status)));
-  rows("discovered", discovered.map(hit => {
-    const page = node("a", "Published source ↗");
-    page.href = hit.source;
-    page.target = "_blank";
-    page.rel = "noopener noreferrer";
-    return [hit.email, hit.mail_dns, hit.list_status, page];
-  }), 4, "No email addresses found in this scan.");
-  $("#download-discovery").hidden = !discovered.length;
-  const saveForm = $("#discovery-save-form");
-  if (saveForm) saveForm.hidden = !discovered.length;
-}
-
-if ($("#discovery-save-form")) {
-  listen($("#discovery-save-form"), async e => {
-    if (!discovered.length) return;
-    const res = await api("/api/discover/save", {
-      list_id: Number(e.list_id.value || 0),
-      list_name: e.list_name.value,
-      emails: discovered.map(h => ({email: h.email, source: h.source})),
-    });
-    e.list_name.value = "";
-    await refresh();
-    flash(`Saved ${res.saved} discovered email(s) directly to your CRM list.`);
-  });
-}
-
-listen($("#discover"), async e => {
-  const button = $("button[type=submit]", $("#discover"));
-  button.textContent = "Checking websites…";
-  try {
-    showDiscovery(await api("/api/discover", {websites: e.websites.value, include_named: e.include_named.checked}));
-    flash(`${discovered.length} email addresses found for review.`);
-  } finally {
-    button.textContent = "Find business emails";
-  }
-});
-
-function csvCell(value) {
-  const text = String(value);
-  const safe = /^[=+@\-\t\r\n]/.test(text) ? "'" + text : text;
-  return '"' + safe.replaceAll('"', '""') + '"';
-}
-
-$("#download-discovery").addEventListener("click", () => {
-  const header = ["first_name", "email", "email_opt_in", "consent_source", "consent_at", "website_source", "mail_dns", "list_status"];
-  const records = discovered.map(hit => ["", hit.email, "no", "", "", hit.source, hit.mail_dns, hit.list_status]);
-  const content = [header, ...records].map(row => row.map(csvCell).join(",")).join("\r\n");
-  const url = URL.createObjectURL(new Blob([content], {type: "text/csv;charset=utf-8"}));
-  const download = node("a");
-  download.href = url;
-  download.download = "email-discovery-review.csv";
-  download.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-});
 
 $("#sign-out").addEventListener("click", event => run(event.currentTarget, async () => {
   await api("/logout", {});

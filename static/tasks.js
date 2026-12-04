@@ -90,7 +90,7 @@
         );
         const acts = node("div", undefined, "today-item-actions");
         if (t.phone) {
-          const callBtn = node("button", "☎", "kanban-mini-btn");
+          const callBtn = node("button", "Call", "kanban-mini-btn");
           callBtn.type = "button";
           callBtn.title = "Call " + t.phone;
           callBtn.addEventListener("click", () => {
@@ -100,7 +100,7 @@
           });
           acts.append(callBtn);
         }
-        const doneBtn = node("button", "✓", "kanban-mini-btn");
+        const doneBtn = node("button", "Done", "kanban-mini-btn");
         doneBtn.type = "button";
         doneBtn.title = "Mark done";
         doneBtn.addEventListener("click", () => run(doneBtn, async () => {
@@ -113,7 +113,7 @@
         taskList.append(item);
       }
     }
-    const dialTasksBtn = node("button", "☎ Power Dial Callbacks", "secondary unibox-btn-xs");
+    const dialTasksBtn = node("button", "Power Dial Callbacks", "secondary unibox-btn-xs");
     dialTasksBtn.type = "button";
     dialTasksBtn.hidden = !data.tasks.some(t => t.phone);
     dialTasksBtn.addEventListener("click", () => {

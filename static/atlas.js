@@ -9,6 +9,22 @@ const atlasStages = [
   {id:"won", label:"Won", x:428, y:155, color:"#77e8b5", shape:"✦"},
   {id:"lost", label:"Closed", x:563, y:-102, color:"#a9acc7", shape:"✚"},
 ];
+const atlasInk = {text: "#18181b", muted: "#52525b", surface: "#ffffff", accent: "#2563eb"};
+
+function syncAtlasColors() {
+  const css = getComputedStyle(document.documentElement);
+  const read = (name, fallback) => {
+    const value = css.getPropertyValue(name).trim();
+    return /^#[0-9a-f]{6}$/i.test(value) ? value : fallback;
+  };
+  for (const stage of atlasStages) stage.color = read("--stage-" + stage.id, stage.color);
+  atlasInk.text = read("--text", atlasInk.text);
+  atlasInk.muted = read("--text-muted", atlasInk.muted);
+  atlasInk.surface = read("--surface", atlasInk.surface);
+  atlasInk.accent = read("--accent", atlasInk.accent);
+}
+syncAtlasColors();
+
 
 const closeZoom = 2.2;
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
@@ -150,6 +166,12 @@ class ProspectAtlas {
       throw Error("Map layout unavailable. The list is ready.");
     }
     this.rgb = atlasStages.map(s => [1,3,5].map(i => parseInt(s.color.slice(i,i+2),16)/255));
+    document.addEventListener("gd:theme", () => {
+      syncAtlasColors();
+      this.rgb = atlasStages.map(s => [1,3,5].map(i => parseInt(s.color.slice(i,i+2),16)/255));
+      this.bufferMode = undefined;
+      this.refresh();
+    }, {signal: this.events.signal});
     this.buttons = atlasStages.map(stage => {
       const el = node("button", undefined, "atlas-region");
       el.type = "button";
@@ -492,11 +514,11 @@ class ProspectAtlas {
       this.bufferMode = detail;
     }
     this.points?.draw(this,this.camera,this.ratio);
-    ctx.font = "600 12px Geist, system-ui";
+    ctx.font = "600 12px Inter, system-ui";
     if (!detail) this.drawClusters(ctx);
     else this.drawNames(ctx);
     const chosen = this.position(this.selected);
-    if (chosen) this.drawRing(ctx,chosen.x,chosen.y,"#ece3ff",11);
+    if (chosen) this.drawRing(ctx,chosen.x,chosen.y,atlasInk.accent,11);
     if (this.focused && !this.flight) {
       this.view.dataset.focused = String(this.focused);
       this.focused = null;
@@ -510,7 +532,7 @@ class ProspectAtlas {
       ctx.moveTo(...this.screen(from.x,from.y));
       const midpoint = this.screen((from.x+to.x)/2,(from.y+to.y)/2-105);
       ctx.quadraticCurveTo(...midpoint,...this.screen(to.x,to.y));
-      ctx.strokeStyle = "#ae94ffad";
+      ctx.strokeStyle = atlasInk.accent + "ad";
       ctx.stroke();
       this.drawRing(ctx,x,y,atlasStages[to.stage].color,13);
       if (t === 1) this.movement = null;
@@ -525,7 +547,12 @@ class ProspectAtlas {
     field.clearRect(0,0,this.width,this.height);
     const root = this.screen(0,0);
     const orbitSize = Math.min(238*this.camera.zoom,this.height*.42);
-    if (!detail) drawOrbit(field,...root,orbitSize,this.filter.stage ? .58 : .85);
+    if (!detail) {
+      field.beginPath();
+      field.arc(...root, Math.max(4, orbitSize * .04), 0, 2 * Math.PI);
+      field.fillStyle = atlasInk.accent;
+      field.fill();
+    }
     for (const [i,stage] of atlasStages.entries()) {
       const point = this.screen(stage.x,stage.y);
       const label = this.screen(stage.x,stage.y-91);
@@ -536,7 +563,7 @@ class ProspectAtlas {
       if (detail && this.filter.stage && this.filter.stage !== stage.id) continue;
       const selected = this.filter.stage === stage.id;
       const line = field.createLinearGradient(root[0],root[1],point[0],point[1]);
-      line.addColorStop(0,"#8274ff18");
+      line.addColorStop(0,atlasInk.accent + "18");
       line.addColorStop(.54,stage.color + (selected ? "aa" : "52"));
       line.addColorStop(1,stage.color + (selected ? "ee" : "82"));
       field.strokeStyle = line;
@@ -578,10 +605,10 @@ class ProspectAtlas {
       ctx.lineTo(x,y);
       ctx.strokeStyle = stage.color + "35";
       ctx.stroke();
-      ctx.fillStyle = "#e3e5fb";
+      ctx.fillStyle = atlasInk.text;
       ctx.fillText(sum.toLocaleString(),x,y+23);
       if (this.camera.zoom > 1.12) {
-        ctx.fillStyle = "#9ca8cb";
+        ctx.fillStyle = atlasInk.muted;
         ctx.fillText(c.label.slice(0,29),x,y+38);
       }
     });
@@ -597,9 +624,9 @@ class ProspectAtlas {
       const tile = Math.floor(x/125) + ":" + Math.floor(y/20);
       if (!selected && used.has(tile)) return;
       used.add(tile);
-      ctx.strokeStyle = "#0b0e1d";
+      ctx.strokeStyle = atlasInk.surface;
       ctx.lineWidth = 3;
-      ctx.fillStyle = selected ? "#ece3ff" : "#c1c9e5";
+      ctx.fillStyle = selected ? atlasInk.accent : atlasInk.text;
       const name = this.rows[i][8].slice(0,25);
       ctx.strokeText(name,x+7,y-5);
       ctx.fillText(name,x+7,y-5);
