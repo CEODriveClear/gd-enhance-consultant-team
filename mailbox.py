@@ -56,6 +56,42 @@ class MailboxError(Exception):
         self.outcome = outcome
 
 
+def _smtp_reply(exc):
+    """The server's own words for a refused send, e.g. 'SMTP 554: 5.7.1 Message rejected as spam'."""
+    code, text = getattr(exc, "smtp_code", None), getattr(exc, "smtp_error", b"")
+    if isinstance(exc, smtplib.SMTPRecipientsRefused) and exc.recipients:
+        code, text = next(iter(exc.recipients.values()))
+    if isinstance(text, bytes):
+        text = text.decode("utf-8", "replace")
+    text = _clean_line(text, 160)
+    return f"SMTP {code}: {text}" if text else f"SMTP {code}"
+
+
+def _smtp_error(exc, sender_email):
+    """Map an SMTP failure to a MailboxError whose outcome says what the campaign should do next.
+
+    Only a refused recipient (RCPT TO) is that recipient's problem. Any other permanent refusal --
+    sender rejected, message rejected as spam, account over its sending limit or suspended -- fails
+    every message from this mailbox the same way, so the campaign pauses instead of marking each
+    prospect failed one after another.
+    """
+    if isinstance(exc, MailboxError):
+        return exc
+    if isinstance(exc, smtplib.SMTPAuthenticationError):
+        return MailboxError(f"Email login failed for {sender_email} — check its password in Inbox.", "pause")
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        return MailboxError(f"Recipient email address was rejected by the mail server ({_smtp_reply(exc)}).", "failed")
+    if isinstance(exc, smtplib.SMTPResponseException):
+        code = exc.smtp_code or 500
+        if 400 <= code < 500:
+            return MailboxError(f"Mail server is temporarily busy ({_smtp_reply(exc)}). Will retry.", "retry")
+        return MailboxError(f"Mail server refused to send from {sender_email} ({_smtp_reply(exc)}). "
+                            "Campaign paused: fix the mailbox, then resume.", "pause")
+    if isinstance(exc, (OSError, smtplib.SMTPException)):
+        return MailboxError("Could not reach the mail server. Will retry.", "retry")
+    return MailboxError(f"Email could not be built or sent ({type(exc).__name__}). Campaign paused.", "pause")
+
+
 def _clean_line(value, limit=200):
     return re.sub(r"[\r\n]+", " ", str(value or "")).strip()[:limit]
 
@@ -974,6 +1010,7 @@ class MailboxManager:
             )
         return {
             "source": "workspace",
+            "mailbox_id": chosen["id"],
             "email": chosen["email"].strip().lower(),
             "from_name": (chosen["from_name"] or self.s.business).strip(),
             "smtp_host": (chosen["smtp_host"] or DEFAULT_SMTP_HOST).strip(),
@@ -1048,6 +1085,16 @@ class MailboxManager:
         creds = self._pick_sending_creds(from_email) if rotate else self._load_creds()
         if not creds["enabled"]:
             raise MailboxError("Email mailbox is not connected. Enter your PrivateEmail password in Inbox.", "pause")
+        try:
+            return self._deliver(creds, to_addr, subject, text_body, html_body, from_email, from_name,
+                                 reply_to, in_reply_to, extra_headers, rotate, ics_content)
+        except Exception as exc:
+            # The server did not take the message, so it must not use up this mailbox's daily cap.
+            self._refund_send(creds)
+            raise _smtp_error(exc, creds.get("email", "")) from exc
+
+    def _deliver(self, creds, to_addr, subject, text_body, html_body, from_email, from_name,
+                 reply_to, in_reply_to, extra_headers, rotate, ics_content):
         sender_email = (from_email or creds["email"]).strip()
         if rotate or "privateemail" in creds["smtp_host"].lower() and sender_email.lower() != creds["email"].lower():
             sender_email = creds["email"]
@@ -1096,21 +1143,17 @@ class MailboxManager:
                 filename="invite.ics",
             )
 
-        try:
-            with self._open_smtp(creds, timeout=20) as conn:
-                conn.send_message(msg, from_addr=sender_email, to_addrs=[to_addr])
-            return msg_id.strip("<>")[:80]
-        except smtplib.SMTPAuthenticationError as exc:
-            raise MailboxError("Email login failed — check your PrivateEmail password in Inbox.", "pause") from exc
-        except smtplib.SMTPRecipientsRefused as exc:
-            raise MailboxError("Recipient email address was rejected by the mail server.", "failed") from exc
-        except smtplib.SMTPResponseException as exc:
-            code = getattr(exc, "smtp_code", 500)
-            if 400 <= code < 500:
-                raise MailboxError(f"Mail server is temporarily busy (SMTP {code}). Will retry.", "retry") from exc
-            raise MailboxError(f"Mail server rejected the message (SMTP {code}).", "failed") from exc
-        except (OSError, smtplib.SMTPException) as exc:
-            raise MailboxError("Could not reach the mail server. Will retry.", "retry") from exc
+        with self._open_smtp(creds, timeout=20) as conn:
+            conn.send_message(msg, from_addr=sender_email, to_addrs=[to_addr])
+        return msg_id.strip("<>")[:80]
+
+    def _refund_send(self, creds):
+        mailbox_id = creds.get("mailbox_id")
+        if not mailbox_id:
+            return
+        with self.desk.db(True) as db:
+            db.execute("UPDATE mailboxes SET sent_today=MAX(0,sent_today-1) WHERE id=? AND sent_day=?",
+                       (mailbox_id, date.today().isoformat()))
 
     def sync_inbox(self, limit=50, refresh_html=False, creds_override=None):
         creds = creds_override or self._load_creds()

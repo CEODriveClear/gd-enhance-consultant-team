@@ -1922,23 +1922,23 @@ class BulkCampaigns:
                                (next_open, row["run_id"], row["contact_id"]))
                     self.finish(db, attempt, "defer", "Outside send window")
                 return True
-        copy = json.loads(row["messages"])[row["step"]]
-        variant_b = json.loads(row.get("variant_b") or "{}")
-        if row["step"] == 0 and row.get("variant") == "B" and variant_b:
-            copy = {**copy, "subject": variant_b.get("subject") or copy["subject"],
-                    "body": variant_b.get("body") or copy["body"]}
-        rendered = self.desk.render(None, {**row, **copy, "channel": "email", "kind": "initial"})
-        url = f"{self.s.base_url}/unsubscribe/{self.token(row['contact_id'])}"
-        raw_body = rendered.get("raw_body") or rendered["body"]
-        body, html_body = self.desk.mailbox.render_email(raw_body, is_campaign=True, unsubscribe_url=url)
-        plain_body, stored_html = body, html_body
-        # Instrument a copy for the sender; the stored copy (CRM preview) stays clean.
-        opens, clicks = (self.desk.tracking.enabled(kind, current["tracking_json"]) for kind in ("opens", "clicks"))
-        track_ref = f"b{attempt}" if opens or clicks else ""
-        if track_ref:
-            html_body, body = self.desk.tracking.instrument(
-                track_ref, html_body, body, unsubscribe_url=url, opens=opens, clicks=clicks)
         try:
+            copy = json.loads(row["messages"])[row["step"]]
+            variant_b = json.loads(row.get("variant_b") or "{}")
+            if row["step"] == 0 and row.get("variant") == "B" and variant_b:
+                copy = {**copy, "subject": variant_b.get("subject") or copy["subject"],
+                        "body": variant_b.get("body") or copy["body"]}
+            rendered = self.desk.render(None, {**row, **copy, "channel": "email", "kind": "initial"})
+            url = f"{self.s.base_url}/unsubscribe/{self.token(row['contact_id'])}"
+            raw_body = rendered.get("raw_body") or rendered["body"]
+            body, html_body = self.desk.mailbox.render_email(raw_body, is_campaign=True, unsubscribe_url=url)
+            plain_body, stored_html = body, html_body
+            # Instrument a copy for the sender; the stored copy (CRM preview) stays clean.
+            opens, clicks = (self.desk.tracking.enabled(kind, current["tracking_json"]) for kind in ("opens", "clicks"))
+            track_ref = f"b{attempt}" if opens or clicks else ""
+            if track_ref:
+                html_body, body = self.desk.tracking.instrument(
+                    track_ref, html_body, body, unsubscribe_url=url, opens=opens, clicks=clicks)
             if isinstance(self.sender, SmtpBulk):
                 provider_id = self.sender.send(
                     row["address"], rendered["subject"], body, url, attempt,
@@ -1956,6 +1956,11 @@ class BulkCampaigns:
             outcome, detail = "accepted", ""
         except SendError as exc:
             provider_id, outcome, detail = None, exc.outcome, str(exc)
+        except Exception as exc:
+            # Nothing reached the mail server; leaving the attempt in "sending" would turn it into a
+            # permanent "unknown" failure. Pause the run with the reason so it can be fixed and resumed.
+            provider_id, outcome = None, "pause"
+            detail = f"Could not prepare this email ({type(exc).__name__}: {str(exc)[:160]}). Campaign paused."
         with self.desk.db(True) as db:
             self.finish(db, attempt, outcome, detail, provider_id)
             if outcome == "accepted":
