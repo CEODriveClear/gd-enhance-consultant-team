@@ -399,7 +399,9 @@ CREATE TABLE IF NOT EXISTS bulk_runs (
     accepted INTEGER NOT NULL DEFAULT 0,
     delivered INTEGER NOT NULL DEFAULT 0,
     issues INTEGER NOT NULL DEFAULT 0,
-    skipped INTEGER NOT NULL DEFAULT 0
+    skipped INTEGER NOT NULL DEFAULT 0,
+    paused_reason TEXT NOT NULL DEFAULT '',
+    resumed_after INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS bulk_members (
     run_id INTEGER NOT NULL REFERENCES bulk_runs(id),
@@ -603,7 +605,9 @@ CREATE TABLE IF NOT EXISTS mailboxes (
     enabled INTEGER NOT NULL DEFAULT 1,
     is_primary INTEGER NOT NULL DEFAULT 0,
     last_used INTEGER NOT NULL DEFAULT 0,
-    updated INTEGER NOT NULL DEFAULT 0
+    updated INTEGER NOT NULL DEFAULT 0,
+    health_error TEXT NOT NULL DEFAULT '',
+    benched_until INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS availability_rules (
