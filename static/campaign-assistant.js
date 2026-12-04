@@ -1442,12 +1442,15 @@
       ["Total planned sends", count(result.planned)],
       ["Estimated SES cost", money.format(result.price_usd)],
       ["Sending domain", domLabel],
+      ["Tracking", trackingLabel()],
       ["24-hour sending cap", result.daily_cap ? count(result.daily_cap) : "Unavailable"],
       ["Earliest send", new Date(result.starts * 1000).toLocaleString()],
     ];
     $("#assistant-facts").replaceChildren(...facts.map(([name, value]) => {
       const item = node("div");
-      item.append(node("dt", name), node("dd", value));
+      const dd = node("dd", value);
+      if (name === "Tracking") dd.id = "assistant-tracking-fact";
+      item.append(node("dt", name), dd);
       return item;
     }));
     const deliveryMsg = !result.eligible
@@ -1461,6 +1464,17 @@
     $("#assistant-delivery").hidden = !deliveryMsg;
     $("#assistant-delivery").dataset.error = String(!result.ready || !result.eligible);
     quote = {...result, draft};
+  }
+
+  // Per-campaign tracking choice. ``{}`` (both on) means "use the workspace defaults", as the API expects.
+  function trackingChoice() {
+    const opens = timing.elements.track_opens.checked, clicks = timing.elements.track_clicks.checked;
+    return {opens, clicks, payload: opens && clicks ? {} : {opens, clicks}};
+  }
+
+  function trackingLabel() {
+    const {opens, clicks} = trackingChoice();
+    return opens && clicks ? "Opens and link clicks" : opens ? "Opens only" : clicks ? "Link clicks only" : "Off";
   }
 
   function triggerDeliveryReview() {
@@ -1919,7 +1933,15 @@
     }
   });
 
-  timing.addEventListener("input", invalidateDelivery);
+  timing.addEventListener("input", event => {
+    // Tracking only changes what is recorded, not the estimate: keep the review and update the line shown.
+    if (event.target.name === "track_opens" || event.target.name === "track_clicks") {
+      const fact = $("#assistant-tracking-fact");
+      if (fact) fact.textContent = trackingLabel();
+      return;
+    }
+    invalidateDelivery();
+  });
   timing.addEventListener("submit", event => {
     event.preventDefault();
     triggerDeliveryReview();
@@ -1929,22 +1951,24 @@
     void runStep("send", async () => {
       requestId ??= crypto.randomUUID();
       const {draft, eligible, audience_key, daily_cap} = quote;
+      const tracking = trackingChoice();
       const result = await api(base + "/schedule", {
-        ...draft, eligible, audience_key, daily_cap, confirmed: true, request_id: requestId,
+        ...draft, eligible, audience_key, daily_cap, confirmed: true, request_id: requestId, tracking: tracking.payload,
       });
       scheduled = result.id;
       const dom = selectedDomain();
       const abTag = draft.ab_enabled ? " · A/B 50/50" : "";
       const domTag = dom ? ` · From ${dom.from_email}` : "";
+      const trackTag = tracking.opens || tracking.clicks ? ` · Tracking: ${trackingLabel().toLowerCase()}` : " · Tracking off";
       $("#assistant-success-summary").textContent =
-        `${draft.name} · ${count(eligible)} eligible recipient${eligible === 1 ? "" : "s"}${abTag}${domTag}`;
+        `${draft.name} · ${count(eligible)} eligible recipient${eligible === 1 ? "" : "s"}${abTag}${domTag}${trackTag}`;
     }).then(() => {
       if (scheduled && !$("#campaign-assistant").hidden) $("#assistant-success-title").focus();
     });
   });
 
   $("#assistant-report").addEventListener("click", () => {
-    if (scheduled) location.hash = "campaigns/bulk/" + scheduled;
+    if (scheduled) location.hash = "campaigns/assistant/results/" + scheduled;
   });
   $("#assistant-new").addEventListener("click", () => {
     scheduled = requestId = null;
@@ -2003,6 +2027,14 @@
       selectedAudienceLabel = label;
       segmentId = 0;
       criteria = emptyCriteria();
+    } else if (detail.mode === "segment" && detail.segmentId) {
+      audienceMode = "segment";
+      selectedProspectIds = [];
+      selectedAudienceLabel = "";
+      segmentId = Number(detail.segmentId);
+      criteria = emptyCriteria();
+      populateFilterControls();
+      renderFilterChips();
     } else if (detail.mode === "criteria" && detail.criteria) {
       audienceMode = "criteria";
       selectedProspectIds = [];

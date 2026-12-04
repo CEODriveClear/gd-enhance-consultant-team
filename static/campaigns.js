@@ -1,48 +1,16 @@
 "use strict";
 
 (() => {
-  const form = $("#campaign-planner-form");
-  const fields = form.elements;
-  const review = $("#campaign-review");
-  const tester = $("#campaign-test-dialog");
-  const testForm = $("#campaign-test-form");
-  const limits = {email: 5, sms: 3};
-  const facts = ["outcome", "first_step", "quick_win", "proof", "turnaround", "effort"];
-  const zones = ["America/New_York", "America/Chicago", "America/Denver", "America/Phoenix",
-    "America/Los_Angeles", "America/Anchorage", "Pacific/Honolulu", "America/Toronto",
-    "America/Vancouver", "Europe/London", "UTC"];
   const channelLabel = channel => channel === "sms" ? "SMS" : "Email";
   const formatCount = count => Number(count || 0).toLocaleString();
   const titleForStep = step => step ? "Follow-up " + step : "Initial message";
   let route = "";
   let loadController;
-  let draftRequest;
-  let draft;
-  let revision = 0;
-  let copyTarget;
-  let draftRows = [];
   let overviewFilter = "all";
   let perf = null;
   let bulkReport = null;
   let bulkPollTimer = 0;
   let report;
-  let reviewState;
-  let testState;
-  let savedSegments = [];
-  let segmentRequest;
-  let facetRequest;
-  let inlineCriteria = {filters: {}};
-  let availableNiches = [];
-  let audienceCounts;
-  let lastSplit;
-  let nicheCopy = new Map();
-  const plannerRoster = SegmentUI.roster($("#campaign-planner-roster"), {onPage: showAudienceCounts});
-  const reviewRoster = SegmentUI.roster($("#campaign-review-roster"));
-  const primaryFilters = SegmentUI.filterMenus($("#campaign-primary-filters"), changeInlineFilter, SegmentUI.primaryFields);
-  const moreFilters = SegmentUI.filterMenus($("#campaign-more-filters"), changeInlineFilter, SegmentUI.otherFields);
-  const nicheChoice = $("#campaign-niche-choice");
-  const nicheSubject = $("#campaign-niche-subject");
-  const nicheBody = $("#campaign-niche-body");
 
   function routeForPage() {
     return location.hash.slice(1).split("/");
@@ -57,139 +25,6 @@
   function badge(label, tone = "") {
     return node("span", label, "campaign-badge" + (tone ? " campaign-badge-" + tone : ""));
   }
-
-  function audienceSelection() {
-    const base = {channel: fields.channel.value, stage: fields.stage.value};
-    if (fields.audience_mode.value === "list") return {...base, list_id: Number(fields.list_id.value)};
-    const segment_id = Number(fields.segment_id.value);
-    return segment_id ? {...base, list_id: 0, segment_id} : {...base, list_id: 0, criteria: inlineCriteria};
-  }
-
-  function hasAudience(data) {
-    return Boolean(data.list_id || data.segment_id || SegmentUI.valid(data.criteria?.filters || {}));
-  }
-
-  function showAudienceCounts(data) {
-    audienceCounts = data?.excludes;
-    availableNiches = data?.niches || [];
-    syncAudienceControls();
-    syncNicheChoices();
-  }
-
-  function syncAudienceControls() {
-    const isList = fields.audience_mode.value === "list";
-    const selected = savedSegments.find(item => String(item.id) === fields.segment_id.value);
-    const usesSaved = Boolean(Number(fields.segment_id.value));
-    $("#campaign-list-controls").hidden = !isList;
-    $("#campaign-segment-controls").hidden = isList;
-    $("#campaign-inline-segment").hidden = usesSaved;
-    $("#campaign-edit-segment").hidden = !selected;
-    const hint = $("#campaign-selected-segment");
-    hint.hidden = !usesSaved;
-    hint.textContent = selected ? "Uses the saved segment’s current filters." : "Choose an available segment.";
-    const inherited = $("#campaign-inline-scope");
-    const list = state.lists.find(item => item.id === inlineCriteria.list_id);
-    inherited.textContent = [list?.name, inlineCriteria.q ? "Search “" + inlineCriteria.q + "”" : "",
-      inlineCriteria.stage ? "Pipeline stage: " + inlineCriteria.stage : "",
-      inlineCriteria.called && (inlineCriteria.called === "called" ? "Called prospects" : "Uncalled prospects"),
-    ].filter(Boolean).join(" · ");
-    inherited.hidden = !inherited.textContent;
-    $("#campaign-split-drafts").hidden = fields.channel.value !== "email" || !hasAudience(audienceSelection());
-    $("#campaign-side-audience").textContent = audienceCounts ? formatCount(audienceCounts.eligible) + " eligible of " +
-      formatCount(audienceCounts.channel_total) : (isList ? "Choose a list" : "Choose a segment or filters");
-  }
-
-  function renderNicheCopy() {
-    const copy = nicheCopy.get(nicheChoice.value);
-    nicheSubject.value = copy?.subject || "";
-    nicheBody.value = copy?.body || "";
-  }
-
-  function syncNicheChoices() {
-    const previous = nicheChoice.value;
-    const choices = new Map(availableNiches.map(item => [item.value, item.label]));
-    for (const slug of nicheCopy.keys()) if (!choices.has(slug)) choices.set(slug, slug || "Unassigned");
-    $("#campaign-niche-copy").hidden = fields.channel.value !== "email" || (choices.size < 2 && !nicheCopy.size);
-    nicheChoice.replaceChildren(...[...choices].map(([key, label]) => new Option(label, key)));
-    if (choices.has(previous)) nicheChoice.value = previous;
-    renderNicheCopy();
-  }
-
-  function setSegmentChoices(selection) {
-    const options = savedSegments.map(item => new Option(item.name, item.id));
-    if (Number(selection) && !savedSegments.some(item => String(item.id) === String(selection))) {
-      options.push(new Option("Saved segment " + selection, selection));
-    }
-    fields.segment_id.replaceChildren(new Option("Custom filters", "0"), ...options);
-    fields.segment_id.value = String(selection || 0);
-  }
-
-  async function loadSavedSegments() {
-    segmentRequest?.abort();
-    segmentRequest = new AbortController();
-    const {signal} = segmentRequest;
-    try {
-      const data = await api("/api/segments", undefined, {signal});
-      if (!signal.aborted) {
-        savedSegments = data.segments;
-        setSegmentChoices(fields.segment_id.value);
-        syncAudienceControls();
-      }
-    } catch (error) {
-      if (!signal.aborted) flash(error.message, true);
-    }
-  }
-
-  async function loadInlineOptions(selection) {
-    facetRequest = new AbortController();
-    const {signal} = facetRequest;
-    try {
-      const data = await api("/api/segments/preview", selection, {signal});
-      if (signal.aborted) return;
-      primaryFilters.render(data.options, inlineCriteria.filters);
-      moreFilters.render(data.options, inlineCriteria.filters);
-      if (selection.channel === "email" && hasAudience(selection)) plannerRoster.show(selection, data);
-    } catch (error) {
-      if (!signal.aborted) flash(error.message, true);
-    }
-  }
-
-  function showPlannerRoster() {
-    if (!route.startsWith("planner")) return;
-    facetRequest?.abort();
-    showAudienceCounts(null);
-    const selection = audienceSelection();
-    const inline = Boolean(selection.criteria);
-    if (inline) void loadInlineOptions(selection);
-    plannerRoster.show(hasAudience(selection) && (!inline || selection.channel === "sms") ? selection : null);
-  }
-
-  const campaignEngagement = $("#campaign-audience-engagement");
-  campaignEngagement.addEventListener("change", () => {
-    inlineCriteria = SegmentUI.withEngagement(inlineCriteria, campaignEngagement.value);
-    fields.after_contact_id.value = 0;
-    showPlannerRoster();
-    changed();
-  });
-
-  function changeInlineFilter(key, values) {
-    inlineCriteria = SegmentUI.withFilter(inlineCriteria, key, values);
-    fields.after_contact_id.value = 0;
-    showPlannerRoster();
-    changed();
-  }
-
-  function applyAudience(selection) {
-    if (!selection) return;
-    fields.audience_mode.value = "segment";
-    inlineCriteria = selection.criteria || {filters: {}};
-    campaignEngagement.value = inlineCriteria.engagement || "";
-    setSegmentChoices(selection.segment_id || 0);
-    fields.after_contact_id.value = 0;
-    showPlannerRoster();
-    changed();
-  }
-
   function metricCards(container, data) {
     $(container).replaceChildren(...data.map(([label, value, glyph]) => {
       const card = node("div", undefined, "campaign-metric");
@@ -540,20 +375,14 @@
     rateCards("#campaign-summary-rates", totals);
     const query = $("#campaign-search").value.trim().toLowerCase();
     const channel = $("#campaign-channel-filter").value;
-    const matches = (campaign, group) => (!query || (campaign.name || "Untitled draft").toLowerCase().includes(query)) &&
+    const matches = (campaign, group) => (!query || (campaign.name || "Untitled").toLowerCase().includes(query)) &&
       (!channel || channel === campaign.channel) && (overviewFilter === "all" || overviewFilter === group);
-    const drafts = draftRows.filter(campaign => matches(campaign, "draft")).map(campaign => {
-      const item = node("div", undefined, "campaign-table-name");
-      item.append(link(campaign.name || "Untitled draft", "#planner/" + campaign.id),
-        node("small", "Edited " + campaignDate(campaign.updated)));
-      return {sort: campaign.updated || 0, cells: [item, channelLabel(campaign.channel), badge("Draft", "violet"), "—", "—", "—", "—", "—", "—", "—"]};
-    });
     const sends = state.campaigns.filter(campaign => matches(campaign, phase(campaign)[2])).map(campaign => {
       const [label, tone] = phase(campaign);
       const item = node("div", undefined, "campaign-table-name");
       const subtitle = campaign.next_send && !campaign.paused ? "Next " + campaignDate(campaign.next_send) :
         "Created " + campaignDate(campaign.created);
-      item.append(link(campaign.name, "#campaigns/" + campaign.id), node("small", subtitle));
+      item.append(link(campaign.name, "#campaigns/" + campaign.id), node("small", "Sequence · " + subtitle));
       return {sort: campaign.created || 0, cells: [item, channelLabel(campaign.channel), badge(label, tone),
         ...rateCells(perf?.campaigns?.[campaign.id], {openTracking: campaign.channel !== "email" || (perf?.campaign_tracking?.[campaign.id]?.opens ?? state.open_tracking),
           clickTracking: campaign.channel !== "email" || (perf?.campaign_tracking?.[campaign.id]?.clicks ?? state.click_tracking)})]};
@@ -563,12 +392,12 @@
       const item = node("div", undefined, "campaign-table-name");
       const subtitle = run.status === "scheduled" && run.next_send ? "Next send " + campaignDate(run.next_send) :
         "Launched " + campaignDate(run.created);
-      item.append(link(run.name, "#campaigns/bulk/" + run.id),
+      item.append(link(run.name, "#campaigns/assistant/results/" + run.id),
         node("small", "Campaign Studio · " + formatCount(run.eligible) + " recipients · " + subtitle));
       return {sort: run.created || 0, cells: [item, "Email", badge(label, tone), ...rateCells(run.metrics, {openTracking: run.open_tracking !== false, clickTracking: run.click_tracking !== false})]};
     });
-    const all = [...drafts, ...sends, ...bulk].sort((a, b) => b.sort - a.sort).map(row => row.cells);
-    const empty = !draftRows.length && !state.campaigns.length && !bulkRuns.length && overviewFilter === "all" && !query && !channel;
+    const all = [...sends, ...bulk].sort((a, b) => b.sort - a.sort).map(row => row.cells);
+    const empty = !state.campaigns.length && !bulkRuns.length && overviewFilter === "all" && !query && !channel;
     $("#campaign-empty").hidden = !empty;
     $("#campaign-home .campaign-table").hidden = empty;
     rows("campaign-rows", all, 10, "No campaigns match these filters.");
@@ -667,7 +496,6 @@
     $("#campaign-report-meta").replaceChildren(badge(channelLabel(payload.channel), "violet"), badge(label, tone));
     $("#campaign-report-audience").textContent = [data.list_name, formatCount(totals("recipients")) + " recipients",
       data.starts ? "First send " + campaignDate(data.starts, payload.window.timezone) : ""].filter(Boolean).join(" · ");
-    $("#campaign-report-next").hidden = !data.next_batch || !(payload.list_id || payload.segment_id || payload.criteria) || data.cancelled;
     $("#campaign-report-pause").hidden = !active;
     $("#campaign-report-pause").textContent = data.paused ? "Resume" : "Pause";
     $("#campaign-report-cancel").hidden = !active;
@@ -705,7 +533,6 @@
       }),
     ]);
     if (signal?.aborted) return;
-    draftRows = data.drafts;
     if (performance) perf = performance;
     if (route === "campaigns/setup") showConnections(data.connections, data.origin);
     else if (route === "campaigns") overview();
@@ -845,391 +672,67 @@
     scheduleBulkPoll(id);
   }
 
-  function showTab(tab, focus = false) {
-    for (const button of $$("[data-composer]", form)) {
-      const selected = button.dataset.composer === tab;
-      button.setAttribute("aria-selected", String(selected));
-      button.tabIndex = selected ? 0 : -1;
-      $("#" + button.getAttribute("aria-controls")).hidden = !selected;
-      if (selected && focus) button.focus();
-    }
-  }
-
-  function steps() {
-    return $$(".campaign-step", $("#campaign-steps"));
-  }
-
-  function addStep(delay = 72, body = "", subject = "") {
-    const fragment = $("#campaign-step-template").content.cloneNode(true);
-    $("[data-hours]", fragment).value = delay;
-    $("[data-follow-body]", fragment).value = body;
-    $("[data-follow-subject]", fragment).value = subject;
-    $("#campaign-steps").append(fragment);
-  }
-
-  function sequenceData() {
-    let hours = 0;
-    return steps().slice(0, limits[fields.channel.value]).map(step => {
-      hours += $("[data-hours]", step).valueAsNumber;
-      return {hours, body: $("[data-follow-body]", step).value, subject: $("[data-follow-subject]", step).value};
-    });
-  }
-
-  function offerData() {
-    const offer = Object.fromEntries(facts.map(key => [key, fields[key].value.trim()]));
-    return {offer: facts.some(key => offer[key]) ? offer : null, confirm_proof: fields.confirm_proof.checked};
-  }
-
-  function copyData() {
-    const email = fields.channel.value === "email";
-    return {channel: fields.channel.value, subject: email ? fields.subject.value : "", body: fields.body.value,
-      niche_sequences: email ? Object.fromEntries(nicheCopy) : {},
-      steps: sequenceData(), variant_b: fields.ab.checked ? {
-        subject: email ? fields.subject_b.value : "", body: fields.body_b.value,
-      } : null};
-  }
-
-  function payload() {
-    return {...copyData(), ...offerData(), ...audienceSelection(),
-      name: fields.name.value.trim(),
-      recipient_limit: fields.recipient_limit.valueAsNumber, after_contact_id: fields.after_contact_id.valueAsNumber,
-      starts: fields.starts.value ? new Date(fields.starts.value).toISOString() : "",
-      window: {days: $$("input[name=days]:checked", form).map(input => Number(input.value)),
-        start: Number(fields.window_start.value), end: Number(fields.window_end.value),
-        timezone: fields.send_timezone.value, daily_limit: fields.daily_limit.valueAsNumber},
-      auto_reply: fields.auto_reply.checked && !fields.auto_reply.disabled,
-      auto_payment: fields.auto_payment.checked && state.payments_ready,
-      tracking: {opens: fields.track_opens.checked, clicks: fields.track_clicks.checked},
-      brief: fields.brief.value, tone: fields.tone.value, ai_followups: Number(fields.ai_followups.value),
-    };
-  }
-
-  function useContent(data, setVariant = true) {
-    fields.subject.value = data.subject || "";
-    fields.body.value = data.body || "";
-    $("#campaign-steps").replaceChildren();
-    let previous = 0;
-    for (const step of data.steps || []) {
-      addStep(step.hours - previous, step.body, step.subject);
-      previous = step.hours;
-    }
-    if (setVariant) {
-      fields.ab.checked = Boolean(data.variant_b);
-      fields.subject_b.value = data.variant_b?.subject || "";
-      fields.body_b.value = data.variant_b?.body || "";
-    }
-    syncComposer();
-  }
-
-  function localInput(raw) {
-    if (!raw) return "";
-    const date = new Date(raw);
-    const offset = date.getTimezoneOffset() * 60000;
-    return new Date(date - offset).toISOString().slice(0, 16);
-  }
-
-  function populateLists() {
-    const selection = fields.list_id.value;
-    const channel = fields.channel.value;
-    const options = state.lists.map(list => new Option(list.name + " · " +
-      formatCount(list[channel + "_total"]) + (channel === "sms" ? " phones" : " emails") +
-      " · " + formatCount(list[channel]) + " eligible", String(list.id)));
-    fields.list_id.replaceChildren(new Option("Choose a list", ""), ...options);
-    if (options.some(option => option.value === selection)) fields.list_id.value = selection;
-  }
-
-  function hourLabel(hour) {
-    return hour === 24 ? "Midnight (next day)" :
-      (hour % 12 || 12) + (hour < 12 ? ":00 AM" : ":00 PM");
-  }
-
-  function initializeEditor(data = {}, saved = null) {
-    form.inert = false;
-    form.reset();
-    draft = saved;
-    draftRequest = crypto.randomUUID();
-    revision = 0;
-    copyTarget = null;
-    nicheCopy = new Map(Object.entries(data.niche_sequences || {}));
-    inlineCriteria = data.criteria || {filters: {}};
-    campaignEngagement.value = inlineCriteria.engagement || "";
-    fields.track_opens.checked = data.tracking?.opens !== false;
-    fields.track_clicks.checked = data.tracking?.clicks !== false;
-    primaryFilters.render({}, inlineCriteria.filters);
-    moreFilters.render({}, inlineCriteria.filters);
-    fields.audience_mode.value = data.list_id && !data.criteria && !data.segment_id ? "list" : "segment";
-    setSegmentChoices(data.segment_id || 0);
-    fields.channel.value = data.channel || "email";
-    fields.name.value = data.name || "";
-    populateLists();
-    fields.list_id.value = data.list_id || "";
-    fields.stage.value = data.stage || "";
-    fields.recipient_limit.value = data.recipient_limit || 1000;
-    fields.after_contact_id.value = data.after_contact_id || 0;
-    const window = data.window || {days: [0, 1, 2, 3, 4], start: 9, end: 17, daily_limit: 200};
-    const zone = window.timezone || state.timezone;
-    fields.send_timezone.replaceChildren(...[...new Set([state.timezone, zone, ...zones])]
-      .map(value => new Option(value.replaceAll("_", " "), value)));
-    fields.send_timezone.value = zone;
-    fields.window_start.replaceChildren(...Array.from({length: 24}, (_, i) => new Option(hourLabel(i), i)));
-    fields.window_end.replaceChildren(...Array.from({length: 24}, (_, i) => new Option(hourLabel(i + 1), i + 1)));
-    fields.window_start.value = window.start;
-    fields.window_end.value = window.end;
-    fields.daily_limit.value = window.daily_limit;
-    for (const day of $$("input[name=days]", form)) day.checked = window.days.includes(Number(day.value));
-    fields.starts.value = localInput(data.starts);
-    fields.auto_reply.checked = Boolean(data.auto_reply);
-    fields.auto_payment.checked = Boolean(data.auto_payment);
-    for (const key of facts) fields[key].value = data.offer?.[key] || "";
-    fields.confirm_proof.checked = Boolean(data.confirm_proof);
-    fields.brief.value = data.brief || "";
-    fields.tone.value = data.tone || "direct";
-    $$(".campaign-tab-pane details", form).forEach(el => { el.open = false; });
-    useContent(data);
-    fields.ai_followups.value = Math.min(data.ai_followups ?? 2, limits[fields.channel.value]);
-    $("#campaign-draft-status").textContent = draft ? "Shared draft" : "";
-    $("#campaign-discard").hidden = !draft;
-    showTab("audience");
-    const handoff = SegmentUI.takeAudience();
-    if (handoff) applyAudience(handoff);
-    else showPlannerRoster();
-    if (route.startsWith("planner")) void loadSavedSegments();
-  }
-
-  function syncComposer() {
-    const channel = fields.channel.value;
-    const email = channel === "email";
-    const connected = state.channels[channel];
-    const entries = steps();
-    const count = Math.min(entries.length, limits[channel]);
-    $$("[data-email]", form).forEach(el => { el.hidden = !email; });
-    $("#campaign-variant").hidden = !fields.ab.checked;
-    entries.forEach((entry, index) => {
-      $("legend", entry).textContent = "Follow-up " + (index + 1);
-      entry.hidden = index >= limits[channel];
-    });
-    for (const input of $$("textarea[data-copy]", form)) input.maxLength = email ? 12000 : 1000;
-    $("#campaign-add-step").disabled = entries.length >= limits[channel];
-    const selected = fields.ai_followups.value || 2;
-    if (fields.ai_followups.options.length !== limits[channel] + 1) {
-      fields.ai_followups.replaceChildren(...Array.from({length: limits[channel] + 1}, (_, i) => new Option(i, i)));
-      fields.ai_followups.value = Math.min(Number(selected), limits[channel]);
-    }
-    $("#campaign-ai-status").textContent = state.mode === "demo" ? "Sample copy in demo" :
-      state.ai_ready ? "Generate an editable sequence" : "Connect OpenAI to generate copy";
-    $("#campaign-generate").disabled = !state.ai_ready;
-    fields.auto_reply.disabled = !state.ai_ready;
-    $("#demo-offer").hidden = state.mode !== "demo";
-    $("#campaign-payment-token").hidden = !state.payments_ready;
-    $("#pay-switch").hidden = !state.payments_ready;
-    $("#campaign-window-hint").textContent = state.mode === "demo" ?
-      "The demo simulates messages and skips weekly send windows." :
-      "Messages outside your selected hours move to the next send window.";
-    $("#campaign-side-channel").textContent = channelLabel(channel);
-    syncAudienceControls();
-    $("#campaign-side-steps").textContent = (count + 1) + (count ? " messages" : " message") +
-      (fields.ab.checked ? " · A/B" : "");
-    const sender = $("#campaign-side-sender");
-    sender.textContent = state.mode === "demo" ? "Simulated" : !connected ? "Setup needed"
-      : email ? (state.mailbox && state.mailbox.configured ? state.mailbox.provider : "Postmark") : "Twilio";
-    sender.classList.toggle("campaign-offline", !connected);
-    $("#campaign-side-subject").textContent = email ? fields.subject.value : "";
-    $("#campaign-side-subject").hidden = !email || !fields.subject.value;
-    $("#campaign-side-body").textContent = fields.body.value || "Your draft will appear here.";
-    $("#campaign-preview-icon").className = "icon i-" + (email ? "mail" : "message-square");
-    $("#campaign-test-open").disabled = !connected;
-  }
-
-  function changed() {
-    revision += 1;
-    $("#campaign-draft-status").textContent = "Unsaved changes";
-    syncComposer();
-  }
-
-  async function save(data, versionAtClick) {
-    const result = await api("/api/campaigns/draft", {draft_id: draft?.id || 0, version: draft?.version || 0,
-      request_id: draftRequest, payload: data});
-    if (!route.startsWith("planner")) return;
-    draft = result;
-    route = "planner/" + result.id;
-    history.replaceState(null, "", "#" + route);
-    $("#campaign-discard").hidden = false;
-    if (revision === versionAtClick) $("#campaign-draft-status").textContent = "Shared draft saved";
-  }
-
-  function reviewMessage() {
-    return reviewState?.data.messages[Number($("#campaign-review-step").value) || 0];
-  }
-
-  function renderReviewMessage() {
-    const item = reviewMessage();
-    $("#campaign-review-subject").textContent = item.subject;
-    $("#campaign-review-subject").hidden = !item.subject;
-    $("#campaign-review-body").textContent = item.body;
-    $("#campaign-review-segments").textContent = item.sms ?
-      item.sms.segments + (item.sms.segments === 1 ? " segment" : " segments") + " estimated · " +
-        item.sms.units + " units · " + item.sms.encoding : "";
-  }
-
-  function syncReview() {
-    const {data, payload: content} = reviewState;
-    let issue = "";
-    if (!data.count) issue = "This batch has no eligible recipients.";
-    else if (content.variant_b && data.ab_eligible < 2) issue = "A/B tests need at least two eligible recipients using the main sequence.";
-    else if (!data.sender_ready) issue = "Connect your " + channelLabel(content.channel) + " sender in Sender setup.";
-    else if (reviewState.stale) issue = "The audience changed. Close and review the campaign again.";
-    $("#campaign-review-status").textContent = issue;
-    const confirm = $("#campaign-confirm");
-    const sms = content.channel === "sms";
-    confirm.closest("label").hidden = !sms;
-    confirm.disabled = Boolean(issue) || !sms;
-    $("#campaign-launch").disabled = Boolean(issue) || (sms && !confirm.checked);
-    $("#campaign-review-test").disabled = !data.sender_ready;
-  }
-
-  function reviewSteps(preview, content) {
-    const step = $("#campaign-review-step");
-    const position = Number(step.value || 0);
-    step.replaceChildren(...preview.messages.map((message, index) => new Option(
-      titleForStep(message.step) + (preview.messages.some(item => item.step === message.step && item.variant === "B") ?
-        " · " + message.variant : ""), index)));
-    step.value = String(Math.min(position, preview.messages.length - 1));
-    $("#campaign-review-times").replaceChildren(...preview.times.map((time, index) =>
-      node("li", titleForStep(index) + " · " + campaignDate(time, content.window.timezone))));
-    const suffix = $("#campaign-review-niche");
-    suffix.hidden = preview.preview_niche == null;
-    const niche = preview.niches.find(item => item.value === preview.preview_niche);
-    suffix.textContent = niche ? niche.label + " sequence" : "Niche-specific sequence";
-    renderReviewMessage();
-  }
-
-  function displayReview(preview, content) {
-    reviewState = {data: preview, payload: content, draft: {...draft}, stale: false};
-    $("#campaign-review-audience").textContent = content.name + " · " + channelLabel(content.channel) +
-      (state.mode === "demo" ? " · Demo" : "");
-    $("#campaign-review-time").textContent = campaignDate(preview.times[0], content.window.timezone);
-    $("#campaign-review-count").textContent = formatCount(preview.count) + " eligible";
-    $("#campaign-review-excludes").textContent = preview.has_more ? "More eligible contacts are available after this batch." : "";
-    const {list_id, channel, stage, segment_id, criteria} = content;
-    reviewRoster.show({list_id, channel, stage, segment_id: segment_id || 0, ...(criteria ? {criteria} : {})}, preview);
-    const people = $("#campaign-review-person");
-    people.replaceChildren(...(preview.samples.length ? preview.samples.map(person => new Option(
-      [person.prospect_name || person.name || person.company, person.address,
-        person.status === "eligible" && !person.preview_only ? "" : "Preview only"].filter(Boolean).join(" · "), person.id
-    )) : [new Option("Sample recipient", "")]));
-    people.value = preview.sample_id || "";
-    people.disabled = preview.samples.length < 2;
-    $("#campaign-review-step").value = "0";
-    reviewSteps(preview, content);
-    $("#campaign-confirm").checked = false;
-    $("#campaign-launch").textContent = state.mode === "demo" ? "Queue demo campaign" : "Queue campaign";
-    syncReview();
-    review.showModal();
-  }
-
-  function openTest(content, message = {step: 0, variant: "A"}, preview_niche = null) {
-    testState = {content, message, preview_niche, request_id: crypto.randomUUID()};
-    testForm.reset();
-    const sms = content.channel === "sms";
-    const locationField = testForm.elements.destination;
-    locationField.type = sms ? "tel" : "email";
-    locationField.placeholder = sms ? "+1 918 555 0100" : "you@example.com";
-    $("#campaign-test-label").textContent = sms ? "Your phone number" : "Your email address";
-    $("#campaign-test-status").textContent = "";
-    $("#campaign-test-message").textContent = titleForStep(message.step) +
-      (preview_niche !== null ? " · Niche-specific" : content.variant_b && (!message.step || message.variant === "B") ?
-        " · Variant " + message.variant : "") +
-      (state.mode === "demo" ? " · Simulated delivery" : "");
-    tester.showModal();
-  }
 
   function navigateCampaigns(page) {
     const [part, id, sub] = routeForPage();
     const isBulk = part === "campaigns" && id === "bulk" && /^\d+$/.test(sub || "");
     const nextRoute = isBulk ? "campaigns/bulk/" + sub : part === page && id ? page + "/" + id : page;
     if (nextRoute === route) return;
-    const previously = route;
     route = nextRoute;
-    plannerRoster.clear();
     stopBulkPoll();
     bulkReport = null;
-    facetRequest?.abort();
-    segmentRequest?.abort();
     loadController?.abort();
     loadController = new AbortController();
     const {signal} = loadController;
-    for (const dialog of [tester, review]) if (dialog.open) dialog.close();
-    if (page !== "campaigns" && page !== "planner") {
+    if (page !== "campaigns") {
       report = null;
       for (const elId of ["campaign-rows", "campaign-variant-rows", "campaign-step-rows", "campaign-activity-rows"]) {
         $("#" + elId)?.replaceChildren();
       }
       return;
     }
-    if (page === "campaigns") {
-      $("#campaign-home").hidden = route !== "campaigns";
-      $("#campaign-setup").hidden = route !== "campaigns/setup";
-      $("#campaign-assistant").hidden = route !== "campaigns/assistant";
-      const reportPane = $("#campaign-report");
-      reportPane.hidden = !/^\d+$/.test(id || "");
-      const bulkPane = $("#campaign-bulk-report");
-      bulkPane.hidden = !isBulk;
-      report = null;
-      if (route === "campaigns/assistant") {
-        window.scrollTo(0, 0);
-        return;
-      }
-      if (isBulk) {
-        window.scrollTo(0, 0);
-        $("#bulk-report-name").textContent = "Loading campaign…";
-        for (const elId of ["bulk-report-meta", "bulk-report-rates", "bulk-report-metrics", "bulk-report-details",
-          "bulk-report-step-rows", "bulk-report-messages", "bulk-report-variant-rows", "bulk-report-batch-rows",
-          "bulk-report-activity-rows"]) $("#" + elId).replaceChildren();
-        $("#bulk-report-sub").textContent = "";
-        void loadBulkReport(signal).catch(error => { if (!signal.aborted) flash(error.message, true); });
-        return;
-      }
-      if (!reportPane.hidden) {
-        $("#campaign-report-name").textContent = "Loading campaign…";
-        $("#campaign-report-meta").replaceChildren();
-        $("#campaign-report-audience").textContent = "";
-        $("#campaign-report-metrics").replaceChildren();
-        $("#campaign-variant-rows").replaceChildren();
-        $("#campaign-step-rows").replaceChildren();
-        $("#campaign-activity-rows").replaceChildren();
-        for (const key of ["variants", "pause", "cancel", "next"]) $("#campaign-report-" + key).hidden = true;
-        $("#campaign-activity-more").hidden = true;
-        void loadReport(signal).catch(error => { if (!signal.aborted) flash(error.message, true); });
-      } else {
-        if (route === "campaigns") overview();
-        void loadOverview(signal).catch(error => { if (!signal.aborted) flash(error.message, true); });
-      }
-    } else if (page === "planner") {
-      if (!id || !/^\d+$/.test(id)) {
-        if (previously !== "planner/prepared") initializeEditor();
-        else { showPlannerRoster(); void loadSavedSegments(); }
-        return;
-      }
-      form.inert = true;
-      void api("/api/campaigns/drafts/" + id, undefined, {signal}).then(saved => {
-        if (signal.aborted) return;
-        if (saved.campaign_id) location.hash = "campaigns/" + saved.campaign_id;
-        else initializeEditor(saved.payload, saved);
-      }).catch(error => { if (!signal.aborted) flash(error.message, true); }).finally(() => {
-        if (!signal.aborted || !route.startsWith("planner/")) form.inert = false;
-      });
+    $("#campaign-home").hidden = route !== "campaigns";
+    $("#campaign-setup").hidden = route !== "campaigns/setup";
+    $("#campaign-assistant").hidden = route !== "campaigns/assistant";
+    const reportPane = $("#campaign-report");
+    reportPane.hidden = !/^\d+$/.test(id || "");
+    const bulkPane = $("#campaign-bulk-report");
+    bulkPane.hidden = !isBulk;
+    report = null;
+    if (route === "campaigns/assistant") {
+      window.scrollTo(0, 0);
+      return;
+    }
+    if (isBulk) {
+      window.scrollTo(0, 0);
+      $("#bulk-report-name").textContent = "Loading campaign…";
+      for (const elId of ["bulk-report-meta", "bulk-report-rates", "bulk-report-metrics", "bulk-report-details",
+        "bulk-report-step-rows", "bulk-report-messages", "bulk-report-variant-rows", "bulk-report-batch-rows",
+        "bulk-report-activity-rows"]) $("#" + elId).replaceChildren();
+      $("#bulk-report-sub").textContent = "";
+      void loadBulkReport(signal).catch(error => { if (!signal.aborted) flash(error.message, true); });
+      return;
+    }
+    if (!reportPane.hidden) {
+      $("#campaign-report-name").textContent = "Loading campaign…";
+      $("#campaign-report-meta").replaceChildren();
+      $("#campaign-report-audience").textContent = "";
+      $("#campaign-report-metrics").replaceChildren();
+      $("#campaign-variant-rows").replaceChildren();
+      $("#campaign-step-rows").replaceChildren();
+      $("#campaign-activity-rows").replaceChildren();
+      for (const key of ["variants", "pause", "cancel"]) $("#campaign-report-" + key).hidden = true;
+      $("#campaign-activity-more").hidden = true;
+      void loadReport(signal).catch(error => { if (!signal.aborted) flash(error.message, true); });
+    } else {
+      if (route === "campaigns") overview();
+      void loadOverview(signal).catch(error => { if (!signal.aborted) flash(error.message, true); });
     }
   }
 
   document.addEventListener("gd:navigate", event => navigateCampaigns(event.detail));
-  document.addEventListener("gd:segments-updated", () => { if (route.startsWith("planner")) void loadSavedSegments(); });
-  document.addEventListener("gd:segment-audience", () => applyAudience(SegmentUI.takeAudience()));
   document.addEventListener("gd:refresh", () => {
     if (route === "campaigns") overview();
-    if (route === "planner" || route.startsWith("planner/")) {
-      populateLists();
-      syncComposer();
-    }
   });
   $("#campaign-filters").addEventListener("click", event => {
     const button = event.target.closest("[data-filter]");
@@ -1276,15 +779,6 @@
     source.next = data.next;
     $("#campaign-activity-more").hidden = !data.next;
   }));
-  for (const id of ["copy", "next"]) $("#campaign-report-" + id).addEventListener("click", event => run(event.currentTarget, async () => {
-    if (!report) return;
-    const next = id === "next";
-    initializeEditor({...report.payload, name: report.payload.name.slice(0, 86) + (next ? " · Next batch" : " · Copy"),
-      after_contact_id: next ? report.next_batch : 0});
-    route = "planner/prepared";
-    location.hash = "planner";
-    changed();
-  }));
   $("#campaign-report-pause").addEventListener("click", event => run(event.currentTarget, async () => {
     if (!report) return;
     await api("/api/pause", {campaign_id: report.id, paused: !report.paused});
@@ -1297,198 +791,6 @@
     await refresh();
     await loadReport(loadController.signal);
   }));
-
-  for (const button of $$("[data-composer], [data-go]", form)) {
-    button.addEventListener("click", () => showTab(button.dataset.composer || button.dataset.go, true));
-  }
-  $(".campaign-tabs-editor").addEventListener("keydown", event => {
-    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-    const tabs = $$("[data-composer]", form);
-    const index = tabs.indexOf(event.target);
-    if (index < 0) return;
-    event.preventDefault();
-    const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 :
-      (index + tabs.length + (event.key === "ArrowRight" ? 1 : -1)) % tabs.length;
-    showTab(tabs[next].dataset.composer, true);
-  });
-  form.addEventListener("focusin", event => { if (event.target.matches("[data-copy]")) copyTarget = event.target; });
-  form.addEventListener("input", event => {
-    if (event.target.name === "channel") {
-      fields.after_contact_id.value = 0;
-      populateLists();
-    }
-    if (event.target === nicheSubject || event.target === nicheBody) rememberNicheCopy();
-    if (["list_id", "stage", "channel", "audience_mode", "segment_id"].includes(event.target.name)) {
-      fields.after_contact_id.value = 0;
-      showPlannerRoster();
-    }
-    changed();
-  });
-  function rememberNicheCopy() {
-    const prior = nicheCopy.get(nicheChoice.value);
-    const copy = {...prior, subject: nicheSubject.value, body: nicheBody.value};
-    if (copy.subject.trim() || copy.body.trim() || copy.steps) nicheCopy.set(nicheChoice.value, copy);
-    else nicheCopy.delete(nicheChoice.value);
-  }
-  nicheChoice.addEventListener("change", renderNicheCopy);
-  $("#campaign-clear-niche").addEventListener("click", () => {
-    nicheCopy.delete(nicheChoice.value);
-    syncNicheChoices();
-    changed();
-  });
-  $("#campaign-new-segment").addEventListener("click", () => SegmentUI.open(inlineCriteria, saved => {
-    if (saved) applyAudience({segment_id: saved.id, criteria: saved.criteria});
-  }));
-  $("#campaign-edit-segment").addEventListener("click", () => {
-    const saved = savedSegments.find(item => String(item.id) === fields.segment_id.value);
-    if (saved) SegmentUI.open({}, updated => applyAudience({segment_id: updated?.id, criteria: saved.criteria}), saved);
-  });
-  $("#campaign-split-drafts").addEventListener("click", event => run(event.currentTarget, async () => {
-    const data = payload();
-    const fingerprint = JSON.stringify(data);
-    if (lastSplit?.fingerprint !== fingerprint) lastSplit = {fingerprint, id: crypto.randomUUID()};
-    const result = await api("/api/campaigns/split-drafts", {payload: data, request_id: lastSplit.id});
-    flash(result.matched_pairs ? formatCount(result.created) + (result.created === 1 ? " draft" : " drafts") + " created, 0 launched." :
-      "No email contacts match these filters.");
-  }));
-  $("#campaign-add-step").addEventListener("click", () => {
-    if (steps().length >= limits[fields.channel.value]) return;
-    addStep();
-    changed();
-    $("[data-follow-body]", steps().at(-1)).focus();
-  });
-  $("#campaign-steps").addEventListener("click", event => {
-    if (!event.target.closest("[data-remove-step]")) return;
-    event.target.closest(".campaign-step").remove();
-    changed();
-    $("#campaign-add-step").focus();
-  });
-  $(".campaign-variables").addEventListener("click", event => {
-    const token = event.target.closest("[data-token]")?.dataset.token;
-    if (!token) return;
-    const canUse = copyTarget?.isConnected && !copyTarget.closest("[hidden]") &&
-      (!token.endsWith("_link") || copyTarget.tagName === "TEXTAREA");
-    const target = canUse ? copyTarget : fields.body;
-    target.setRangeText("{" + token + "}", target.selectionStart, target.selectionEnd, "end");
-    target.focus();
-    if (target === nicheSubject || target === nicheBody) rememberNicheCopy();
-    changed();
-  });
-  $("#campaign-save").addEventListener("click", event => run(event.currentTarget, () => save(payload(), revision)));
-  $("#campaign-discard").addEventListener("click", event => run(event.currentTarget, async () => {
-    if (!draft || !window.confirm("Discard this shared draft?")) return;
-    await api("/api/campaigns/delete-draft", {draft_id: draft.id, version: draft.version});
-    location.hash = "campaigns";
-  }));
-  $("#campaign-template").addEventListener("click", event => run(event.currentTarget, async () => {
-    const result = await api("/api/draft", {channel: fields.channel.value, ...offerData()});
-    useContent(result, false);
-    changed();
-  }));
-  $("#demo-offer").addEventListener("click", event => run(event.currentTarget, async () => {
-    for (const key of facts) fields[key].value = state.demo_offer[key];
-    fields.name.value ||= "Follow-up process review";
-    const result = await api("/api/draft", {channel: fields.channel.value, ...offerData()});
-    useContent(result, false);
-    changed();
-  }));
-  $("#campaign-generate").addEventListener("click", event => run(event.currentTarget, async () => {
-    const before = revision;
-    const target = route;
-    const button = event.currentTarget;
-    button.textContent = "Generating…";
-    try {
-      const result = await api("/api/campaigns/suggest", {channel: fields.channel.value, brief: fields.brief.value,
-        tone: fields.tone.value, followups: Number(fields.ai_followups.value), ab: fields.ab.checked, ...offerData()});
-      if (target !== route || before !== revision) {
-        if (target === route) flash("The draft changed while AI was running. Generate again to use the latest brief.");
-        return;
-      }
-      useContent(result);
-      changed();
-      flash(state.mode === "demo" ? "Sample sequence added." : "AI draft added. Review the copy before sending.");
-    } finally {
-      button.textContent = "Generate sequence";
-    }
-  }));
-
-  listen(form, async () => {
-    const content = payload();
-    const versionAtClick = revision;
-    if (!content.name) {
-      fields.name.focus();
-      throw Error("Name your campaign.");
-    }
-    if (!hasAudience(content)) {
-      showTab("audience");
-      (fields.audience_mode.value === "list" ? fields.list_id : fields.segment_id).focus();
-      throw Error("Choose a customer list or a segment with a niche or state / province.");
-    }
-    if (!content.body.trim() || (content.channel === "email" && !content.subject.trim())) {
-      showTab("sequence");
-      (!content.subject.trim() && content.channel === "email" ? fields.subject : fields.body).focus();
-      throw Error("Write the initial message and any email subject.");
-    }
-    const preview = await api("/api/campaigns/preview", content);
-    if (versionAtClick !== revision || !route.startsWith("planner")) return;
-    await save(content, versionAtClick);
-    if (versionAtClick === revision && route.startsWith("planner")) displayReview(preview, content);
-  });
-  $("#campaign-review-step").addEventListener("change", renderReviewMessage);
-  review.addEventListener("close", () => { if (!review.open) reviewRoster.clear(); });
-  $("#campaign-review-person").addEventListener("change", event => {
-    run(event.currentTarget, async () => {
-      const current = reviewState;
-      const preview = await api("/api/campaigns/preview", {...current.payload, sample_id: Number(event.target.value)});
-      if (!review.open || reviewState !== current) return;
-      current.stale = preview.audience_key !== current.data.audience_key;
-      if (!current.stale) {
-        current.data = preview;
-        reviewSteps(preview, current.payload);
-      }
-      syncReview();
-    });
-  });
-  $("#campaign-confirm").addEventListener("change", syncReview);
-  $("#campaign-launch").addEventListener("click", async event => {
-    const button = event.currentTarget;
-    button.disabled = true;
-    const current = reviewState;
-    try {
-      const result = await api("/api/campaigns/launch", {draft_id: current.draft.id, version: current.draft.version,
-        audience_key: current.data.audience_key, expected_recipients: current.data.count,
-        confirm_send: current.payload.channel === "email" || $("#campaign-confirm").checked});
-      review.close();
-      location.hash = "campaigns/" + result.campaign_id;
-      await refresh();
-      flash(result.duplicate ? "This campaign was already queued." : formatCount(result.queued) + " initial messages queued.");
-    } catch (error) {
-      $("#campaign-review-status").textContent = error.message;
-      button.disabled = false;
-    }
-  });
-  $("#campaign-test-open").addEventListener("click", () => openTest(copyData()));
-  $("#campaign-review-test").addEventListener("click", () => openTest(reviewState.payload, reviewMessage(), reviewState.data.preview_niche));
-  testForm.addEventListener("input", () => { if (testState) testState.request_id = crypto.randomUUID(); });
-  testForm.addEventListener("submit", async event => {
-    event.preventDefault();
-    const button = event.submitter;
-    if (button.disabled) return;
-    button.disabled = true;
-    const current = testState;
-    const status = $("#campaign-test-status");
-    status.textContent = "Sending test…";
-    try {
-      const result = await api("/api/campaigns/test", {...current.content, step: current.message.step, preview_niche: current.preview_niche,
-        variant: current.message.variant, request_id: current.request_id, destination: testForm.elements.destination.value,
-        confirm_test: testForm.elements.confirm_test.checked});
-      if (testState !== current) return;
-      status.textContent = result.detail || "This test is still being processed.";
-      if (result.status === "accepted" || result.status === "failed") current.request_id = crypto.randomUUID();
-    } catch (error) {
-      if (testState === current) status.textContent = error.message;
-    } finally {
-      button.disabled = false;
-    }
-  });
+  // Studio's Results view reuses the engagement report and the same status wording.
+  window.CampaignEngagement = {mount: mountEngagement, phase: bulkPhase, badge};
 })();

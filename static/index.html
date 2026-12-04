@@ -25,7 +25,7 @@
   <script defer src="/unibox.js"></script>
   <script defer src="/segments.js"></script>
   <script defer src="/campaigns.js"></script>
-  <script defer src="/bulk-campaigns.js"></script>
+  <script defer src="/campaign-results.js"></script>
   <script defer src="/campaign-assistant.js"></script>
   <script defer src="/atlas.js"></script>
   <script defer src="/prospect-map.js"></script>
@@ -123,7 +123,6 @@
       <a href="#discovery" data-page="discovery" data-private hidden><span class="icon i-mail-search" aria-hidden="true"></span>Email</a>
       <a href="#inbox" data-page="inbox" data-private hidden><span class="icon i-inbox" aria-hidden="true"></span>Inbox</a>
       <a href="#campaigns" data-page="campaigns" data-private hidden><span class="icon i-send" aria-hidden="true"></span>Campaigns</a>
-      <a href="#planner" data-page="planner" data-private hidden><span class="icon i-workflow" aria-hidden="true"></span>Sequences</a>
       <a href="#appointments" data-page="appointments" data-private hidden><span class="icon i-calendar-days" aria-hidden="true"></span>Appointments</a>
     </nav>
     <div id="mission-today" class="mission-today" aria-label="Today's Focus" hidden></div>
@@ -166,7 +165,6 @@
         <p class="nav-label">Outreach</p>
         <a href="#inbox" data-page="inbox" data-tooltip="Unibox · Email & Calls"><span class="icon i-inbox" aria-hidden="true"></span><span class="nav-text">Unibox</span><span id="nav-unibox-badge" class="nav-badge" hidden>0</span></a>
         <a href="#campaigns" data-page="campaigns" data-tooltip="Campaigns"><span class="icon i-send" aria-hidden="true"></span><span class="nav-text">Campaigns</span></a>
-        <a href="#planner" data-page="planner" data-tooltip="Sequence builder"><span class="icon i-workflow" aria-hidden="true"></span><span class="nav-text">Sequence builder</span></a>
         <a href="#appointments" data-page="appointments" data-tooltip="Appointments"><span class="icon i-calendar-days" aria-hidden="true"></span><span class="nav-text">Appointments</span></a>
       </div>
     </nav>
@@ -395,8 +393,8 @@
     <section data-view="campaigns" hidden>
       <div id="campaign-home">
         <header class="page-head map-page-head">
-          <div><h1>Campaigns</h1><p>Run outreach sequences and see how people respond.</p></div>
-          <div class="actions"><a class="button secondary" href="#campaigns/setup">Sender setup</a><button id="bulk-email-open" class="secondary" type="button">Bulk email</button><a class="button primary" href="#planner"><span class="icon i-plus" aria-hidden="true"></span>New campaign</a></div>
+          <div><h1>Campaigns</h1><p>Every campaign you have launched, with live opens, clicks and replies.</p></div>
+          <div class="actions"><a class="button secondary" href="#campaigns/setup">Sender setup</a><a class="button primary" href="#campaigns/assistant"><span class="icon i-plus" aria-hidden="true"></span>New campaign</a></div>
         </header>
         <a class="assistant-entry" href="#campaigns/assistant">
           <span class="assistant-spark" aria-hidden="true">✦</span>
@@ -411,7 +409,6 @@
               <button type="button" data-filter="all" aria-pressed="true">All</button>
               <button type="button" data-filter="active" aria-pressed="false">Active</button>
               <button type="button" data-filter="scheduled" aria-pressed="false">Scheduled</button>
-              <button type="button" data-filter="draft" aria-pressed="false">Drafts</button>
               <button type="button" data-filter="finished" aria-pressed="false">Past / Finished</button>
             </div>
             <div class="campaign-table-tools">
@@ -421,7 +418,7 @@
             </div>
           </div>
           <div class="table-wrap campaign-table"><table><thead><tr><th scope="col">Campaign</th><th scope="col">Channel</th><th scope="col">Status</th><th scope="col">Sent</th><th scope="col" title="Recipients reached ÷ audience">Send rate</th><th scope="col" title="Failed or bounced ÷ send attempts">Fail rate</th><th scope="col" title="Recipients who opened ÷ recipients sent to">Open rate</th><th scope="col" title="Recipients who clicked ÷ recipients sent to">Click rate</th><th scope="col" title="Recipients who replied ÷ recipients sent to">Reply rate</th><th scope="col" title="Recipients marked Won ÷ recipients reached">Close rate</th></tr></thead><tbody id="campaign-rows"></tbody></table></div>
-          <div id="campaign-empty" class="campaign-empty" hidden><h2>No campaigns yet</h2><p>Create an email or SMS sequence to get started.</p><a class="button secondary" href="#planner">Create a campaign</a></div>
+          <div id="campaign-empty" class="campaign-empty" hidden><h2>No campaigns yet</h2><p>Build your first email campaign in AI Campaign Studio.</p><a class="button secondary" href="#campaigns/assistant">Create a campaign</a></div>
         </section>
       </div>
       <div id="campaign-assistant" hidden>
@@ -438,6 +435,34 @@
             <a class="button studio-ghost-btn" href="#campaigns/setup">Sender setup</a>
           </div>
         </div>
+
+        <div id="assistant-view-tabs" class="campaign-tabs studio-view-tabs" role="group" aria-label="Studio view">
+          <button type="button" data-studio-view="build" aria-pressed="true">Build</button>
+          <button type="button" data-studio-view="results" aria-pressed="false">Results</button>
+        </div>
+
+        <section id="assistant-results" class="assistant-results" aria-labelledby="assistant-results-title" hidden>
+          <div id="assistant-results-list">
+            <header class="studio-results-head">
+              <div><h2 id="assistant-results-title" tabindex="-1">Campaign results</h2><p>Every campaign launched from Studio, with opens, clicks and replies. Click one for the full engagement report.</p></div>
+              <button id="assistant-results-refresh" class="studio-ghost-btn" type="button">Refresh</button>
+            </header>
+            <div class="table-wrap campaign-table">
+              <table class="studio-results-table">
+                <thead><tr><th scope="col">Campaign</th><th scope="col">Sent</th><th scope="col" title="Recipients who opened ÷ recipients sent to">Open rate</th><th scope="col" title="Recipients who clicked ÷ recipients sent to">Click rate</th><th scope="col" title="Recipients who clicked ÷ recipients who opened">Click-to-open</th><th scope="col" title="Recipients who replied ÷ recipients sent to">Reply rate</th><th scope="col">Status</th></tr></thead>
+                <tbody id="assistant-results-rows"></tbody>
+              </table>
+            </div>
+          </div>
+          <div id="assistant-results-report" hidden>
+            <a class="campaign-back" href="#campaigns/assistant/results">← All results</a>
+            <header class="studio-results-head">
+              <div><div id="assistant-report-meta" class="campaign-heading-meta"></div><h2 id="assistant-report-title" tabindex="-1">Loading campaign…</h2><p id="assistant-report-sub"></p></div>
+              <div class="actions"><a id="assistant-report-full" class="studio-ghost-btn button" href="#campaigns/assistant/results">Delivery details &amp; controls</a><button id="assistant-report-refresh" class="studio-ghost-btn" type="button">Refresh</button></div>
+            </header>
+            <div id="assistant-report-engagement"></div>
+          </div>
+        </section>
 
         <section id="assistant-hero" class="assistant-hero" aria-labelledby="assistant-title">
           <div class="studio-singularity" aria-hidden="true">
@@ -797,6 +822,12 @@
                   </label>
                   <button id="assistant-preview" type="submit" class="studio-ghost-btn">Refresh estimate</button>
                 </div>
+                <fieldset class="studio-tracking">
+                  <legend>Engagement tracking</legend>
+                  <label class="check"><input type="checkbox" name="track_opens" checked> Track opens</label>
+                  <label class="check"><input type="checkbox" name="track_clicks" checked> Track link clicks</label>
+                  <small class="studio-muted">Opens use a tiny image; clicks pass through a redirect link. Turn either off to stop recording it for this campaign.</small>
+                </fieldset>
                 <details class="studio-more-filters">
                   <summary>Send window &amp; deliverability options <small>(business hours, weekdays, spintax supported via {Hi|Hey|Hello})</small></summary>
                   <div class="studio-filter-grid studio-filter-grid-more">
@@ -993,7 +1024,7 @@
         <a class="campaign-back" href="#campaigns">← All campaigns</a>
         <header class="page-head map-page-head">
           <div><div id="campaign-report-meta" class="campaign-heading-meta"></div><h1 id="campaign-report-name"></h1><p id="campaign-report-audience"></p></div>
-          <div class="actions"><button id="campaign-report-refresh" class="secondary" type="button">Refresh</button><button id="campaign-report-copy" class="secondary" type="button">Duplicate</button><button id="campaign-report-next" class="secondary" type="button" hidden>Prepare next batch</button><button id="campaign-report-pause" class="primary" type="button" hidden>Pause</button></div>
+          <div class="actions"><button id="campaign-report-refresh" class="secondary" type="button">Refresh</button><button id="campaign-report-pause" class="primary" type="button" hidden>Pause</button></div>
         </header>
         <div id="campaign-report-rates" class="campaign-rates" aria-label="Campaign rates"></div>
         <div id="campaign-report-metrics" class="campaign-metrics" aria-label="Campaign results"></div>
@@ -1012,167 +1043,6 @@
           <button id="campaign-activity-more" class="secondary" type="button" hidden>Load earlier activity</button>
         </section>
       </div>
-    </section>
-    <section data-view="planner" hidden>
-      <a class="campaign-back" href="#campaigns">← All campaigns</a>
-      <header class="page-head map-page-head"><div><h1>Sequence builder</h1><p>Choose an audience, write your messages, and review the send.</p></div></header>
-      <form id="campaign-planner-form" novalidate>
-        <div class="campaign-editor">
-          <div class="campaign-editor-main">
-            <section class="panel campaign-composer">
-              <label for="campaign-name" class="campaign-name-label">Campaign name</label>
-              <input id="campaign-name" name="name" maxlength="100" placeholder="e.g. November estimates follow-up" required>
-              <div class="campaign-tabs campaign-tabs-editor" role="tablist" aria-label="Sequence builder">
-                <button type="button" id="campaign-audience-tab" role="tab" aria-controls="campaign-audience-pane" aria-selected="true" data-composer="audience">Audience</button>
-                <button type="button" id="campaign-sequence-tab" role="tab" aria-controls="campaign-sequence-pane" aria-selected="false" data-composer="sequence" tabindex="-1">Sequence</button>
-                <button type="button" id="campaign-schedule-tab" role="tab" aria-controls="campaign-schedule-pane" aria-selected="false" data-composer="schedule" tabindex="-1">Schedule</button>
-              </div>
-              <div id="campaign-audience-pane" class="campaign-tab-pane" role="tabpanel" aria-labelledby="campaign-audience-tab">
-                <fieldset class="campaign-channel-choice">
-                  <legend>Channel</legend>
-                  <label><input name="channel" type="radio" value="email" checked><span><span class="icon i-mail" aria-hidden="true"></span> Email</span></label>
-                  <label><input name="channel" type="radio" value="sms"><span><span class="icon i-message-square" aria-hidden="true"></span> SMS</span></label>
-                </fieldset>
-                <div class="grid">
-                  <label>Audience<select name="audience_mode"><option value="segment">Segment</option><option value="list">Customer list</option></select></label>
-                  <label>Pipeline stage<select name="stage"><option value="">All stages</option><option value="new">New</option><option value="attempted">Attempted</option><option value="engaged">Engaged</option><option value="qualified">Qualified</option><option value="booked">Booked</option><option value="won">Won</option><option value="lost">Closed</option></select></label>
-                </div>
-                <div id="campaign-list-controls" hidden><label>Customer list<select name="list_id"></select></label></div>
-                <div id="campaign-segment-controls" class="stack compact">
-                  <label>Saved segment<select name="segment_id"><option value="0">Custom filters</option></select></label>
-                  <div class="actions"><button type="button" class="secondary" id="campaign-new-segment">New segment</button><button type="button" class="secondary" id="campaign-edit-segment" hidden>Edit segment</button></div>
-                  <p id="campaign-selected-segment" class="campaign-hint" hidden></p>
-                  <div id="campaign-inline-segment">
-                    <div id="campaign-primary-filters" class="facet-grid"></div>
-                    <details class="campaign-options"><summary>More filters</summary><div id="campaign-more-filters" class="facet-grid"></div></details>
-                    <label class="engagement-filter">Email engagement<select id="campaign-audience-engagement"><option value="">Anyone</option><option value="opened">Opened</option><option value="clicked">Clicked</option><option value="not_opened">Did not open</option></select></label>
-                    <p class="campaign-hint" id="campaign-inline-scope" hidden></p>
-                  </div>
-                </div>
-                <p class="campaign-hint">Stage and batch settings apply to the send. <a href="#lists">Manage customer lists</a></p>
-                <details class="campaign-options">
-                  <summary>Batch settings</summary>
-                  <div class="grid">
-                    <label>Recipients per batch<input name="recipient_limit" type="number" min="1" max="1000" value="1000"></label>
-                    <label>Continue after contact ID<input name="after_contact_id" type="number" min="0" max="9007199254740991" value="0"></label>
-                  </div>
-                </details>
-                <div id="campaign-planner-roster" hidden></div>
-                <div class="campaign-pane-footer">
-                  <button type="button" class="secondary" id="campaign-split-drafts" hidden>Create one draft per niche per state</button>
-                  <button type="button" class="secondary" data-go="sequence">Continue to sequence →</button>
-                </div>
-              </div>
-              <div id="campaign-sequence-pane" class="campaign-tab-pane" role="tabpanel" aria-labelledby="campaign-sequence-tab" hidden>
-                <details class="campaign-ai">
-                  <summary><span class="icon i-workflow" aria-hidden="true"></span><span>Draft with AI<small id="campaign-ai-status"></small></span></summary>
-                  <div class="stack compact">
-                    <label>Campaign brief<textarea name="brief" rows="3" maxlength="1600" placeholder="Who are you reaching out to, what are you offering, and what should they do next?"></textarea></label>
-                    <div class="grid">
-                      <label>Tone<select name="tone"><option value="direct">Direct</option><option value="friendly">Friendly</option><option value="professional">Professional</option></select></label>
-                      <label>Follow-ups<select name="ai_followups"></select></label>
-                    </div>
-                    <button type="button" id="campaign-generate" class="secondary">Generate sequence</button>
-                  </div>
-                </details>
-                <details id="campaign-offer" class="campaign-options">
-                  <summary>Offer facts and template</summary>
-                  <div class="grid">
-                    <label>Customer outcome<input name="outcome" maxlength="160"></label>
-                    <label>First step<input name="first_step" maxlength="180"></label>
-                    <label class="wide">Useful tip<input name="quick_win" maxlength="250"></label>
-                    <label>Confirmed turnaround<input name="turnaround" maxlength="90"></label>
-                    <label>What the customer needs to do<input name="effort" maxlength="120"></label>
-                    <label class="wide">Verified proof<textarea name="proof" rows="2" maxlength="240"></textarea></label>
-                  </div>
-                  <label class="check"><input name="confirm_proof" type="checkbox"> The proof I entered is approved to share.</label>
-                  <div class="actions"><button type="button" id="campaign-template" class="secondary">Use offer template</button><button type="button" id="demo-offer" class="secondary" hidden>Load sample offer</button></div>
-                </details>
-                <div class="campaign-message-editor">
-                  <div class="section-head"><h2>Initial message</h2><label class="check campaign-ab-toggle"><input name="ab" type="checkbox"> A/B test</label></div>
-                  <label data-email>Subject<input name="subject" maxlength="130" data-copy placeholder="Subject line"></label>
-                  <label id="campaign-body-label">Message<textarea name="body" data-copy rows="7" maxlength="12000" placeholder="Hi {first_name},"></textarea></label>
-                  <div class="campaign-variables" role="group" aria-label="Insert a personalization field">
-                    <button type="button" class="secondary" data-token="first_name">First name</button>
-                    <button type="button" class="secondary" data-token="company">Company</button>
-                    <button type="button" class="secondary" data-token="business">Sender name</button>
-                    <button type="button" class="secondary" data-token="booking_link">Booking link</button>
-                    <button type="button" class="secondary" data-token="payment_link" id="campaign-payment-token" hidden>Payment link</button>
-                  </div>
-                </div>
-                <fieldset class="campaign-step" id="campaign-variant" hidden>
-                  <legend>Variant B</legend>
-                  <p class="campaign-hint">Recipients split evenly between A and B. Follow-ups are shared.</p>
-                  <label data-email>Alternate subject<input name="subject_b" maxlength="130" data-copy placeholder="Leave blank to use subject A"></label>
-                  <label>Alternate message<textarea name="body_b" data-copy rows="4" maxlength="12000"></textarea></label>
-                </fieldset>
-                <details id="campaign-niche-copy" class="campaign-options stack compact" hidden>
-                  <summary>Use a different first email per niche</summary>
-                  <label>Niche<select id="campaign-niche-choice"></select></label>
-                  <label>Niche subject<input id="campaign-niche-subject" maxlength="130" placeholder="Use the main subject" data-copy></label>
-                  <label>Niche message<textarea id="campaign-niche-body" rows="4" maxlength="12000" placeholder="Use the main message" data-copy></textarea></label>
-                  <button id="campaign-clear-niche" class="secondary" type="button">Use main sequence for this niche</button>
-                </details>
-                <div id="campaign-steps"></div>
-                <div class="campaign-pane-footer"><button id="campaign-add-step" type="button" class="secondary">+ Add follow-up</button><button type="button" class="secondary" data-go="schedule">Continue to schedule →</button></div>
-              </div>
-              <div id="campaign-schedule-pane" class="campaign-tab-pane" role="tabpanel" aria-labelledby="campaign-schedule-tab" hidden>
-                <div class="grid">
-                  <label>First send<input name="starts" type="datetime-local"><small>Blank uses the next available window. This field uses your device’s timezone.</small></label>
-                  <label>Send window timezone<select name="send_timezone"></select></label>
-                </div>
-                <fieldset class="campaign-days">
-                  <legend>Send on</legend>
-                  <label><input type="checkbox" name="days" value="0" checked> Mon</label>
-                  <label><input type="checkbox" name="days" value="1" checked> Tue</label>
-                  <label><input type="checkbox" name="days" value="2" checked> Wed</label>
-                  <label><input type="checkbox" name="days" value="3" checked> Thu</label>
-                  <label><input type="checkbox" name="days" value="4" checked> Fri</label>
-                  <label><input type="checkbox" name="days" value="5"> Sat</label>
-                  <label><input type="checkbox" name="days" value="6"> Sun</label>
-                </fieldset>
-                <div class="grid campaign-window">
-                  <label>From<select name="window_start"></select></label><label>Until<select name="window_end"></select></label>
-                  <label>Daily send limit<input name="daily_limit" type="number" min="0" max="10000" value="200"><small>Includes follow-ups. Enter 0 for no daily limit.</small></label>
-                </div>
-                <div class="campaign-rules">
-                  <div><strong>Stop on reply</strong><p>Replies, delivery failures, and opt-outs stop the remaining follow-ups for the contact on this channel.</p></div>
-                  <label class="check"><input name="auto_reply" type="checkbox"> Use AI to route and answer eligible replies.</label>
-                  <label class="check" data-email><input name="track_opens" type="checkbox" checked> Track opens</label>
-                  <label class="check" data-email><input name="track_clicks" type="checkbox" checked> Track link clicks</label>
-                  <label class="check" id="pay-switch" hidden><input name="auto_payment" type="checkbox"> Include the configured payment link when requested.</label>
-                </div>
-                <p class="campaign-hint" id="campaign-window-hint"></p>
-              </div>
-              <div class="campaign-editor-footer">
-                <div class="actions"><button type="button" id="campaign-save" class="secondary">Save draft</button><button type="button" id="campaign-discard" class="secondary danger-text" hidden>Discard draft</button></div>
-                <button type="submit" class="primary">Review campaign</button>
-              </div>
-            </section>
-          </div>
-          <aside class="campaign-side" aria-label="Draft summary">
-            <section class="panel campaign-side-summary">
-              <h2>Draft summary</h2>
-              <dl>
-                <div><dt>Channel</dt><dd id="campaign-side-channel">Email</dd></div>
-                <div><dt>Audience</dt><dd id="campaign-side-audience">Choose a list</dd></div>
-                <div><dt>Sequence</dt><dd id="campaign-side-steps">1 message</dd></div>
-                <div><dt>Sender</dt><dd id="campaign-side-sender"></dd></div>
-              </dl>
-              <p class="campaign-hint" id="campaign-draft-status" role="status"></p>
-              <a href="#campaigns/setup">Sender setup</a>
-            </section>
-            <section class="panel campaign-side-preview">
-              <div class="section-head"><h2>First message</h2><span class="icon i-mail" id="campaign-preview-icon" aria-hidden="true"></span></div>
-              <div class="campaign-preview-copy">
-                <strong id="campaign-side-subject"></strong>
-                <p id="campaign-side-body"></p>
-              </div>
-              <button type="button" id="campaign-test-open" class="secondary">Send a test</button>
-            </section>
-          </aside>
-        </div>
-      </form>
     </section>
     <section data-view="lists" hidden>
       <header class="page-head"><p class="eyebrow">Pipeline</p><h1>Customer lists</h1><p>Imported records appear on the prospect map and the territory map as they’re processed. Include city, state, and country columns to place them.</p></header>
@@ -2007,116 +1877,6 @@
       <div class="campaign-dialog-footer"><button class="secondary danger-text" id="segment-delete" type="button" hidden>Delete segment</button><button class="primary" id="segment-save" type="submit">Save segment</button></div>
     </form>
   </dialog>
-  <dialog id="bulk-email" class="campaign-dialog bulk-dialog" aria-labelledby="bulk-title">
-    <div class="campaign-dialog-head">
-      <div><h2 id="bulk-title">Bulk email</h2><p id="bulk-connection" role="status"></p></div>
-      <form method="dialog"><button type="submit" class="secondary">Close</button></form>
-    </div>
-    <div class="bulk-dialog-body campaign-dialog-body stack">
-      <p id="bulk-notice" role="status" hidden></p>
-      <section id="bulk-home" class="stack">
-        <div class="actions">
-          <button id="bulk-new" class="primary" type="button">New bulk campaign</button>
-          <button id="bulk-home-refresh" class="secondary" type="button">Refresh</button>
-          <a class="button secondary" href="https://docs.aws.amazon.com/ses/latest/dg/request-production-access.html" target="_blank" rel="noopener">SES setup</a>
-        </div>
-        <div class="table-wrap campaign-table">
-          <table><thead><tr><th scope="col">Campaign</th><th scope="col">Status</th><th scope="col">Recipients processed</th><th scope="col">Accepted</th><th scope="col">Issues</th></tr></thead><tbody id="bulk-runs"></tbody></table>
-        </div>
-      </section>
-      <section id="bulk-compose" class="stack" hidden>
-        <div class="actions"><button class="secondary" type="button" data-bulk-back>Bulk campaigns</button></div>
-        <form id="bulk-form" class="stack">
-          <div class="bulk-fields">
-            <label>Audience<select name="audience" required></select></label>
-            <label>Start time <small>(your device time)</small><input name="starts" type="datetime-local"></label>
-          </div>
-          <p class="campaign-hint">Unsubscribed and suppressed addresses are excluded. Leave the start time blank to start when you schedule.</p>
-          <details class="campaign-options" id="bulk-claude">
-            <summary>Draft with Claude</summary>
-            <p class="campaign-hint" id="bulk-ai-status"></p>
-            <div class="stack compact">
-              <label>Offer and call to action<textarea name="brief" maxlength="2200" rows="3" placeholder="What are you offering, and what should the reader do next?"></textarea></label>
-              <label>Audience description<input name="ai_audience" maxlength="300" placeholder="e.g. Homeowners who requested an estimate"></label>
-              <div class="bulk-fields">
-                <label>Tone<select name="tone"><option value="direct">Direct</option><option value="friendly" selected>Friendly</option><option value="professional">Professional</option></select></label>
-                <label>Follow-ups<select name="ai_followups"><option>0</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
-              </div>
-              <div class="actions"><button id="bulk-generate" class="secondary" type="button">Generate draft</button></div>
-              <div id="bulk-suggestion" class="stack compact" hidden>
-                <div id="bulk-ai-options" class="stack compact"></div>
-                <button id="bulk-apply" class="secondary" type="button">Apply selected fields</button>
-              </div>
-            </div>
-          </details>
-          <label>Campaign name<input name="name" maxlength="100" required></label>
-          <label>Subject<input name="subject" maxlength="130" required></label>
-          <label>Message<textarea name="body" rows="6" maxlength="12000" required></textarea></label>
-          <div id="bulk-steps" class="stack compact"></div>
-          <div class="actions">
-            <button id="bulk-add-step" class="secondary" type="button">Add follow-up</button>
-            <button id="bulk-preview" class="primary" type="submit">Review bulk campaign</button>
-          </div>
-        </form>
-        <section id="bulk-review" class="panel stack compact" aria-labelledby="bulk-review-title" hidden>
-          <h3 id="bulk-review-title" tabindex="-1">Review and schedule</h3>
-          <dl id="bulk-facts" class="bulk-facts"></dl>
-          <p class="campaign-hint">The estimate is SES base sending cost. Add-ons are billed separately.</p>
-          <fieldset class="bulk-tracking">
-            <legend>Tracking for this campaign</legend>
-            <label class="check"><input id="bulk-track-opens" type="checkbox" checked> Track opens</label>
-            <label class="check"><input id="bulk-track-clicks" type="checkbox" checked> Track link clicks</label>
-          </fieldset>
-          <div class="actions"><button id="bulk-schedule" class="primary" type="button" disabled>Schedule</button></div>
-        </section>
-      </section>
-      <section id="bulk-report" class="stack" hidden>
-        <div class="actions">
-          <button class="secondary" type="button" data-bulk-back>Bulk campaigns</button>
-          <button id="bulk-report-refresh" class="secondary" type="button">Refresh</button>
-          <button id="bulk-pause" class="secondary" type="button" hidden>Pause</button>
-          <button id="bulk-cancel" class="secondary danger-text" type="button" hidden>Cancel campaign</button>
-        </div>
-        <div><h3 id="bulk-report-name"></h3><p id="bulk-report-state" class="campaign-hint"></p></div>
-        <progress id="bulk-progress" aria-label="Recipients processed"></progress>
-        <dl id="bulk-report-stats" class="bulk-facts"></dl>
-        <section id="bulk-report-variants" class="stack compact" hidden>
-          <h3>A/B test performance</h3>
-          <div class="table-wrap campaign-table">
-            <table><thead><tr><th scope="col">Variant</th><th scope="col">Subject</th><th scope="col">Recipients</th><th scope="col">Accepted</th><th scope="col">Delivered</th><th scope="col">Issues</th></tr></thead><tbody id="bulk-variant-rows"></tbody></table>
-          </div>
-        </section>
-        <h3>Batches</h3>
-        <div class="table-wrap campaign-table">
-          <table><thead><tr><th scope="col">Batch</th><th scope="col">Recipients</th><th scope="col">First email processed</th><th scope="col">Fully processed</th></tr></thead><tbody id="bulk-batches"></tbody></table>
-        </div>
-        <div class="actions"><button id="bulk-previous" class="secondary" type="button">Previous batches</button><button id="bulk-next" class="secondary" type="button">Next batches</button></div>
-        <h3>Recent send activity</h3>
-        <div class="table-wrap campaign-table">
-          <table><thead><tr><th scope="col">Address</th><th scope="col">Batch</th><th scope="col">Message</th><th scope="col">Status</th><th scope="col">Time</th></tr></thead><tbody id="bulk-activity"></tbody></table>
-        </div>
-      </section>
-    </div>
-  </dialog>
-
-  <template id="bulk-step-template">
-    <fieldset class="campaign-step stack compact">
-      <legend>Follow-up</legend>
-      <label>Hours after first message<input data-bulk-step="hours" type="number" min="1" max="1440" step="1" required></label>
-      <label>Subject <small>(optional)</small><input data-bulk-step="subject" maxlength="130"></label>
-      <label>Message<textarea data-bulk-step="body" rows="4" maxlength="12000" required></textarea></label>
-      <button class="secondary" type="button" data-remove>Remove follow-up</button>
-    </fieldset>
-  </template>
-
-  <template id="campaign-step-template">
-    <fieldset class="campaign-step">
-      <legend></legend>
-      <div class="campaign-step-toolbar"><label>Hours after previous step<input type="number" min="1" max="1440" value="72" data-hours></label><button class="secondary" type="button" data-remove-step>Remove</button></div>
-      <label data-email>Subject<input maxlength="130" data-follow-subject data-copy placeholder="Uses the initial subject if blank"></label>
-      <label>Message<textarea rows="4" maxlength="12000" data-follow-body data-copy></textarea></label>
-    </fieldset>
-  </template>
   <template id="campaign-roster-template">
     <section class="campaign-roster" aria-label="Contacts on the selected list">
       <h3>List contacts</h3>
@@ -2131,41 +1891,6 @@
       </div>
     </section>
   </template>
-  <dialog id="campaign-review" class="campaign-dialog" aria-labelledby="campaign-review-title">
-    <div class="campaign-dialog-head"><div><h2 id="campaign-review-title">Review campaign</h2><p id="campaign-review-audience"></p></div><form method="dialog"><button type="submit" class="secondary" aria-label="Close review">Close</button></form></div>
-    <div class="campaign-dialog-body">
-      <div class="campaign-review-facts"><div><span>First send</span><strong id="campaign-review-time"></strong></div><div><span>Recipient batch</span><strong id="campaign-review-count"></strong></div></div>
-      <p id="campaign-review-excludes" class="campaign-hint"></p>
-      <div id="campaign-review-roster" hidden></div>
-      <div class="grid">
-        <label>Preview recipient<select id="campaign-review-person"></select></label>
-        <label>Message<select id="campaign-review-step"></select></label>
-      </div>
-      <div class="campaign-review-copy">
-        <p id="campaign-review-niche" class="campaign-hint" hidden></p>
-        <strong id="campaign-review-subject"></strong>
-        <p id="campaign-review-body"></p>
-        <span id="campaign-review-segments" class="campaign-hint"></span>
-      </div>
-      <details class="campaign-options"><summary>Estimated sequence timing</summary><ol id="campaign-review-times"></ol></details>
-      <div class="campaign-review-confirm">
-        <label class="check"><input id="campaign-confirm" type="checkbox"> I reviewed the messages, schedule, and recipients.</label>
-        <p id="campaign-review-status" class="campaign-hint" role="status"></p>
-      </div>
-    </div>
-    <div class="campaign-dialog-footer"><button type="button" id="campaign-review-test" class="secondary">Send a test</button><button type="button" id="campaign-launch" class="primary" disabled>Queue campaign</button></div>
-  </dialog>
-  <dialog id="campaign-test-dialog" class="campaign-dialog campaign-test-dialog" aria-labelledby="campaign-test-title">
-    <div class="campaign-dialog-head"><div><h2 id="campaign-test-title">Send a test</h2><p id="campaign-test-message"></p></div><form method="dialog"><button type="submit" class="secondary" aria-label="Close test">Close</button></form></div>
-    <form id="campaign-test-form">
-      <div class="campaign-dialog-body stack compact">
-        <label><span id="campaign-test-label"></span><input name="destination" maxlength="254" required></label>
-        <label class="check"><input name="confirm_test" type="checkbox" required> I control this destination.</label>
-        <p id="campaign-test-status" class="campaign-hint" role="status"></p>
-      </div>
-      <div class="campaign-dialog-footer"><button type="submit" class="primary">Send test</button></div>
-    </form>
-  </dialog>
 
   <!-- + New Prospect Dialog -->
   <dialog id="new-prospect-dialog" class="campaign-dialog" aria-labelledby="new-prospect-title">

@@ -3,7 +3,7 @@
 const $ = (selector, parent = document) => parent.querySelector(selector);
 const $$ = (selector, parent = document) => [...parent.querySelectorAll(selector)];
 const notice = $("#notice");
-const pageNames = ["mission", "territory", "overview", "campaigns", "planner", "lists", "leads", "discovery", "inbox", "appointments"];
+const pageNames = ["mission", "territory", "overview", "campaigns", "lists", "leads", "discovery", "inbox", "appointments"];
 const commands = [
   ["mission", "Mission", "Revenue goal and prospect globe"],
   ["territory", "Territory", "United States and Canada"],
@@ -13,7 +13,6 @@ const commands = [
   ["discovery", "Email finder", "Public company emails"],
   ["inbox", "Inbox", "Conversations"],
   ["campaigns", "Campaigns", "Sends and replies"],
-  ["planner", "Sequence builder", "Draft email and SMS"],
   ["appointments", "Appointments", "Open times"],
 ];
 let state;
@@ -133,6 +132,10 @@ let activeWorkspacePage;
 
 function navigate() {
   const id = location.hash.replace(/^#/, "").split("/")[0];
+  if (id === "planner") {          // the Sequence Builder is gone; old links and bookmarks land in Campaign Studio
+    location.replace("#campaigns/assistant");
+    return;
+  }
   const locked = !state || state.mode === "locked";
   const page = !locked && pageNames.includes(id) ? id : locked ? "overview" : "mission";
   document.body.classList.toggle("mission-mode", page === "mission");

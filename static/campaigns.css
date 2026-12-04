@@ -113,7 +113,7 @@
 .campaign-config code { color: #e9d5ff; background: #080710; padding: 3px 8px; border-radius: 7px; border: 1px solid rgba(255, 255, 255, 0.08); }
 .campaign-config strong { margin-top: 12px; }
 #campaign-activity-more { margin-top: 12px; }
-[data-view="campaigns"] .danger-text, [data-view="planner"] .danger-text { color: #fda4af !important; }
+[data-view="campaigns"] .danger-text { color: #fda4af !important; }
 
 /* Sequence Builder */
 .campaign-editor { display: grid; grid-template-columns: minmax(0, 1fr) minmax(248px, 300px); gap: 18px; align-items: start; }
