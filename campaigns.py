@@ -519,6 +519,8 @@ class Campaigns:
                                               "steps": json.loads(row["sequence_json"])}
                          for row in db.execute("SELECT * FROM campaign_niche_sequences WHERE campaign_id=?", (campaign_id,))}
             metrics = campaign_metrics.desk_metrics(db, [campaign_id]).get(campaign_id) or campaign_metrics.finalize({})
+            by_variant = campaign_metrics.breakdown(db, "campaign", campaign_id)["variants"]
+            tracking = campaign_metrics.tracking_flags(self.desk, db, campaign_id=campaign_id)
         audience = json.loads(campaign["audience_json"])
         sequence = json.loads(campaign["sequence_json"])
         if not sequence and campaign["followup"]:
@@ -539,10 +541,11 @@ class Campaigns:
             "id": campaign_id, "paused": bool(campaign["paused"]), "cancelled": bool(campaign["cancelled"]),
             "next_batch": campaign["next_batch"], "starts": campaign["starts"], "payload": payload,
             "list_name": audience.get("list_name") or audience.get("segment_name") or ("Prospect segment" if payload["criteria"] else ""),
-            "stats": [dict(row) for row in rows],
+            "stats": [{**dict(row), **{key: by_variant.get(row["variant"], {}).get(key, 0)
+                                       for key in ("opened", "clicked")}} for row in rows],
             "steps": [dict(row) for row in stages], "activity": [dict(row) for row in events[:30]],
             "next": events[29]["id"] if len(events) > 30 else None,
-            "metrics": metrics,
+            "metrics": metrics, "tracking": tracking,
         }
 
     def cancel(self, data):
