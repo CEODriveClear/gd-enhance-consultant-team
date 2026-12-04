@@ -1312,6 +1312,30 @@ class Desk:
         )
         return True
 
+    def instrument_outgoing(self, db, row, outgoing):
+        """Add the tracking pixel and click links to an email that is about to be sent (ref ``m{id}``).
+
+        Personal one-to-one mail is left alone unless TRACK_PERSONAL_EMAILS is on, and a campaign's
+        ``tracking_json`` can switch opens / clicks off for its own mail.  Call inside the write transaction.
+        """
+        if row["channel"] != "email" or not (outgoing.get("html_body") or outgoing.get("body")):
+            return outgoing
+        if row["kind"] not in ("initial", "followup") and not self.s.track_personal_emails:
+            return outgoing
+        overrides = ""
+        if row["campaign_id"]:
+            campaign = db.execute("SELECT tracking_json FROM campaigns WHERE id=?", (row["campaign_id"],)).fetchone()
+            overrides = campaign["tracking_json"] if campaign else ""
+        opens, clicks = (self.tracking.enabled(kind, overrides) for kind in ("opens", "clicks"))
+        if not (opens or clicks):
+            return outgoing
+        ref = f"m{row['id']}"
+        markup, plain = self.tracking.instrument(
+            ref, outgoing.get("html_body") or "", outgoing.get("body") or "",
+            unsubscribe_url=outgoing.get("unsubscribe_url") or "", opens=opens, clicks=clicks, db=db)
+        db.execute("UPDATE messages SET track_ref=? WHERE id=?", (ref, row["id"]))
+        return dict(outgoing, html_body=markup, body=plain)
+
     def dispatch(self):
         row = self.claim("queued", "sending")
         if row is None:
@@ -1368,6 +1392,8 @@ class Desk:
                     stored_html = stored_html.replace("cid:gd-signature-banner", self.mailbox.signature()["banner_url"])
                 db.execute("UPDATE messages SET subject=?,rendered=?,body_html=?,send_attempted=? WHERE id=?",
                            (outgoing["subject"], outgoing["body"], stored_html, now(), row["id"]))
+                # Stored copies stay clean (the CRM preview must not fire the pixel); only the sender gets tracking.
+                outgoing = self.instrument_outgoing(db, row, outgoing)
             provider_id = self.providers.send(outgoing)
         except (ProviderError, Invalid) as exc:
             status = "unknown" if isinstance(exc, ProviderError) and exc.uncertain else "failed"
