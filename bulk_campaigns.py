@@ -769,6 +769,8 @@ class BulkCampaigns:
         fingerprint = field(data, "audience_key", 64)
         count = number(data, "eligible", 1)
         expected_cap = number(data, "daily_cap", 1)
+        tracking = data.get("tracking") if isinstance(data.get("tracking"), dict) else {}
+        tracking = {key: tracking[key] for key in ("opens", "clicks") if isinstance(tracking.get(key), bool)}
         with self.desk.db(True) as db:
             prior = db.execute("SELECT id FROM bulk_runs WHERE request_id=?", (request_id,)).fetchone()
             if prior:
@@ -784,15 +786,15 @@ class BulkCampaigns:
             db.execute("PRAGMA temp_store=FILE")
             run_id = db.execute(
                 """INSERT INTO bulk_runs(request_id,name,audience,messages,variant_b,sender_domain,
-                                         from_email,from_name,reply_to,window_json,starts,created,eligible)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                                         from_email,from_name,reply_to,window_json,starts,created,eligible,tracking_json)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (request_id, name, json.dumps(scope), json.dumps(messages), json.dumps(variant_b),
                  domain["domain"] if domain else self.s.ses_domain,
                  domain["from_email"] if domain else self.s.ses_from,
                  domain["from_name"] if domain else "",
                  domain["reply_to"] if domain else self.s.ses_reply_to,
                  json.dumps(window) if window else "{}",
-                 starts, now(), count),
+                 starts, now(), count, json.dumps(tracking)),
             ).lastrowid
             db.execute(
                 f"""INSERT INTO bulk_members(run_id,contact_id,batch,due,variant)

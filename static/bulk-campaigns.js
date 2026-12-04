@@ -315,15 +315,12 @@
     syncSchedule();
     notice();
     try {
+      const opens = $("#bulk-track-opens")?.checked !== false, clicks = $("#bulk-track-clicks")?.checked !== false;
       const data = await api(base + "/schedule", {
         ...approved.copy, request_id: requestId, confirmed: true, eligible: approved.eligible,
         audience_key: approved.audience_key, daily_cap: approved.daily_cap,
+        tracking: opens && clicks ? {} : {opens, clicks},
       });
-      const opens = $("#bulk-track-opens")?.checked !== false, clicks = $("#bulk-track-clicks")?.checked !== false;
-      if (!opens || !clicks) {
-        try { await api("/api/tracking/campaign", {kind: "bulk", id: data.id, opens, clicks}); }
-        catch (error) { notice("Scheduled, but tracking preferences were not saved: " + error.message, true); }
-      }
       if (dialog.open) await openReport(data.id);
     } catch (error) {
       notice(error.message, true);

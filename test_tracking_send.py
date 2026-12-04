@@ -152,6 +152,14 @@ class SmtpBulkSendTest(BulkBase):
         self.assertEqual(self.messages()[0]["track_ref"], "")
         self.assertEqual(self.rows("SELECT * FROM email_links"), [])
 
+    def test_tracking_choice_saved_with_the_run_before_any_send(self):
+        self.schedule(tracking={"opens": False, "clicks": False, "junk": True})
+        self.assertEqual(json.loads(self.rows("SELECT tracking_json FROM bulk_runs")[0]["tracking_json"]),
+                         {"opens": False, "clicks": False})
+        with patch.object(self.desk.mailbox, "send_email", side_effect=lambda **kw: f"<{next(IDS)}@x>") as send:
+            self.dispatch()
+        self.assertNotIn("/t/", send.call_args.kwargs["html_body"])
+
     def test_global_switch_off(self):
         self.settings.track_opens = self.settings.track_clicks = False
         self.schedule()
