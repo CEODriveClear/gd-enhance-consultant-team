@@ -287,10 +287,18 @@ class Settings:
         self.email_from = get("EMAIL_FROM", self.smtp_user)
         self.email_reply_to = get("EMAIL_REPLY_TO", self.smtp_user)
         self.email_stream = get("EMAIL_BROADCAST_STREAM", "")
-        self.track_opens = get("TRACK_EMAIL_OPENS", "false").lower() in YES
-        self.track_clicks = get("TRACK_EMAIL_CLICKS", "false").lower() in YES
-        # Bulk / Campaign Studio emails embed a 1x1 open-tracking pixel unless turned off.
+        # Self-hosted engagement tracking (tracking.py) is on for every send path unless switched off.
+        # TRACK_BULK_OPENS is the legacy name for the open switch and is only read when
+        # TRACK_EMAIL_OPENS is unset.
         self.track_bulk_opens = get("TRACK_BULK_OPENS", "true").lower() in YES
+        self.track_opens = get("TRACK_EMAIL_OPENS", "true" if self.track_bulk_opens else "false").lower() in YES
+        self.track_clicks = get("TRACK_EMAIL_CLICKS", "true").lower() in YES
+        self.tracking_base_url = (get("TRACKING_BASE_URL", "").strip() or self.base_url).rstrip("/")
+        self.track_personal_emails = get("TRACK_PERSONAL_EMAILS", "false").lower() in YES
+        try:
+            self.tracking_retention_days = max(1, int(get("TRACKING_RETENTION_DAYS", "395") or "395"))
+        except ValueError:
+            self.tracking_retention_days = 395
         self.openai_key = get("OPENAI_API_KEY", "")
         self.openai_model = get("OPENAI_MODEL", "gpt-4.1-mini")
         self.anthropic_key = get("ANTHROPIC_API_KEY", "").strip()
@@ -383,6 +391,8 @@ class Desk:
         from unibox import VoiceManager
         self.mailbox = MailboxManager(self)
         self.voice = VoiceManager(self)
+        from tracking import Tracker
+        self.tracking = Tracker(self)
         if hasattr(self.providers, "attach_mailbox"):
             self.providers.attach_mailbox(self.mailbox)
 
@@ -462,14 +472,16 @@ class Desk:
                               "window_json": "TEXT NOT NULL DEFAULT '{}'",
                               "audience_json": "TEXT NOT NULL DEFAULT '{}'",
                               "variant_b_json": "TEXT NOT NULL DEFAULT '{}'",
-                              "cancelled": "INTEGER NOT NULL DEFAULT 0"},
+                              "cancelled": "INTEGER NOT NULL DEFAULT 0",
+                              "tracking_json": "TEXT NOT NULL DEFAULT '{}'"},
                 "messages": {"step": "INTEGER NOT NULL DEFAULT 0", "variant": "TEXT NOT NULL DEFAULT 'A'",
                              "delivery": "TEXT NOT NULL DEFAULT ''", "delivery_detail": "TEXT NOT NULL DEFAULT ''",
                              "send_attempted": "INTEGER", "clicked": "INTEGER",
                              "unsubscribe": "INTEGER NOT NULL DEFAULT 0", "niche_slug": "TEXT NOT NULL DEFAULT ''",
                              "email_message_id": "TEXT NOT NULL DEFAULT ''",
                              "body_html": "TEXT NOT NULL DEFAULT ''",
-                             "bulk_run_id": "INTEGER"},
+                             "bulk_run_id": "INTEGER",
+                             "track_ref": "TEXT NOT NULL DEFAULT ''"},
                 "prospects": {"deal_value_cents": "INTEGER NOT NULL DEFAULT 0",
                               "deal_probability": "INTEGER NOT NULL DEFAULT 0",
                               "expected_close": "TEXT NOT NULL DEFAULT ''"},
@@ -478,7 +490,8 @@ class Desk:
                               "from_email": "TEXT NOT NULL DEFAULT ''",
                               "from_name": "TEXT NOT NULL DEFAULT ''",
                               "reply_to": "TEXT NOT NULL DEFAULT ''",
-                              "window_json": "TEXT NOT NULL DEFAULT '{}'"},
+                              "window_json": "TEXT NOT NULL DEFAULT '{}'",
+                              "tracking_json": "TEXT NOT NULL DEFAULT '{}'"},
                 "bulk_members": {"variant": "TEXT NOT NULL DEFAULT 'A'"},
                 "bulk_attempts": {"variant": "TEXT NOT NULL DEFAULT 'A'"},
                 "imports": {"consent_confirmed": "INTEGER NOT NULL DEFAULT 1"},
@@ -544,6 +557,7 @@ class Desk:
                 db.execute(f"CREATE INDEX IF NOT EXISTS prospect_profiles_{column} ON prospect_profiles({column},prospect_id)")
             db.execute("CREATE INDEX IF NOT EXISTS message_review_contact ON messages(contact_id) WHERE status='review'")
             db.execute("CREATE INDEX IF NOT EXISTS message_bulk_run ON messages(bulk_run_id, contact_id, id)")
+            db.execute("CREATE INDEX IF NOT EXISTS message_track_ref ON messages(track_ref) WHERE track_ref != ''")
             db.execute("CREATE INDEX IF NOT EXISTS prospects_deals ON prospects(stage, deal_value_cents, deal_probability) WHERE deal_value_cents > 0")
             db.execute("CREATE INDEX IF NOT EXISTS contacts_lead_status ON contacts(lead_status) WHERE lead_status != 'lead' AND suppressed = 0")
             db.execute("CREATE INDEX IF NOT EXISTS messages_inbound_kind ON messages(kind, status, contact_id, id) WHERE kind = 'inbound'")

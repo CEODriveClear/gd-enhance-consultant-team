@@ -971,3 +971,34 @@ CREATE TABLE IF NOT EXISTS studio_intake_requests (
     created INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS studio_intake_brand ON studio_intake_requests(brand_id, status, created DESC);
+
+-- Email engagement tracking (docs/email-tracking/BUILD_PLAN.md §2.2)
+CREATE TABLE IF NOT EXISTS tracking_state (id INTEGER PRIMARY KEY CHECK(id=1), key TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS email_links (
+    ref TEXT NOT NULL,
+    idx INTEGER NOT NULL,
+    url TEXT NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (ref, idx)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS email_events (
+    id INTEGER PRIMARY KEY,
+    ref TEXT NOT NULL,
+    message_id INTEGER,
+    contact_id INTEGER,
+    campaign_id INTEGER,
+    bulk_run_id INTEGER,
+    step INTEGER NOT NULL DEFAULT 0,
+    variant TEXT NOT NULL DEFAULT 'A',
+    kind TEXT NOT NULL CHECK (kind IN ('open','click')),
+    link_idx INTEGER,
+    at INTEGER NOT NULL,
+    agent TEXT NOT NULL DEFAULT 'human' CHECK (agent IN ('human','proxy','bot')),
+    agent_reason TEXT NOT NULL DEFAULT '',
+    ua_class TEXT NOT NULL DEFAULT '',
+    ip_hash TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS email_event_ref ON email_events(ref, kind, at);
+CREATE INDEX IF NOT EXISTS email_event_campaign ON email_events(campaign_id, kind, agent) WHERE campaign_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS email_event_bulk ON email_events(bulk_run_id, kind, agent) WHERE bulk_run_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS email_event_contact ON email_events(contact_id, at DESC);
