@@ -50,10 +50,17 @@ ALLOWED_IMAGE_MIMES = {
 }
 
 
+# How long a mailbox stays out of rotation after the server refuses it. A wrong password does not fix
+# itself (and retrying it can lock the account), so it waits until the mailbox is saved again.
+BENCH_UNTIL_FIXED = 100 * 365 * 86400
+BENCH_REFUSED = 3600
+
+
 class MailboxError(Exception):
-    def __init__(self, message, outcome="failed"):
+    def __init__(self, message, outcome="failed", bench_seconds=0):
         super().__init__(message)
         self.outcome = outcome
+        self.bench_seconds = bench_seconds
 
 
 def _smtp_reply(exc):
@@ -78,7 +85,8 @@ def _smtp_error(exc, sender_email):
     if isinstance(exc, MailboxError):
         return exc
     if isinstance(exc, smtplib.SMTPAuthenticationError):
-        return MailboxError(f"Email login failed for {sender_email} — check its password in Inbox.", "pause")
+        return MailboxError(f"Email login failed for {sender_email} — check its password in Inbox.", "pause",
+                            BENCH_UNTIL_FIXED)
     if isinstance(exc, smtplib.SMTPRecipientsRefused):
         return MailboxError(f"Recipient email address was rejected by the mail server ({_smtp_reply(exc)}).", "failed")
     if isinstance(exc, smtplib.SMTPResponseException):
@@ -86,7 +94,7 @@ def _smtp_error(exc, sender_email):
         if 400 <= code < 500:
             return MailboxError(f"Mail server is temporarily busy ({_smtp_reply(exc)}). Will retry.", "retry")
         return MailboxError(f"Mail server refused to send from {sender_email} ({_smtp_reply(exc)}). "
-                            "Campaign paused: fix the mailbox, then resume.", "pause")
+                            "Campaign paused: fix the mailbox, then resume.", "pause", BENCH_REFUSED)
     if isinstance(exc, (OSError, smtplib.SMTPException)):
         return MailboxError("Could not reach the mail server. Will retry.", "retry")
     return MailboxError(f"Email could not be built or sent ({type(exc).__name__}). Campaign paused.", "pause")
@@ -816,7 +824,7 @@ class MailboxManager:
                      from_name=excluded.from_name, smtp_host=excluded.smtp_host, smtp_port=excluded.smtp_port,
                      imap_host=excluded.imap_host, imap_port=excluded.imap_port, username=excluded.username,
                      password=excluded.password, daily_cap=excluded.daily_cap, dns_json=excluded.dns_json,
-                     enabled=1, is_primary=1, updated=excluded.updated""",
+                     enabled=1, is_primary=1, updated=excluded.updated, health_error='', benched_until=0""",
                 (email_addr, from_name, smtp_host, smtp_port, imap_host, imap_port,
                  email_addr, encrypted_pw, daily_cap, json.dumps(dns_info), stamp),
             )
@@ -848,7 +856,8 @@ class MailboxManager:
                 rows = db.execute(
                     """SELECT id, email, from_name, smtp_host, smtp_port, imap_host, imap_port,
                               daily_cap, warmup_enabled, warmup_start_date, warmup_increment,
-                              sent_today, sent_day, dns_json, enabled, is_primary, last_used, updated
+                              sent_today, sent_day, dns_json, enabled, is_primary, last_used, updated,
+                              health_error, benched_until
                        FROM mailboxes ORDER BY is_primary DESC, id ASC"""
                 ).fetchall()
         except Exception:
@@ -861,6 +870,9 @@ class MailboxManager:
             d["warmup_enabled"] = bool(d["warmup_enabled"])
             d["sent_today"] = int(d["sent_today"] or 0) if d["sent_day"] == today_s else 0
             d["effective_cap"] = effective_daily_cap(d, today_s)
+            d["healthy"] = int(d["benched_until"] or 0) <= int(time.time())
+            if d["healthy"]:
+                d["health_error"] = ""
             d["provider"] = _provider_label(d["smtp_host"])
             try:
                 d["dns"] = json.loads(d.pop("dns_json") or "{}")
@@ -927,7 +939,7 @@ class MailboxManager:
                      warmup_enabled=excluded.warmup_enabled, warmup_start_date=excluded.warmup_start_date,
                      warmup_increment=excluded.warmup_increment, dns_json=excluded.dns_json,
                      enabled=1, is_primary=CASE WHEN excluded.is_primary=1 THEN 1 ELSE mailboxes.is_primary END,
-                     updated=excluded.updated""",
+                     updated=excluded.updated, health_error='', benched_until=0""",
                 (email_addr, from_name, smtp_host, smtp_port, imap_host, imap_port,
                  email_addr, encrypted_pw, daily_cap, warmup_enabled, warmup_start,
                  warmup_inc, json.dumps(dns_info), is_primary, stamp),
@@ -985,7 +997,12 @@ class MailboxManager:
             ).fetchall()
             if not rows:
                 return self._load_creds()
-            candidates = [dict(r) for r in rows]
+            stamp = int(time.time())
+            candidates = [dict(r) for r in rows if int(r["benched_until"] or 0) <= stamp]
+            if not candidates:
+                problems = "; ".join(f"{r['email']}: {r['health_error'] or 'failing'}" for r in rows)
+                raise MailboxError(f"Every sending mailbox is out of rotation ({problems[:400]}). "
+                                   "Fix them in Inbox, then resume the campaign.", "pause")
             chosen = None
             if preferred_email:
                 pref_low = preferred_email.strip().lower()
@@ -1091,7 +1108,14 @@ class MailboxManager:
         except Exception as exc:
             # The server did not take the message, so it must not use up this mailbox's daily cap.
             self._refund_send(creds)
-            raise _smtp_error(exc, creds.get("email", "")) from exc
+            error = _smtp_error(exc, creds.get("email", ""))
+            if error.bench_seconds and creds.get("mailbox_id"):
+                self._bench(creds["mailbox_id"], str(error), error.bench_seconds)
+                if self._healthy_count() > 0:
+                    # Other mailboxes still work: requeue this prospect for one of them instead of pausing.
+                    error = MailboxError(f"{error} {creds['email']} was taken out of rotation; "
+                                         "sending continues from the other mailboxes.", "defer")
+            raise error from exc
 
     def _deliver(self, creds, to_addr, subject, text_body, html_body, from_email, from_name,
                  reply_to, in_reply_to, extra_headers, rotate, ics_content):
@@ -1146,6 +1170,16 @@ class MailboxManager:
         with self._open_smtp(creds, timeout=20) as conn:
             conn.send_message(msg, from_addr=sender_email, to_addrs=[to_addr])
         return msg_id.strip("<>")[:80]
+
+    def _bench(self, mailbox_id, error, seconds):
+        with self.desk.db(True) as db:
+            db.execute("UPDATE mailboxes SET health_error=?, benched_until=? WHERE id=?",
+                       (_clean_line(error, 500), int(time.time()) + seconds, mailbox_id))
+
+    def _healthy_count(self):
+        with self.desk.db() as db:
+            return db.execute("SELECT COUNT(*) FROM mailboxes WHERE enabled=1 AND password!='' AND benched_until<=?",
+                              (int(time.time()),)).fetchone()[0]
 
     def _refund_send(self, creds):
         mailbox_id = creds.get("mailbox_id")
@@ -1325,7 +1359,16 @@ class SmtpBulk:
                 "sender": info["email"], "cap": 0, "rate": 0, "available": 0,
                 "detail": f"Connect your {info['provider']} mailbox in Inbox to start sending.",
             }
-        pool = [m for m in self.mailbox.list_mailboxes() if m["enabled"]]
+        enabled = [m for m in self.mailbox.list_mailboxes() if m["enabled"]]
+        pool = [m for m in enabled if m["healthy"]]
+        benched = [m for m in enabled if not m["healthy"]]
+        if enabled and not pool:
+            problems = "; ".join(f"{m['email']}: {m['health_error']}" for m in benched)
+            return {
+                "ready": False, "demo": False, "provider": "smtp",
+                "sender": info["email"], "cap": 0, "rate": 0, "available": 0,
+                "detail": f"Every sending mailbox is out of rotation ({problems[:400]}). Fix them in Inbox.",
+            }
         pool_count = len(pool)
         cap = sum(m["effective_cap"] for m in pool) if pool else self.mailbox.total_daily_cap()
         available = sum(max(0, m["effective_cap"] - m["sent_today"]) for m in pool) if pool else cap
@@ -1334,7 +1377,8 @@ class SmtpBulk:
             "ready": True, "demo": False, "provider": "smtp",
             "sender": info["email"], "cap": cap, "rate": 0.5,
             "available": available,
-            "detail": f"Ready to send via {info['provider']}{pool_note}. Daily cap: {cap}/day.",
+            "detail": f"Ready to send via {info['provider']}{pool_note}. Daily cap: {cap}/day." + (
+                f" Out of rotation: {', '.join(m['email'] for m in benched)}." if benched else ""),
         }
 
     def dns_records_for(self, domain, mail_from="", dkim_tokens=None):

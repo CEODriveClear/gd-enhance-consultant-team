@@ -60,18 +60,70 @@ class SmtpFailureTest(unittest.TestCase):
                 "SELECT email,sent_today FROM mailboxes WHERE sent_day=? AND sent_today>0",
                 (date.today().isoformat(),))}
 
-    def test_server_refusing_a_mailbox_pauses_the_run_and_keeps_prospects_queued(self):
-        self.send_all(smtplib.SMTPDataError(554, b"5.7.1 Message rejected: sending limit exceeded"))
+    def drop_good_mailbox(self):
+        with self.desk.db(True) as db:
+            db.execute("DELETE FROM mailboxes WHERE email='good@example.test'")
+
+    def test_refused_mailbox_leaves_rotation_and_the_others_finish_the_run(self):
+        self.send_all(smtplib.SMTPDataError(554, b"5.7.1 Message rejected: sending limit exceeded"), tries=20)
         run = self.bulk.report(self.run)
-        self.assertEqual(run["status"], "paused")
-        self.assertEqual(run["issues"], 0)
-        paused = self.rows("SELECT status,detail FROM bulk_attempts WHERE run_id=? AND status!='accepted'")
-        self.assertEqual([p["status"] for p in paused], ["pause"])
-        self.assertIn("SMTP 554: 5.7.1 Message rejected: sending limit exceeded", paused[0]["detail"])
-        self.assertIn("bad@example.test", paused[0]["detail"])
-        queued = self.rows("SELECT COUNT(*) AS n FROM bulk_members WHERE run_id=? AND state='queued'")[0]["n"]
-        self.assertEqual(queued + run["accepted"], 6)
-        self.assertNotIn("bad@example.test", self.sent_today())  # The refused send did not use up its cap.
+        self.assertEqual((run["status"], run["accepted"], run["issues"]), ("complete", 6, 0))
+        deferred = self.rows("SELECT detail FROM bulk_attempts WHERE run_id=? AND status='defer'")
+        self.assertEqual(len(deferred), 1)  # Tried once, then benched.
+        self.assertIn("SMTP 554: 5.7.1 Message rejected: sending limit exceeded", deferred[0]["detail"])
+        self.assertIn("taken out of rotation", deferred[0]["detail"])
+        self.assertEqual(self.sent_today(), {"good@example.test": 6})
+        bad, = [m for m in self.desk.mailbox.list_mailboxes() if m["email"] == "bad@example.test"]
+        self.assertFalse(bad["healthy"])
+        self.assertIn("SMTP 554", bad["health_error"])
+        self.assertIn("Out of rotation: bad@example.test", self.bulk.status()["detail"])
+        # Saving the mailbox again (after fixing it) puts it back in rotation.
+        self.settings.live = False  # Skip the real connection test while saving.
+        self.desk.mailbox.save_mailbox({"email": "bad@example.test", "daily_cap": 50, "password": "new"},
+                                       address_for, field, number, Invalid)
+        self.settings.live = True
+        self.assertTrue(all(m["healthy"] for m in self.desk.mailbox.list_mailboxes()))
+
+    def test_when_every_mailbox_is_refused_the_run_pauses_with_the_reason(self):
+        self.drop_good_mailbox()
+        self.send_all(smtplib.SMTPDataError(554, b"5.7.1 Account suspended"), tries=10)
+        run = self.bulk.report(self.run)
+        self.assertEqual((run["status"], run["accepted"], run["issues"]), ("paused", 0, 0))
+        self.assertIn("SMTP 554: 5.7.1 Account suspended", run["paused_reason"])
+        self.assertEqual(self.rows("SELECT COUNT(*) AS n FROM bulk_members WHERE run_id=? AND state='queued'")[0]["n"], 6)
+        self.assertEqual(self.sent_today(), {})
+        self.assertFalse(self.bulk.status()["ready"])
+
+    def test_failure_streak_trips_the_breaker_and_requeue_sends_them_again(self):
+        self.drop_good_mailbox()
+        relay_denied = smtplib.SMTPRecipientsRefused({"x@example.test": (554, b"5.7.1 Relay access denied")})
+        self.send_all(relay_denied, tries=20)
+        run = self.bulk.report(self.run)
+        self.assertEqual((run["status"], run["issues"], run["requeueable"]), ("paused", 5, 5))
+        self.assertIn("the last 5 sends failed", run["paused_reason"])
+        self.assertIn("Relay access denied", run["paused_reason"])
+        self.assertEqual(run["metrics"]["failed"], 5)
+
+        result = self.bulk.requeue({"id": self.run})
+        self.assertEqual((result["requeued"], result["status"]), (5, "scheduled"))
+        run = self.bulk.report(self.run)
+        self.assertEqual((run["finished"], run["issues"], run["requeueable"], run["paused_reason"]), (0, 0, 0, ""))
+        self.assertEqual(run["metrics"]["failed"], 0)
+
+        self.send_all(None, tries=20)
+        run = self.bulk.report(self.run)
+        self.assertEqual((run["status"], run["accepted"], run["finished"], run["issues"]), ("complete", 6, 6, 0))
+        self.assertEqual(self.bulk.requeue({"id": self.run})["requeued"], 0)
+
+    def test_breaker_only_counts_sends_since_resume(self):
+        self.drop_good_mailbox()
+        relay_denied = smtplib.SMTPRecipientsRefused({"x@example.test": (554, b"5.7.1 Relay access denied")})
+        self.send_all(relay_denied, tries=20)
+        self.bulk.control({"id": self.run, "action": "resume"})
+        self.assertEqual(self.bulk.report(self.run)["paused_reason"], "")
+        self.send_all(relay_denied, tries=3)
+        run = self.bulk.report(self.run)
+        self.assertEqual((run["status"], run["issues"]), ("complete", 6))  # One more failure did not re-trip it.
 
     def test_refused_recipient_fails_only_that_prospect_and_the_run_keeps_going(self):
         refused = smtplib.SMTPRecipientsRefused({"x@example.test": (550, b"5.1.1 No such user")})

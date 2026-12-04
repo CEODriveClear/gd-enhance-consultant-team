@@ -989,8 +989,9 @@
         <a class="campaign-back" href="#campaigns">← All campaigns</a>
         <header class="page-head map-page-head">
           <div><div id="bulk-report-meta" class="campaign-heading-meta"></div><h1 id="bulk-report-name">Loading campaign…</h1><p id="bulk-report-sub"></p></div>
-          <div class="actions"><span id="bulk-report-updated" class="campaign-hint"></span><button id="bulk-report-refresh" class="secondary" type="button">Refresh</button><button id="bulk-report-cancel" class="secondary danger-text" type="button" hidden>Cancel campaign</button><button id="bulk-report-pause" class="primary" type="button" hidden>Pause</button></div>
+          <div class="actions"><span id="bulk-report-updated" class="campaign-hint"></span><button id="bulk-report-refresh" class="secondary" type="button">Refresh</button><button id="bulk-report-requeue" class="secondary" type="button" hidden>Retry failed</button><button id="bulk-report-cancel" class="secondary danger-text" type="button" hidden>Cancel campaign</button><button id="bulk-report-pause" class="primary" type="button" hidden>Pause</button></div>
         </header>
+        <p id="bulk-report-alert" class="notice error" role="alert" hidden></p>
         <div class="campaign-progress-wrap" aria-label="Send progress"><div class="campaign-progress-label"><span>Send progress</span><strong id="bulk-report-progress-text"></strong></div><div class="campaign-progress"><span id="bulk-report-progress"></span></div></div>
         <div id="bulk-report-rates" class="campaign-rates" aria-label="Campaign rates"></div>
         <div id="bulk-report-metrics" class="campaign-metrics" aria-label="Campaign counts"></div>

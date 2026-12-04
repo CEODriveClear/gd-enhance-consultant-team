@@ -548,7 +548,7 @@
   const BULK_STATUS = {
     accepted: "Sent", delivered: "Delivered", bounced: "Bounced", complained: "Spam complaint",
     rejected: "Rejected", failed: "Failed", unknown: "Unconfirmed", sending: "Sending", skipped: "Skipped",
-    retry: "Retrying", pause: "Provider paused", defer: "Deferred",
+    retry: "Retrying", pause: "Provider paused", defer: "Deferred", requeued: "Requeued",
   };
 
   function stopBulkPoll() {
@@ -607,6 +607,12 @@
     $("#bulk-report-pause").hidden = !live;
     $("#bulk-report-pause").textContent = data.status === "paused" ? "Resume" : "Pause";
     $("#bulk-report-cancel").hidden = !live;
+    const retry = $("#bulk-report-requeue");
+    retry.hidden = !(data.requeueable > 0) || data.status === "cancelled";
+    retry.textContent = "Retry " + formatCount(data.requeueable || 0) + " failed";
+    const alert = $("#bulk-report-alert");
+    alert.hidden = !(data.status === "paused" && data.paused_reason);
+    alert.textContent = data.paused_reason || "";
     rateCards("#bulk-report-rates", m, {skip: REPORT_SKIP});
     metricCards("#bulk-report-metrics", [
       ["Audience", m.audience, "send"], ["Sent", m.sent, "mail"], ["Delivered", m.delivered, "calendar-check"],
@@ -753,6 +759,12 @@
   $("#bulk-report-pause").addEventListener("click", event => run(event.currentTarget, async () => {
     if (!bulkReport) return;
     await api("/api/campaigns/bulk/control", {id: bulkReport.id, action: bulkReport.status === "paused" ? "resume" : "pause"});
+    await loadBulkReport(loadController.signal);
+  }));
+  $("#bulk-report-requeue").addEventListener("click", event => run(event.currentTarget, async () => {
+    if (!bulkReport || !window.confirm("Send again to the " + formatCount(bulkReport.requeueable) + " prospects whose email " +
+      "failed? Make sure the sending mailbox is fixed first. Sends marked \"Unconfirmed\" may already have arrived.")) return;
+    await api("/api/campaigns/bulk/requeue", {id: bulkReport.id});
     await loadBulkReport(loadController.signal);
   }));
   $("#bulk-report-cancel").addEventListener("click", event => run(event.currentTarget, async () => {

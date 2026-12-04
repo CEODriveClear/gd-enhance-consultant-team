@@ -933,7 +933,7 @@ class Handler(BaseHTTPRequestHandler):
                 finally:
                     self.server.campaign_ai_limit.release()
             elif action in {
-                "preview", "schedule", "control", "audience",
+                "preview", "schedule", "control", "requeue", "audience",
                 "domains/save", "domains/verify", "domains/delete",
                 "attachments/google-doc", "attachments/upload",
                 "attachments/toggle", "attachments/refresh", "attachments/delete",
@@ -942,6 +942,7 @@ class Handler(BaseHTTPRequestHandler):
                     "preview": bulk.preview,
                     "schedule": bulk.schedule,
                     "control": bulk.control,
+                    "requeue": bulk.requeue,
                     "audience": bulk.audience_preview,
                     "domains/save": bulk.save_domain,
                     "domains/verify": bulk.verify_domain,

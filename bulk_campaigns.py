@@ -23,6 +23,11 @@ from ses_bulk import SendError, SesBulk
 
 BATCH_SIZE = 1000
 LEASE_SECONDS = 120
+# Circuit breaker: a healthy list rarely fails. A streak like this means the sender is broken, so the
+# campaign pauses before it can mark the rest of the audience failed.
+BREAKER_STREAK = 5
+BREAKER_WINDOW, BREAKER_FAILURES = 20, 10
+FAILED_ATTEMPTS = ("failed", "unknown")
 EMAIL_ELIGIBLE = "c.channel='email' AND c.suppressed=0"
 PERSONALIZATION = {
     "first_name", "full_name", "company", "business",
@@ -820,7 +825,7 @@ class BulkCampaigns:
         with self.desk.db() as db:
             rows = db.execute(
                 """SELECT r.id,r.name,r.status,r.eligible,r.finished,r.accepted,r.delivered,r.issues,r.skipped,r.starts,
-                          r.sender_domain,r.from_email,r.variant_b,
+                          r.sender_domain,r.from_email,r.variant_b,r.paused_reason,
                           (SELECT COUNT(DISTINCT m.contact_id) FROM messages m
                            JOIN bulk_members bm ON bm.run_id=r.id AND bm.contact_id=m.contact_id
                            WHERE m.kind='inbound' AND m.status!='ignored' AND m.unsubscribe=0
@@ -1668,6 +1673,7 @@ class BulkCampaigns:
                     })
             metrics = campaign_metrics.bulk_metrics(db, [run_id]).get(run_id) or campaign_metrics.finalize(
                 {"audience": run["eligible"]})
+            run["requeueable"] = len(self.requeueable(db, run_id))
             run["next_send"] = db.execute(
                 "SELECT MIN(due) FROM bulk_members WHERE run_id=? AND state='queued'", (run_id,)).fetchone()[0]
             steps = db.execute(
@@ -1709,10 +1715,51 @@ class BulkCampaigns:
             if row is None:
                 raise Invalid("This bulk campaign could not be found.")
             if row["status"] == previous or (action == "cancel" and row["status"] == "paused"):
-                db.execute("UPDATE bulk_runs SET status=? WHERE id=?", (status, run_id))
+                db.execute("""UPDATE bulk_runs SET status=?,paused_reason='',
+                                     resumed_after=(SELECT COALESCE(MAX(id),0) FROM bulk_attempts) WHERE id=?""",
+                           (status, run_id))
             else:
                 status = row["status"]
         return {"id": run_id, "status": status}
+
+    @staticmethod
+    def requeueable(db, run_id):
+        """Prospects whose latest send in this run failed (or was never confirmed) and can be sent again."""
+        return db.execute(
+            f"""SELECT m.contact_id,m.step,a.id AS attempt FROM bulk_members m
+                JOIN bulk_attempts a ON a.id=(SELECT MAX(id) FROM bulk_attempts
+                                               WHERE run_id=m.run_id AND contact_id=m.contact_id)
+                JOIN contacts c ON c.id=m.contact_id
+                WHERE m.run_id=? AND m.state='done' AND a.status IN {FAILED_ATTEMPTS} AND {EMAIL_ELIGIBLE}""",
+            (run_id,),
+        ).fetchall()
+
+    def requeue(self, data):
+        """Queue every failed send in a run again and restart the run."""
+        run_id = number(data, "id")
+        stamp = now()
+        with self.desk.db(True) as db:
+            run = db.execute("SELECT status,messages FROM bulk_runs WHERE id=?", (run_id,)).fetchone()
+            if run is None:
+                raise Invalid("This bulk campaign could not be found.")
+            if run["status"] == "cancelled":
+                raise Invalid("This campaign was cancelled. Launch a new one to reach these prospects.")
+            rows = self.requeueable(db, run_id)
+            steps = len(json.loads(run["messages"]))
+            for row in rows:
+                db.execute("UPDATE bulk_attempts SET status='requeued' WHERE id=?", (row["attempt"],))
+                db.execute("""UPDATE bulk_members SET state='queued',due=?,tries=0
+                              WHERE run_id=? AND contact_id=?""", (stamp, run_id, row["contact_id"]))
+                # Undo what advance() counted when this prospect failed: finished, the issue, skipped follow-ups.
+                db.execute("""UPDATE bulk_runs SET finished=MAX(0,finished-1),issues=MAX(0,issues-1),
+                                     skipped=MAX(0,skipped-?) WHERE id=?""",
+                           (max(0, steps - row["step"] - 1), run_id))
+            if rows:
+                db.execute("""UPDATE bulk_runs SET status='scheduled',paused_reason='',
+                                     resumed_after=(SELECT COALESCE(MAX(id),0) FROM bulk_attempts)
+                              WHERE id=? AND status IN ('scheduled','paused','complete')""", (run_id,))
+            status = db.execute("SELECT status FROM bulk_runs WHERE id=?", (run_id,)).fetchone()["status"]
+        return {"id": run_id, "requeued": len(rows), "status": status}
 
     def token(self, contact_id):
         signature = hmac.digest(self.key, f"unsubscribe:{contact_id}".encode(), "sha256").hex()
@@ -1833,6 +1880,30 @@ class BulkCampaigns:
                       WHERE id=?""", (not followup, outcome == "accepted", outcome in {"failed", "unknown"}, skipped, row["run_id"]))
         db.execute("UPDATE bulk_runs SET status='complete' WHERE id=? AND finished=eligible AND status IN ('scheduled','paused')",
                    (row["run_id"],))
+        if outcome in FAILED_ATTEMPTS:
+            self.check_breaker(db, row["run_id"])
+
+    @staticmethod
+    def pause_run(db, run_id, reason):
+        db.execute("UPDATE bulk_runs SET status='paused',paused_reason=? WHERE id=? AND status='scheduled'",
+                   (reason[:600], run_id))
+
+    def check_breaker(self, db, run_id):
+        """Pause a run whose recent sends keep failing, counting only sends since it was last resumed."""
+        recent = db.execute(
+            """SELECT a.status,a.detail FROM bulk_attempts a JOIN bulk_runs r ON r.id=a.run_id
+               WHERE a.run_id=? AND a.id>r.resumed_after AND a.status IN ('accepted','failed','unknown')
+               ORDER BY a.id DESC LIMIT ?""", (run_id, BREAKER_WINDOW),
+        ).fetchall()
+        failures = [r for r in recent if r["status"] in FAILED_ATTEMPTS]
+        streak = len(recent) >= BREAKER_STREAK and all(r["status"] in FAILED_ATTEMPTS for r in recent[:BREAKER_STREAK])
+        if not streak and len(failures) < BREAKER_FAILURES:
+            return
+        summary = (f"the last {BREAKER_STREAK} sends failed" if streak
+                   else f"{len(failures)} of the last {len(recent)} sends failed")
+        latest = (failures[0]["detail"] or "no reason given").rstrip(". ")
+        self.pause_run(db, run_id, f"Paused automatically: {summary}. Latest error: {latest}. Fix the sender, "
+                                   "then click Retry failed to queue those prospects again.")
 
     def finish(self, db, attempt_id, outcome, detail, provider_id=None):
         row = db.execute(
@@ -1860,7 +1931,7 @@ class BulkCampaigns:
             if outcome == "retry":
                 db.execute("UPDATE bulk_state SET next_send_ms=MAX(next_send_ms,?) WHERE id=1", ((stamp + delay) * 1000,))
             if outcome == "pause":
-                db.execute("UPDATE bulk_runs SET status='paused' WHERE id=? AND status='scheduled'", (row["run_id"],))
+                self.pause_run(db, row["run_id"], detail or "Paused by the email provider.")
             return
         self.advance(db, row, stamp, outcome)
 

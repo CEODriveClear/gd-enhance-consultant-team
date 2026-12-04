@@ -153,7 +153,15 @@
         }));
         acts.append(checkBtn, delBtn);
         const capText = `${mb.sent_today}/${mb.effective_cap}` + (mb.warmup_enabled ? ` (warmup → ${mb.daily_cap})` : "");
-        for (const val of [mb.email + (mb.is_primary ? " ★" : ""), mb.provider, capText, dnsWrap, acts]) {
+        const nameCell = node("div");
+        nameCell.append(node("span", mb.email + (mb.is_primary ? " ★" : "")));
+        if (mb.healthy === false) {
+          const warn = node("small", "Out of rotation: " + (mb.health_error || "sending failed") +
+            " Save this mailbox again after fixing it.", "danger-text");
+          warn.style.display = "block";
+          nameCell.append(warn);
+        }
+        for (const val of [nameCell, mb.provider, capText, dnsWrap, acts]) {
           const td = node("td");
           if (val instanceof Node) td.append(val);
           else td.textContent = val;
