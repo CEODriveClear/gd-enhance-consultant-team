@@ -1,5 +1,6 @@
 """Durable bulk campaign audiences, A/B testing, sending domains, and SES feedback."""
 
+import bounces
 import base64
 import hashlib
 import hmac
@@ -881,7 +882,7 @@ class BulkCampaigns:
             "lists": lists,
             "segments": saved_segments,
             "facets": {**facets, "region": regions},
-            "stages": [{"value": stage, "label": stage.title()} for stage in prospects.STAGES],
+            "stages": [{"value": stage, "label": label} for stage, label in prospects.MANUAL_STAGES.items()],
             "domains": domains,
             "attachments": attachments,
             "signature": self.desk.mailbox.signature(),
@@ -1958,6 +1959,8 @@ class BulkCampaigns:
             provider_id, outcome, detail = None, exc.outcome, str(exc)
         with self.desk.db(True) as db:
             self.finish(db, attempt, outcome, detail, provider_id)
+            if outcome == "failed" and bounces.is_bad_recipient(detail):
+                self.desk.mark_bad_email(db, row["address"], detail)
             if outcome == "accepted":
                 if stored_html and "cid:gd-signature-banner" in stored_html:
                     stored_html = stored_html.replace("cid:gd-signature-banner", self.desk.mailbox.signature()["banner_url"])
@@ -2021,6 +2024,8 @@ class BulkCampaigns:
                 return
             if new in {"bounced", "complained"}:
                 self.desk.suppress(db, "email", address, "SES hard bounce" if new == "bounced" else "SES spam complaint")
+            if new == "bounced":
+                self.desk.mark_bad_email(db, address, "Hard bounce", contact_id=attempt["contact_id"])
             db.execute("UPDATE bulk_attempts SET delivery=? WHERE id=?", (new, attempt["id"]))
             db.execute("UPDATE bulk_runs SET delivered=delivered+?,issues=issues+? WHERE id=?",
                        ((new == "delivered") - (old == "delivered"), (new in issue_types) - (old in issue_types), attempt["run_id"]))

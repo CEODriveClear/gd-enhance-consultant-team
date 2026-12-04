@@ -35,7 +35,7 @@
 .prospect-stage-heading dl { gap: 2px 14px; margin: 0; }
 .prospect-stage-heading dd { margin: 0; color: #efe7ff; font-size: .77rem; font-weight: 660; font-variant-numeric: tabular-nums; }
 .prospect-stage-strip .atlas-legend {
-  grid-template-columns: repeat(7, minmax(98px, 1fr)); gap: 5px;
+  grid-template-columns: repeat(8, minmax(98px, 1fr)); gap: 5px;
   overflow-x: auto; scrollbar-width: thin; scrollbar-color: rgba(196, 168, 255, 0.3) transparent;
 }
 .prospect-stage-strip .atlas-legend-item {

@@ -184,6 +184,7 @@ def flush(db):
         SELECT EXISTS(SELECT 1 FROM prospect_events WHERE kind='call'),
                EXISTS(SELECT 1 FROM messages WHERE status='accepted' OR kind='inbound')
                OR EXISTS(SELECT 1 FROM slots WHERE booked IS NOT NULL)
+               OR EXISTS(SELECT 1 FROM contacts WHERE bad_email=1)
     """).fetchone()
     stage_sql = prospects.STAGE_SQL if calls or activity else "COALESCE(p.stage,'new')"
     called_sql = prospects.CALLED_SQL if calls else "0"

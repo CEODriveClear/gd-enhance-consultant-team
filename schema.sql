@@ -12,6 +12,8 @@ CREATE TABLE IF NOT EXISTS contacts (
     lead_status_source TEXT NOT NULL DEFAULT '',
     lead_status_reason TEXT NOT NULL DEFAULT '',
     phone TEXT NOT NULL DEFAULT '',
+    bad_email INTEGER NOT NULL DEFAULT 0,
+    bad_email_reason TEXT NOT NULL DEFAULT '',
     UNIQUE(channel,address)
 );
 CREATE TABLE IF NOT EXISTS campaigns (

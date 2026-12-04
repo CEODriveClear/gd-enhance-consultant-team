@@ -8,6 +8,7 @@ const atlasStages = [
   {id:"booked", label:"Booked", x:225, y:-173, color:"#ffcd89", shape:"⬢"},
   {id:"won", label:"Won", x:428, y:155, color:"#77e8b5", shape:"✦"},
   {id:"lost", label:"Closed", x:563, y:-102, color:"#a9acc7", shape:"✚"},
+  {id:"bad_email", label:"Bad email", x:645, y:178, color:"#ff8f8f", shape:"✕"},
 ];
 
 const closeZoom = 2.2;

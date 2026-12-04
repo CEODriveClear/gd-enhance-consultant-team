@@ -246,7 +246,7 @@ class FeatureTests(unittest.TestCase):
             self.assertEqual(len(rows),12_000)
             self.assertEqual(len({row[0] for row in rows}),12_000)
             self.assertEqual(Counter(row[1] for row in rows),expected)
-            self.assertEqual({row["id"]:row["total"] for row in snapshot(desk)["stages"]},expected)
+            self.assertEqual({row["id"]:row["total"] for row in snapshot(desk)["stages"]},{**expected, "bad_email": 0})
             self.assertEqual(desk.prospect_graph({"q":"sample12000@example.test"})["ids"],[12_000])
             self.assertEqual(sum(1 for row in rows if 2 in row[7]),snapshot(desk,list_id=2)["matched"])
             record = desk.prospect(12_000)
@@ -262,7 +262,7 @@ class FeatureTests(unittest.TestCase):
             expected[before_stage] -= 1
             expected["won"] += 1
             self.assertEqual(Counter(row[1] for row in graph(reopened)),expected)
-            self.assertEqual({row["id"]:row["total"] for row in snapshot(reopened)["stages"]},expected)
+            self.assertEqual({row["id"]:row["total"] for row in snapshot(reopened)["stages"]},{**expected, "bad_email": 0})
             with sqlite3.connect(old) as initial:
                 self.assertEqual(initial.execute("SELECT stage FROM prospects WHERE id=12000").fetchone()[0],before_stage)
             print(f"12,000 SQLite graph rows in {graph_ms:.1f} ms. Seven stages: {expected}.")

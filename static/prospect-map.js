@@ -805,7 +805,8 @@
       const row = node("div",undefined,"detail-method");
       const info = node("span");
       info.append(node("strong",method.address),node("small",channelName(method.channel) + " · " +
-        (method.suppressed ? "Opted out" : method.opted_in ? "Opted in" : "Consent unavailable")));
+        (method.bad_email ? "Bounced" + (method.bad_email_reason ? " · " + method.bad_email_reason : "") :
+          method.suppressed ? "Opted out" : method.opted_in ? "Opted in" : "Consent unavailable")));
       const conversation = control("Open " + channelName(method.channel).toLowerCase() + " conversation",async () => {
         modal.close();
         location.hash = "inbox";
@@ -827,7 +828,7 @@
     }));
     if (!record.channels.length) channels.append(node("p","No business email or phone on file.","hint"));
     const select = stageForm.elements.stage;
-    select.replaceChildren(new Option("Automatic tracking",""),...Object.entries(stageLabels).map(([key,label]) => new Option(label,key)));
+    select.replaceChildren(new Option("Automatic tracking",""),...Object.entries(stageLabels).filter(([key]) => key !== "bad_email").map(([key,label]) => new Option(label,key)));
     select.value = record.override ?? "";
     const history = $("#detail-activity");
     history.replaceChildren(...record.activity.map(item => {

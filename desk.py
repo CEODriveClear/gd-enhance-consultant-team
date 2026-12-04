@@ -1,5 +1,6 @@
 """Customer lists, campaign queue, inbox and booking state."""
 from contextlib import contextmanager
+import bounces
 import csv
 from datetime import datetime, timedelta, timezone
 
@@ -472,7 +473,9 @@ class Desk:
                 "contacts": {"lead_status": "TEXT NOT NULL DEFAULT 'lead'",
                              "lead_status_source": "TEXT NOT NULL DEFAULT ''",
                              "lead_status_reason": "TEXT NOT NULL DEFAULT ''",
-                             "phone": "TEXT NOT NULL DEFAULT ''"},
+                             "phone": "TEXT NOT NULL DEFAULT ''",
+                             "bad_email": "INTEGER NOT NULL DEFAULT 0",
+                             "bad_email_reason": "TEXT NOT NULL DEFAULT ''"},
                 "campaigns": {"offer_json": "TEXT NOT NULL DEFAULT '{}'",
                               "sequence_json": "TEXT NOT NULL DEFAULT '[]'",
                               "starts": "INTEGER NOT NULL DEFAULT 0", "next_batch": "INTEGER",
@@ -566,6 +569,8 @@ class Desk:
             db.execute("CREATE INDEX IF NOT EXISTS message_bulk_run ON messages(bulk_run_id, contact_id, id)")
             db.execute("CREATE INDEX IF NOT EXISTS message_track_ref ON messages(track_ref) WHERE track_ref != ''")
             db.execute("CREATE INDEX IF NOT EXISTS prospects_deals ON prospects(stage, deal_value_cents, deal_probability) WHERE deal_value_cents > 0")
+            db.execute("CREATE INDEX IF NOT EXISTS contacts_bad_email ON contacts(id) WHERE bad_email = 1")
+            db.execute("CREATE INDEX IF NOT EXISTS bulk_attempts_contact ON bulk_attempts(contact_id)")
             db.execute("CREATE INDEX IF NOT EXISTS contacts_lead_status ON contacts(lead_status) WHERE lead_status != 'lead' AND suppressed = 0")
             db.execute("CREATE INDEX IF NOT EXISTS messages_inbound_kind ON messages(kind, status, contact_id, id) WHERE kind = 'inbound'")
             if set(segments.DERIVED_FIELDS) - profiles:
@@ -1052,6 +1057,39 @@ class Desk:
                AND status IN ('queued','pending_ai','classifying')""", (detail, now(), channel, address),
         )
 
+    def mark_bad_email(self, db, address, reason="Email bounced", *, contact_id=0):
+        """Flag an email address that hard-bounced or was refused so its prospect moves to the Bad email tab.
+
+        Only addresses the CRM actually emailed are flagged; a bounce report that quotes some other address
+        changes nothing. Returns the number of contacts flagged."""
+        reason = (reason or "Email bounced")[:140]
+        if contact_id:
+            target, params = "id=?", (int(contact_id),)
+        else:
+            try:
+                address = address_for("email", address)
+            except Invalid:
+                return 0
+            target, params = "address=?", (address,)
+        rows = db.execute(
+            f"""SELECT id,address FROM contacts c WHERE channel='email' AND {target} AND bad_email=0
+                 AND (EXISTS(SELECT 1 FROM messages m WHERE m.contact_id=c.id AND m.kind!='inbound')
+                      OR EXISTS(SELECT 1 FROM bulk_attempts a WHERE a.contact_id=c.id))""", params,
+        ).fetchall()
+        for row in rows:
+            db.execute("UPDATE contacts SET bad_email=1, bad_email_reason=? WHERE id=?", (reason, row["id"]))
+            # Stop any further sends to an address that cannot receive mail.
+            self.suppress(db, "email", row["address"], "Email bounced")
+            try:
+                db.execute("""INSERT INTO scale_dirty(prospect_id)
+                              SELECT COALESCE((SELECT prospect_id FROM prospect_channels WHERE contact_id=?), -?) WHERE 1
+                              ON CONFLICT(prospect_id) DO NOTHING""", (row["id"], row["id"]))
+            except sqlite3.OperationalError:
+                pass
+        if rows:
+            self.bump_event("stage")
+        return len(rows)
+
     def receive(self, channel, address, body, source, provider_flag="", automated=False,
                 subject="", sender_name="", received_at=None, message_id_header="", body_html=""):
         stamp = int(received_at) if received_at else now()
@@ -1420,6 +1458,8 @@ class Desk:
                 confirmed = db.execute("SELECT provider_id FROM messages WHERE id=?", (row["id"],)).fetchone()[0]
                 self.set_status(db, row["id"], "sending", "accepted" if confirmed else status,
                                 "Provider confirmed the send" if confirmed else str(exc))
+                if not confirmed and status == "failed" and bounces.is_bad_recipient(str(exc)):
+                    self.mark_bad_email(db, "", str(exc), contact_id=row["contact_id"])
             return True
         with self.db(True) as db:
             self.set_status(db, row["id"], "sending", "accepted", provider_id=provider_id)
@@ -1622,7 +1662,7 @@ class Desk:
     def prospect_stage(self, data):
         prospect_id = number(data, "prospect_id")
         stage = field(data, "stage", 20, False)
-        if stage and stage not in prospects.STAGES:
+        if stage and stage not in prospects.MANUAL_STAGES:
             raise Invalid("Choose a valid prospect stage.")
         stage_to_status = {
             "engaged": "interested",
@@ -1691,7 +1731,7 @@ class Desk:
         email_addr = address_for("email", raw_email) if raw_email else ""
         phone_addr = address_for("sms", raw_phone) if raw_phone else ""
         stage = field(data, "stage", 20, False)
-        if stage and stage not in prospects.STAGES:
+        if stage and stage not in prospects.MANUAL_STAGES:
             raise Invalid("Choose a valid pipeline stage.")
         deal_cents, prob, expected_close = self._clean_deal_fields(data)
         list_id = number({"list_id": 0, **data}, "list_id", 0)
@@ -1775,7 +1815,7 @@ class Desk:
             name = field({"name": current["name"], **data}, "name", 120, False)
             company = field({"company": current["company"], **data}, "company", 140, False)
             stage = field({"stage": current["stage"] or "", **data}, "stage", 20, False)
-            if stage and stage not in prospects.STAGES:
+            if stage and stage not in prospects.MANUAL_STAGES:
                 raise Invalid("Choose a valid pipeline stage.")
             deal_cents, prob, expected_close = self._clean_deal_fields(data, dict(current))
             db.execute(
@@ -1888,7 +1928,7 @@ class Desk:
         with self.db(True) as db:
             if action == "set_stage":
                 stage = field(data, "stage", 20, False)
-                if stage and stage not in prospects.STAGES:
+                if stage and stage not in prospects.MANUAL_STAGES:
                     raise Invalid("Choose a valid pipeline stage.")
                 for start in range(0, len(clean_ids), 500):
                     batch = clean_ids[start:start + 500]
@@ -2772,6 +2812,8 @@ class Desk:
         with self.db(True) as db:
             if suppress and address:
                 self.suppress(db, channel, address, detail or "Contact opted out")
+                if channel == "email" and event == "bounced" and detail != "Spam complaint":
+                    self.mark_bad_email(db, address, detail or "Hard bounce")
             if not provider_id:
                 return
             row = db.execute(

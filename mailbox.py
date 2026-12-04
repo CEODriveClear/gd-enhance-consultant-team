@@ -1,6 +1,7 @@
 """Direct SMTP sending, IMAP inbox sync, rich HTML formatting, and editable email signature/banner."""
 
 from datetime import date
+import bounces
 import base64
 from email import policy
 from email.header import decode_header
@@ -1203,6 +1204,12 @@ class MailboxManager:
                         or sender_email == account
                         or sender_email.split("@", 1)[0] in {"mailer-daemon", "postmaster", "no-reply", "noreply"}
                     )
+                    if automated or bounces.looks_like_bounce(sender_email, subject, parsed.get("Content-Type", "")):
+                        failed = bounces.failed_recipients(parsed, sender_email, subject, body, own_addresses=(account,))
+                        if failed:
+                            with self.desk.db(True) as db:
+                                for failed_address in failed:
+                                    self.desk.mark_bad_email(db, failed_address, "Bounced back: " + (subject or "undeliverable"))
                     inserted = self.desk.receive(
                         "email", sender_email, body, source_id,
                         automated=automated, subject=subject,

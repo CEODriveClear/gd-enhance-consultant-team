@@ -212,7 +212,7 @@
 .kanban-kpis strong { color: var(--sn-mint, #5eead4); }
 .kanban-grid {
   display: grid;
-  grid-template-columns: repeat(7, minmax(220px, 1fr));
+  grid-template-columns: repeat(5, minmax(220px, 1fr));
   gap: 10px;
   overflow-x: auto;
   padding-bottom: 10px;

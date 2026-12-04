@@ -2,7 +2,7 @@
 
 const STAGE_LABELS = {
   new: "New", attempted: "Attempted", engaged: "Engaged", qualified: "Qualified",
-  booked: "Booked", won: "Won", lost: "Closed",
+  booked: "Booked", won: "Won", lost: "Closed", bad_email: "Bad email",
 };
 const CALL_LABELS = {
   connected: "Connected", voicemail: "Left voicemail", no_answer: "No answer",

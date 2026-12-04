@@ -23,7 +23,13 @@ STAGES = {
     "booked": "Booked",
     "won": "Won",
     "lost": "Closed",
+    "bad_email": "Bad email",
 }
+# Bad email is set only by the system (a hard bounce or refused address); people cannot pick it.
+MANUAL_STAGES = {key: label for key, label in STAGES.items() if key != "bad_email"}
+# The pipeline board lists only people who responded or were moved on by hand. Prospects who were
+# just emailed stay in the prospect list (New / Attempted), and bounced addresses have their own tab.
+BOARD_STAGES = ("engaged", "qualified", "booked", "won", "lost")
 CALL_OUTCOMES = {
     "connected": "Connected",
     "voicemail": "Left voicemail",
@@ -57,6 +63,13 @@ COALESCE(p.stage, CASE
     WHERE pc.prospect_id=p.id AND m.kind='inbound' AND m.status NOT IN ('ignored','skipped')
       AND m.detail NOT IN ('Opted out','Contact opted out','Customer declined')
   ) THEN 'engaged'
+  WHEN EXISTS (
+    SELECT 1 FROM prospect_channels pc JOIN contacts c ON c.id=pc.contact_id
+    WHERE pc.prospect_id=p.id AND c.channel='email' AND c.bad_email=1
+  ) AND NOT EXISTS (
+    SELECT 1 FROM prospect_channels pc JOIN contacts c ON c.id=pc.contact_id
+    WHERE pc.prospect_id=p.id AND c.channel='email' AND c.bad_email=0
+  ) THEN 'bad_email'
   WHEN EXISTS (
     SELECT 1 FROM prospect_events e WHERE e.prospect_id=p.id AND e.kind='call'
   ) OR EXISTS (
@@ -283,7 +296,7 @@ def detail(db, prospect_id):
     record = dict(row)
     add_identity_labels(db, [record])
     methods = db.execute(
-        """SELECT c.id,c.channel,c.address,c.opted_in,c.suppressed,c.phone
+        """SELECT c.id,c.channel,c.address,c.opted_in,c.suppressed,c.phone,c.bad_email,c.bad_email_reason
            FROM prospect_channels pc JOIN contacts c ON c.id=pc.contact_id
            WHERE pc.prospect_id=? ORDER BY c.channel,c.id""", (prospect_id,),
     ).fetchall()
@@ -764,7 +777,8 @@ def board(db, criteria, limit_per_stage=40):
     ).fetchall()
     by_stage = {r["stage"]: dict(r) for r in summary_rows}
     columns = []
-    for stage_key, stage_label in STAGES.items():
+    for stage_key in BOARD_STAGES:
+        stage_label = STAGES[stage_key]
         st_clauses = [*clauses, f"({STAGE_SQL})=?"]
         st_where = " WHERE " + " AND ".join(st_clauses)
         card_rows = [dict(r) for r in db.execute(
