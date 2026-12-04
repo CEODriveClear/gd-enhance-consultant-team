@@ -1002,3 +1002,7 @@ CREATE INDEX IF NOT EXISTS email_event_ref ON email_events(ref, kind, at);
 CREATE INDEX IF NOT EXISTS email_event_campaign ON email_events(campaign_id, kind, agent) WHERE campaign_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS email_event_bulk ON email_events(bulk_run_id, kind, agent) WHERE bulk_run_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS email_event_contact ON email_events(contact_id, at DESC);
+CREATE INDEX IF NOT EXISTS email_event_roll_campaign ON email_events(campaign_id, contact_id, step, variant, kind, agent) WHERE campaign_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS email_event_time_campaign ON email_events(campaign_id, agent, kind, at) WHERE campaign_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS email_event_roll_bulk ON email_events(bulk_run_id, contact_id, step, variant, kind, agent) WHERE bulk_run_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS email_event_time_bulk ON email_events(bulk_run_id, agent, kind, at) WHERE bulk_run_id IS NOT NULL;

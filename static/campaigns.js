@@ -222,43 +222,9 @@
   // ---------------------------------------------------------------------------
   // Engagement analytics (BUILD_PLAN §2.4 / §2.5)
   // ---------------------------------------------------------------------------
-  // TEMPORARY FIXTURE — delete `engagementFixture` and the one line in
-  // `fetchEngagement` that calls it once T4's /engagement API has merged.
-  function engagementFixture({bucket, includeBots}) {
-    const now = Math.floor(Date.now() / 1000);
-    const hourly = bucket === "hour";
-    const step = hourly ? 3600 : 86400;
-    const count = hourly ? 48 : 14;
-    const start = Math.floor(now / step) * step - (count - 1) * step;
-    const points = Array.from({length: count}, (_, i) => ({t: start + i * step,
-      opens: Math.round((hourly ? 9 : 120) * (1 + Math.sin(i / 3)) + 2 + i % 4),
-      clicks: Math.round((hourly ? 2 : 28) * (1 + Math.cos(i / 4)) + i % 3)}));
-    const metrics = (sent, opened, clicked, replied, unsub, bounced) => ({sent, delivered: sent, opened,
-      opens_total: Math.round(opened * 1.6), machine_opens: Math.round(opened * .4), clicked, clicks_total: Math.round(clicked * 1.3),
-      replied, unsubscribed: unsub, bounced, complained: 0, open_rate: opened / sent * 100, click_rate: clicked / sent * 100,
-      ctor: opened ? clicked / opened * 100 : 0, reply_rate: replied / sent * 100, unsubscribe_rate: unsub / sent * 100,
-      bounce_rate: bounced / (sent + bounced) * 100, complaint_rate: 0});
-    const recent = [
-      {at: now - 120, kind: "click", contact_id: 1, name: "Alice Nguyen", email: "alice@acme.test", url: "https://acme.test/book", agent: "human"},
-      {at: now - 600, kind: "open", contact_id: 2, name: "", email: "bob@acme.test", url: "", agent: "human"},
-      {at: now - 900, kind: "click", contact_id: 3, name: "Cara Diaz", email: "cara@acme.test", url: "https://acme.test/pricing", agent: "human"},
-      {at: now - 5000, kind: "click", contact_id: 1999, name: "Dan Lee", email: "dan@legacy.test", url: "https://acme.test/old-post", agent: "human"},
-    ];
-    if (includeBots) recent.splice(1, 0, {at: now - 300, kind: "click", contact_id: 4, name: "Eve Park", email: "eve@acme.test",
-      url: "https://acme.test/book", agent: "bot"}, {at: now - 301, kind: "open", contact_id: 5, name: "Finn Ode", email: "finn@acme.test", url: "", agent: "proxy"});
-    return {tracking: {opens: true, clicks: true}, totals: metrics(400, 212, 61, 18, 3, 6),
-      steps: [{step: 0, ...metrics(400, 180, 48, 12, 2, 5)}, {step: 1, ...metrics(310, 90, 13, 6, 1, 1)}],
-      variants: {A: metrics(200, 98, 24, 8, 1, 3), B: metrics(200, 114, 37, 10, 2, 3)},
-      links: [{url: "https://acme.test/book", label: "Book a call", clicked: 34, clicks_total: 44, share: 55.7},
-        {url: "https://acme.test/pricing", label: "", clicked: 17, clicks_total: 21, share: 26.6},
-        {url: "https://acme.test/old-post", label: "Read the case study", clicked: 7, clicks_total: 14, share: 17.7}],
-      timeline: {bucket, points}, recent};
-  }
-
   async function fetchEngagement(base, {bucket, includeBots}) {
     const query = new URLSearchParams({...(bucket ? {bucket} : {}), ...(includeBots ? {include_bots: "1"} : {})});
-    void base; void query;
-    return engagementFixture({bucket: bucket || "hour", includeBots}); // FIXTURE: replace with api(base + "/engagement?" + query)
+    return api(base + "/engagement" + (query.toString() ? "?" + query : ""));
   }
 
   const KPI = [
