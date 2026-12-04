@@ -27,3 +27,16 @@
 ## Remaining (follow-ups)
 
 - None.
+
+## Code review fixes
+
+- Open/click/reply/unsubscribe rates now divide by unique recipients, not messages (a 3-step sequence no longer shows a third of the real rate).
+- "Did not open" excludes contacts whose only tracked emails failed or bounced.
+- Rate limit is per IP + email, so shared Gmail/Apple/Outlook image-proxy IPs no longer drop real opens.
+- Yahoo Slurp (a crawler) is classed as a bot, not a human proxy.
+- Demo "Simulate open" writes a real tracking event.
+- Nightly purge retries if it fails (timestamp set only after success).
+- Campaigns list shows "Off" for campaigns with tracking turned off.
+- HEAD on an unknown tracked link returns no body.
+- Retention: link destinations are kept on purpose so links in old emails still work (documented).
+

@@ -47,7 +47,7 @@ class EngagementAudienceTest(Base):
         with self.desk.db(True) as db:
             for contact, ref in ((self.riley, "m901"), (self.casey, "m902")):
                 db.execute("INSERT INTO messages(contact_id,kind,status,body,due,created,updated,track_ref) "
-                           "VALUES (?,?,?,?,0,0,0,?)", (contact, "initial", "sent", "x", ref))
+                           "VALUES (?,?,?,?,0,0,0,?)", (contact, "initial", "accepted", "x", ref))
             db.execute("INSERT INTO email_events(ref,contact_id,kind,link_idx,at,agent) VALUES ('m901',?,'click',0,100,'human')",
                        (self.riley,))
             db.execute("INSERT INTO email_events(ref,contact_id,kind,at,agent) VALUES ('m902',?,'open',100,'bot')",
@@ -138,3 +138,60 @@ class DemoClickTest(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReviewFixesTest(Base):
+    """Regressions for the code-review pass over the whole tracking feature."""
+
+    def test_did_not_open_skips_failed_and_bounced_sends(self):
+        a, b = self.contact("riley-dallas@example.test"), self.contact("casey-miami@example.test")
+        with self.desk.db(True) as db:   # Casey's only tracked emails failed at the provider or bounced
+            for contact, ref, status, delivery in ((a, "m801", "accepted", ""), (b, "m802", "failed", ""),
+                                                   (b, "m803", "accepted", "bounced")):
+                db.execute("INSERT INTO messages(contact_id,kind,status,delivery,body,due,created,updated,track_ref) "
+                           "VALUES (?,?,?,?,?,0,0,0,?)", (contact, "initial", status, delivery, "x", ref))
+        roster = self.campaigns.segment_preview({"criteria": {"filters": {"niche": [DENTAL]}, "engagement": "not_opened"}})
+        self.assertEqual([row["address"] for row in roster["contacts"]], ["riley-dallas@example.test"])
+
+    def test_yahoo_slurp_is_a_bot(self):
+        from tracking import classify
+        agent, _, _ = classify("open", method="GET",
+                               user_agent="Mozilla/5.0 (compatible; Yahoo! Slurp; http://help.yahoo.com/help/us/ysearch/slurp)")
+        self.assertEqual(agent, "bot")
+
+    def test_demo_open_is_a_real_tracking_event(self):
+        contact = self.contact("riley-dallas@example.test")
+        with self.desk.db(True) as db:
+            message = db.execute("INSERT INTO messages(contact_id,kind,status,body,due,created,updated,track_ref,"
+                                 "provider_id) VALUES (?,?,?,?,0,0,0,?,?)",
+                                 (contact, "initial", "accepted", "x", "m700", "demo-700")).lastrowid
+            db.execute("UPDATE messages SET track_ref=? WHERE id=?", (f"m{message}", message))
+        self.desk.demo_open(message)
+        with self.desk.db() as db:
+            events = db.execute("SELECT kind,agent,contact_id FROM email_events").fetchall()
+            opened = db.execute("SELECT opened FROM messages WHERE id=?", (message,)).fetchone()["opened"]
+        self.assertEqual([tuple(e) for e in events], [("open", "human", contact)])
+        self.assertIsNotNone(opened)
+
+    def test_nightly_retries_after_a_failure(self):
+        import tracking_settings
+        from unittest.mock import patch
+        self.desk._tracking_nightly = None
+        with patch.object(self.desk.tracking, "purge_old", side_effect=RuntimeError("database is locked")):
+            with self.assertRaises(RuntimeError):
+                tracking_settings.nightly(self.desk)
+        self.assertIsNone(self.desk._tracking_nightly)
+        self.assertIsNotNone(tracking_settings.nightly(self.desk))
+
+    def test_overview_reports_per_campaign_tracking(self):
+        import campaign_metrics
+        self.launch(self.payload(tracking={"opens": True, "clicks": False}))
+        with self.desk.db() as db:
+            campaign_id = db.execute("SELECT MAX(id) FROM campaigns").fetchone()[0]
+        flags = campaign_metrics.overview(self.desk)["campaign_tracking"][str(campaign_id)]
+        self.assertEqual(flags, {"opens": True, "clicks": False})
+
+    def test_rates_divide_by_people_not_messages(self):
+        import campaign_metrics
+        m = campaign_metrics.finalize({"recipients": 100, "sent": 300, "opened": 50, "clicked": 10, "replied": 5})
+        self.assertEqual((m["open_rate"], m["click_rate"], m["reply_rate"]), (50.0, 10.0, 5.0))

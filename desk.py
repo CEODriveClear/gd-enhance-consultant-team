@@ -2829,7 +2829,11 @@ class Desk:
                     (row["track_ref"] or "", HONEYPOT_IDX)).fetchone() if row["track_ref"] else None
                 if link is None:
                     raise Invalid("This email has no tracked link to click.")
-        self.record_open(row["provider_id"])
+        if row["track_ref"]:
+            token = self.tracking.open_url(row["track_ref"]).rsplit("/t/o/", 1)[1]
+            self.tracking.record("open", token, method="GET", user_agent=self.DEMO_BROWSER, ip="203.0.113.7")
+        else:   # sent before tracking existed: only the first-open cache can record it
+            self.record_open(row["provider_id"])
         if link is not None:
             ref = row["track_ref"]
             token = self.tracking.click_url(ref, link["idx"]).rsplit("/t/c/", 1)[1]

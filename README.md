@@ -137,7 +137,7 @@ Every campaign email (Campaign Studio via SMTP or SES, and sequence campaigns vi
 
 **Custom tracking domain.** Set `TRACKING_BASE_URL` (default `PUBLIC_URL`) to a hostname such as `https://t.example.com`: add a CNAME from that hostname to the app's host, make sure it serves HTTPS, and restart. A branded domain matching your sending domain usually helps deliverability. Links already sent keep their original domain.
 
-**Privacy and retention.** Raw IP addresses are never stored, only a short daily-salted hash used for 60-second de-duplication. Events older than `TRACKING_RETENTION_DAYS` (default 395) are purged nightly; the first-open and first-click times kept on each message remain. One-to-one Unibox replies are not tracked unless `TRACK_PERSONAL_EMAILS=true`.
+**Privacy and retention.** Raw IP addresses are never stored, only a short daily-salted hash used for 60-second de-duplication. Events older than `TRACKING_RETENTION_DAYS` (default 395) are purged nightly; the first-open and first-click times kept on each message remain. The stored link destinations are kept so links in old emails keep working. One-to-one Unibox replies are not tracked unless `TRACK_PERSONAL_EMAILS=true`.
 
 **Turn it off.** Set `TRACK_EMAIL_OPENS=false` and/or `TRACK_EMAIL_CLICKS=false` for everything, or turn tracking off for a single campaign or Studio run (stored as `tracking_json` such as `{"opens": false, "clicks": false}`). Reports then show "Off". Postmark's own tracking is switched off whenever ours is on, so nothing is double counted.
 

@@ -43,10 +43,10 @@ CONTACT_RECENT_LIMIT = 100
 LINK_LIMIT = 50
 TIMELINE_MAX_POINTS = 1000
 HOUR_WINDOW = 72 * 3600
-COUNT_KEYS = ("audience", "reached", "sent", "failed", "delivered", "opened", "opens_total", "machine_opens",
+COUNT_KEYS = ("audience", "reached", "recipients", "sent", "failed", "delivered", "opened", "opens_total", "machine_opens",
               "clicked", "clicks_total", "replied", "unsubscribed", "bounced", "complained", "booked", "closed",
               "queued")
-PUBLIC_KEYS = ("sent", "delivered", "opened", "opens_total", "machine_opens", "clicked", "clicks_total", "replied",
+PUBLIC_KEYS = ("recipients", "sent", "delivered", "opened", "opens_total", "machine_opens", "clicked", "clicks_total", "replied",
                "unsubscribed", "bounced", "complained", "open_rate", "click_rate", "ctor", "reply_rate",
                "unsubscribe_rate", "bounce_rate", "complaint_rate")
 
@@ -65,11 +65,15 @@ def finalize(row):
     m["send_rate"] = _pct(m["reached"], m["audience"])
     m["fail_rate"] = _pct(m["failed"], attempts)
     m["delivery_rate"] = _pct(m["delivered"], m["sent"])
-    m["open_rate"] = _pct(m["opened"], m["sent"])
-    m["click_rate"] = _pct(m["clicked"], m["sent"])
+    # Opened / clicked / replied / unsubscribed are unique people, so divide by unique people who were
+    # sent at least one email (not by messages: a 3-step sequence sends 3 messages per person).
+    m["recipients"] = min(m["recipients"], m["sent"]) if m["recipients"] else m["sent"]
+    people = m["recipients"]
+    m["open_rate"] = _pct(m["opened"], people)
+    m["click_rate"] = _pct(m["clicked"], people)
     m["ctor"] = _pct(m["clicked"], m["opened"])
-    m["reply_rate"] = _pct(m["replied"], m["sent"])
-    m["unsubscribe_rate"] = _pct(m["unsubscribed"], m["sent"])
+    m["reply_rate"] = _pct(m["replied"], people)
+    m["unsubscribe_rate"] = _pct(m["unsubscribed"], people)
     m["bounce_rate"] = _pct(m["bounced"], attempts)
     m["complaint_rate"] = _pct(m["complained"], attempts)
     m["booked_rate"] = _pct(m["booked"], m["reached"])
@@ -236,6 +240,8 @@ def desk_metrics(db, campaign_ids=None):
         f"""SELECT m.campaign_id AS id,
                    COUNT(DISTINCT CASE WHEN m.kind='initial' THEN m.contact_id END) AS audience,
                    COUNT(DISTINCT CASE WHEN m.kind!='inbound' AND m.status='accepted' THEN m.contact_id END) AS reached,
+                   COUNT(DISTINCT CASE WHEN m.kind!='inbound' AND m.status='accepted'
+                            AND m.delivery NOT IN {FAIL_DELIVERY} THEN m.contact_id END) AS recipients,
                    SUM(CASE WHEN m.kind!='inbound' AND m.status='accepted'
                             AND m.delivery NOT IN {FAIL_DELIVERY} THEN 1 ELSE 0 END) AS sent,
                    SUM(CASE WHEN m.kind!='inbound' AND (m.status IN {FAIL_STATUSES}
@@ -281,6 +287,8 @@ def bulk_metrics(db, run_ids=None):
         f"""SELECT r.id, r.eligible AS audience, r.created,
                    (SELECT COUNT(DISTINCT a.contact_id) FROM bulk_attempts a
                      WHERE a.run_id=r.id AND a.status='accepted') AS reached,
+                   (SELECT COUNT(DISTINCT a.contact_id) FROM bulk_attempts a WHERE a.run_id=r.id
+                      AND a.status='accepted' AND a.delivery NOT IN {FAIL_DELIVERY}) AS recipients,
                    (SELECT COUNT(*) FROM bulk_attempts a WHERE a.run_id=r.id AND a.status='accepted'
                       AND a.delivery NOT IN {FAIL_DELIVERY}) AS sent,
                    (SELECT COUNT(*) FROM bulk_attempts a WHERE a.run_id=r.id
@@ -335,10 +343,13 @@ def overview(desk):
         bulk_stats = bulk_metrics(db)
         bulk_rows = db.execute(
             """SELECT r.id,r.name,r.status,r.eligible,r.starts,r.created,r.from_email,r.sender_domain,r.variant_b,
-                      r.audience,
+                      r.audience,r.tracking_json,
                       (SELECT MIN(due) FROM bulk_members bm WHERE bm.run_id=r.id AND bm.state='queued') AS next_send
                FROM bulk_runs r ORDER BY r.id DESC LIMIT 200""",
         ).fetchall()
+        campaign_tracking = {str(row["id"]): {kind: desk.tracking.enabled(kind, row["tracking_json"])
+                                              for kind in ("opens", "clicks")}
+                             for row in db.execute("SELECT id,tracking_json FROM campaigns")}
     bulk = []
     for row in bulk_rows:
         item = dict(row)
@@ -348,11 +359,14 @@ def overview(desk):
         except ValueError:
             audience = {}
         item["audience_label"] = audience.get("label") or audience.get("name") or ""
+        overrides = item.pop("tracking_json")
+        item["open_tracking"] = desk.tracking.enabled("opens", overrides)
+        item["click_tracking"] = desk.tracking.enabled("clicks", overrides)
         item["metrics"] = bulk_stats.get(row["id"]) or finalize({"audience": row["eligible"]})
         bulk.append(item)
     combined = list(desk_stats.values()) + [item["metrics"] for item in bulk]
     return {"campaigns": {str(key): value for key, value in desk_stats.items()},
-            "bulk": bulk, "totals": totals(combined)}
+            "campaign_tracking": campaign_tracking, "bulk": bulk, "totals": totals(combined)}
 
 
 # --------------------------------------------------------------------------- indexes
@@ -396,6 +410,8 @@ def _send_counts(db, kind, scope_id):
         rows = db.execute(
             f"""SELECT step, variant,
                        SUM(CASE WHEN status='accepted' AND delivery NOT IN {FAIL_DELIVERY} THEN 1 ELSE 0 END) AS sent,
+                       COUNT(DISTINCT CASE WHEN status='accepted' AND delivery NOT IN {FAIL_DELIVERY}
+                             THEN contact_id END) AS recipients,
                        SUM(CASE WHEN status IN {FAIL_STATUSES} OR delivery IN {FAIL_DELIVERY} THEN 1 ELSE 0 END) AS failed,
                        SUM(CASE WHEN delivery='delivered' THEN 1 ELSE 0 END) AS delivered,
                        SUM(CASE WHEN delivery IN {BOUNCE_DELIVERY} THEN 1 ELSE 0 END) AS bounced,
@@ -406,6 +422,8 @@ def _send_counts(db, kind, scope_id):
         rows = db.execute(
             f"""SELECT step, variant,
                        SUM(CASE WHEN status='accepted' AND delivery NOT IN {FAIL_DELIVERY} THEN 1 ELSE 0 END) AS sent,
+                       COUNT(DISTINCT CASE WHEN status='accepted' AND delivery NOT IN {FAIL_DELIVERY}
+                             THEN contact_id END) AS recipients,
                        SUM(CASE WHEN status IN {FAIL_STATUSES} OR delivery IN {FAIL_DELIVERY} THEN 1 ELSE 0 END) AS failed,
                        SUM(CASE WHEN delivery='delivered' THEN 1 ELSE 0 END) AS delivered,
                        SUM(CASE WHEN delivery IN {BOUNCE_DELIVERY} THEN 1 ELSE 0 END) AS bounced,
@@ -413,14 +431,14 @@ def _send_counts(db, kind, scope_id):
                 FROM bulk_attempts WHERE run_id=? GROUP BY step, variant""", (scope_id,),
         ).fetchall()
     counts = {(row["step"], row["variant"]): {k: row[k] or 0 for k in
-                                               ("sent", "failed", "delivered", "bounced", "complained")}
+                                               ("sent", "recipients", "failed", "delivered", "bounced", "complained")}
               for row in rows}
     if kind == "bulk":      # same rule as bulk_metrics: delivery may be recorded on the message instead
         for row in db.execute(
                 """SELECT step, variant, COUNT(*) AS n FROM messages
                    WHERE bulk_run_id=? AND delivery='delivered' GROUP BY step, variant""", (scope_id,)):
             entry = counts.setdefault((row["step"], row["variant"]),
-                                      dict.fromkeys(("sent", "failed", "delivered", "bounced", "complained"), 0))
+                                      dict.fromkeys(("sent", "recipients", "failed", "delivered", "bounced", "complained"), 0))
             entry["delivered"] = max(entry["delivered"], row["n"])
     return counts
 
@@ -503,6 +521,9 @@ def breakdown(db, kind, scope_id):
                 raw[pair[position]][key] += count
         for value, counts in rollup[name].items():
             raw[value].update(counts)
+        if name == "variants":
+            for value, people in _distinct_recipients(db, kind, scope_id, by_variant=True).items():
+                raw[value]["recipients"] = people
         out[name] = {value: finalize(counts) for value, counts in raw.items()}
     total = defaultdict(int)
     for counts in sends.values():
@@ -510,9 +531,21 @@ def breakdown(db, kind, scope_id):
             total[key] += value
     if kind == "bulk":      # bulk_metrics: delivery may be recorded on the attempt or on the message
         total["delivered"] = _bulk_delivered(db, scope_id)
-    total.update(rollup["total"], replied=len(reply_times), unsubscribed=len(optout_times))
+    total.update(rollup["total"], replied=len(reply_times), unsubscribed=len(optout_times),
+                 recipients=_distinct_recipients(db, kind, scope_id))
     out["total"] = finalize(total)
     return out
+
+
+def _distinct_recipients(db, kind, scope_id, by_variant=False):
+    """Unique contacts with at least one successfully sent message (total, or ``{variant: n}``)."""
+    table, where = (("messages", "campaign_id=? AND kind!='inbound'") if kind == "campaign"
+                    else ("bulk_attempts", "run_id=?"))
+    cols, group = ("variant, ", " GROUP BY variant") if by_variant else ("", "")
+    rows = db.execute(
+        f"""SELECT {cols}COUNT(DISTINCT contact_id) AS n FROM {table}
+            WHERE {where} AND status='accepted' AND delivery NOT IN {FAIL_DELIVERY}{group}""", (scope_id,)).fetchall()
+    return {row["variant"]: row["n"] for row in rows} if by_variant else rows[0]["n"]
 
 
 def _bulk_delivered(db, scope_id):

@@ -358,15 +358,21 @@ class Handler(BaseHTTPRequestHandler):
                 return forwarded[:64]
         return str(self.client_address[0])[:64]
 
-    def tracking_rate_ok(self):
-        """Per-IP limit for tracking hits: over 120/min we still serve the response but skip recording."""
+    def tracking_rate_ok(self, token):
+        """Limit repeat hits on one email from one IP: over 120/min we still serve but skip recording.
+
+        Keyed by IP *and* tracked email, not IP alone: Gmail/Outlook/Apple image proxies fetch for thousands of
+        recipients from a few shared IPs, and a per-IP cap would silently drop real opens after a big send.
+        Tokens are HMAC-signed, so a client cannot mint new refs to dodge the limit.
+        """
         hits = self.server.__dict__.setdefault("_tracking_hits", {})
-        minute, ip = int(time.time() // 60), self.client_ip()
-        if len(hits) > 5000:
+        minute = int(time.time() // 60)
+        key = (self.client_ip(), token.split(".", 1)[0])
+        if len(hits) > 50000:
             hits.clear()
-        window = hits.get(ip)
+        window = hits.get(key)
         if window is None or window[0] != minute:
-            window = hits[ip] = [minute, 0]
+            window = hits[key] = [minute, 0]
         window[1] += 1
         return window[1] <= 120
 
@@ -385,7 +391,7 @@ class Handler(BaseHTTPRequestHandler):
             raise Rejected(405, "Method not allowed.")
         tracker = self.desk.tracking
         head = self.command == "HEAD"
-        if self.tracking_rate_ok():
+        if self.tracking_rate_ok(token):
             result = tracker.record(kind, token, method=self.command, user_agent=self.headers.get("User-Agent", ""),
                                     ip=self.client_ip())
         else:
@@ -396,7 +402,7 @@ class Handler(BaseHTTPRequestHandler):
                 compress=False, cache_control="no-store, no-cache, must-revalidate, private")
             return
         if not result:
-            self.output(404, "Link not found.", "text/plain; charset=utf-8")
+            self.output(404, "" if head else "Link not found.", "text/plain; charset=utf-8")
             return
         self.send_response(302)
         self.send_header("Location", result)
@@ -457,7 +463,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.tracking_hit("open" if tracked[1] == "o" else "click", tracked[2], post)
                 return
             if open_pixel := re.fullmatch(r"/o/([1-9][0-9]{0,18}-[0-9a-f]{32})\.gif", path):
-                if not post and self.tracking_rate_ok():
+                if not post and self.tracking_rate_ok(open_pixel[1]):
                     self.desk.tracking.legacy_open(open_pixel[1], user_agent=self.headers.get("User-Agent", ""),
                                                    ip=self.client_ip())
                 self.output(200, OPEN_PIXEL, "image/gif", compress=False)

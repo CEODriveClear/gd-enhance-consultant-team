@@ -31,11 +31,11 @@ SIG_RE = re.compile(r"[0-9a-f]{32}")
 SCANNER_RE = re.compile(
     r"barracuda|mimecast|proofpoint|symantec|microsoft defender|\batp\b|safelinks|ironport|fireeye|"
     r"trend ?micro|python-|curl|go-http-client|java/|headlesschrome|"
-    r"(?<!cu)bot(?![a-z])|crawler|spider",
+    r"(?<!cu)bot(?![a-z])|crawler|spider|slurp",
     re.I,
 )
 # Image proxies that fetch when a person really opens the message.
-HUMAN_PROXY_RE = re.compile(r"googleimageproxy|yahoomailproxy|yahoo! slurp|outlook.*proxy", re.I)
+HUMAN_PROXY_RE = re.compile(r"googleimageproxy|yahoomailproxy|outlook.*proxy", re.I)
 
 # Anchors / comments / head / script / style in one pass, so we never rewrite inside <head>.
 _SCAN_RE = re.compile(
@@ -483,7 +483,11 @@ class Tracker:
 
     # ------------------------------------------------------------------ retention
     def purge_old(self):
-        """Delete ``email_events`` older than TRACKING_RETENTION_DAYS. Returns rows deleted."""
+        """Delete ``email_events`` older than TRACKING_RETENTION_DAYS. Returns rows deleted.
+
+        ``email_links`` rows are kept on purpose: they are what makes a link in an old email still redirect.
+        Deleting them would turn every link in mail older than the retention period into a 404.
+        """
         cutoff = int(time.time()) - self._s.tracking_retention_days * 86400
         with self.desk.db(True) as db:
             return db.execute("DELETE FROM email_events WHERE at<?", (cutoff,)).rowcount

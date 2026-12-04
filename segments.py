@@ -189,5 +189,6 @@ def engagement_predicate(value, *, contact="c", since=0):
         return f"EXISTS ({human} AND e.kind='click')", (int(since),)
     if value == "opened":
         return f"EXISTS ({human})", (int(since),)
-    sent = f"SELECT 1 FROM messages m WHERE m.contact_id={contact}.id AND m.track_ref!=''"
+    sent = (f"SELECT 1 FROM messages m WHERE m.contact_id={contact}.id AND m.track_ref!='' "
+            "AND m.status='accepted' AND m.delivery NOT IN ('failed','bounced','complained','rejected')")
     return f"(EXISTS ({sent}) AND NOT EXISTS ({human}))", (int(since),)

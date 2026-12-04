@@ -174,5 +174,6 @@ def nightly(desk, now=None):
     stamp = time.monotonic() if now is None else now
     if now is None and getattr(desk, "_tracking_nightly", None) is not None and stamp - desk._tracking_nightly < 20 * 3600:
         return None
-    desk._tracking_nightly = stamp
-    return {"purged": desk.tracking.purge_old(), "hot": mark_hot_leads(desk)}
+    result = {"purged": desk.tracking.purge_old(), "hot": mark_hot_leads(desk)}
+    desk._tracking_nightly = stamp    # set only after success, so a locked DB retries on the next loop
+    return result

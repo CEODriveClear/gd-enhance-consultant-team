@@ -202,7 +202,7 @@ class SegmentTests(Base):
     def send(self, contact, ref):
         with self.desk.db(True) as db:
             db.execute("INSERT INTO messages(contact_id,kind,status,body,due,created,updated,track_ref) "
-                       "VALUES (?,?,?,?,0,0,0,?)", (contact, "initial", "sent", "x", ref))
+                       "VALUES (?,?,?,?,0,0,0,?)", (contact, "initial", "accepted", "x", ref))
 
     def test_filters(self):
         self.assertEqual(self.ids("opened"), [1, 2])

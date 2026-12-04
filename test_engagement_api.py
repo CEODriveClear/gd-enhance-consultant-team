@@ -108,11 +108,12 @@ class SequenceFixture(Seeded):
 class SequenceEngagementTest(SequenceFixture):
     def test_totals_follow_the_metric_definitions(self):
         totals = self.engagement(campaign_id=5, now=T0 + 40 * HOUR)["totals"]
+        # 5 messages went to 4 people (one got a follow-up): people-based rates divide by 4, not 5.
         self.assertEqual(totals, {
-            "sent": 5, "delivered": 4, "opened": 3, "opens_total": 4, "machine_opens": 1,
+            "recipients": 4, "sent": 5, "delivered": 4, "opened": 3, "opens_total": 4, "machine_opens": 1,
             "clicked": 2, "clicks_total": 3, "replied": 1, "unsubscribed": 2, "bounced": 1, "complained": 1,
-            "open_rate": 60.0, "click_rate": 40.0, "ctor": 66.7, "reply_rate": 20.0,
-            "unsubscribe_rate": 40.0, "bounce_rate": 14.3, "complaint_rate": 14.3,
+            "open_rate": 75.0, "click_rate": 50.0, "ctor": 66.7, "reply_rate": 25.0,
+            "unsubscribe_rate": 50.0, "bounce_rate": 14.3, "complaint_rate": 14.3,
         })
 
     def test_totals_match_the_campaign_overview_metrics(self):

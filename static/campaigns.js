@@ -204,8 +204,8 @@
   const RATE_INFO = [
     ["send_rate", "Send rate", "reached", "audience", "recipients reached", "send"],
     ["fail_rate", "Fail rate", "failed", "attempts", "sends failed or bounced", "triangle-alert"],
-    ["open_rate", "Open rate", "opened", "reached", "recipients opened", "mail"],
-    ["reply_rate", "Reply rate", "replied", "reached", "recipients replied", "message-square"],
+    ["open_rate", "Open rate", "opened", "recipients", "recipients opened", "mail"],
+    ["reply_rate", "Reply rate", "replied", "recipients", "recipients replied", "message-square"],
     ["close_rate", "Close rate", "closed", "reached", "recipients closed (won)", "calendar-check"],
   ];
 
@@ -239,9 +239,9 @@
   }
 
   const KPI = [
-    ["sent", "Sent", "send", "sent", null], ["open_rate", "Open rate", "mail", "opened", "sent"],
-    ["click_rate", "Click rate", "mail-search", "clicked", "sent"], ["ctor", "Click-to-open", "mail-search", "clicked", "opened"],
-    ["reply_rate", "Reply rate", "message-square", "replied", "sent"], ["unsubscribe_rate", "Unsubscribe rate", "mail", "unsubscribed", "sent"],
+    ["sent", "Sent", "send", "sent", null], ["open_rate", "Open rate", "mail", "opened", "recipients"],
+    ["click_rate", "Click rate", "mail-search", "clicked", "recipients"], ["ctor", "Click-to-open", "mail-search", "clicked", "opened"],
+    ["reply_rate", "Reply rate", "message-square", "replied", "recipients"], ["unsubscribe_rate", "Unsubscribe rate", "mail", "unsubscribed", "recipients"],
     ["bounce_rate", "Bounce rate", "triangle-alert", "bounced", "sent"],
   ];
   const SVG = "http://www.w3.org/2000/svg";
@@ -555,7 +555,8 @@
         "Created " + campaignDate(campaign.created);
       item.append(link(campaign.name, "#campaigns/" + campaign.id), node("small", subtitle));
       return {sort: campaign.created || 0, cells: [item, channelLabel(campaign.channel), badge(label, tone),
-        ...rateCells(perf?.campaigns?.[campaign.id], {openTracking: campaign.channel !== "email" || state.open_tracking, clickTracking: campaign.channel !== "email" || state.click_tracking})]};
+        ...rateCells(perf?.campaigns?.[campaign.id], {openTracking: campaign.channel !== "email" || (perf?.campaign_tracking?.[campaign.id]?.opens ?? state.open_tracking),
+          clickTracking: campaign.channel !== "email" || (perf?.campaign_tracking?.[campaign.id]?.clicks ?? state.click_tracking)})]};
     });
     const bulk = bulkRuns.filter(run => matches({...run, channel: "email"}, bulkPhase(run)[2])).map(run => {
       const [label, tone] = bulkPhase(run);

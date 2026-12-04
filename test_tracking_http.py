@@ -119,13 +119,25 @@ class TrackingHTTPTest(unittest.TestCase):
         for _ in range(125):
             st, h, _ = self.get(url, ua="Mozilla/5.0 Chrome/120")
             self.assertEqual((st, h["location"]), (302, "https://acme.test/book"))
-        recorded = self.server._tracking_hits["127.0.0.1"][1]
+        recorded = self.server._tracking_hits[("127.0.0.1", "m1")][1]
         self.assertEqual(recorded, 125)
         with self.desk.db() as db:
             n = db.execute("SELECT COUNT(*) FROM email_events").fetchone()[0]
         self.assertLessEqual(n, 120)
         # limited clicks with a bad token are still 404
         self.assertEqual(self.get("/t/c/m1.0." + "0" * 32)[0], 404)
+
+    def test_shared_proxy_ip_is_not_capped_across_different_emails(self):
+        # Gmail/Apple image proxies fetch for many recipients from one IP: every email's open must count.
+        for n in range(130):
+            self.assertEqual(self.get(self.path(self.t.open_url(f"m{5000 + n}")), ua="GoogleImageProxy")[0], 200)
+        with self.desk.db() as db:
+            refs = db.execute("SELECT COUNT(DISTINCT ref) FROM email_events WHERE kind='open'").fetchone()[0]
+        self.assertEqual(refs, 130)
+
+    def test_head_on_unknown_link_has_no_body(self):
+        st, _, body = self.get(self.path(self.t.click_url("m1", 77)), method="HEAD")
+        self.assertEqual((st, body), (404, b""))
 
     def test_legacy_pixel_still_records(self):
         calls = []
