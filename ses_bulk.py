@@ -284,7 +284,7 @@ class SesBulk:
         }
 
     def send(self, address, subject, body, unsubscribe_url, attempt_id,
-             from_email=None, from_name=None, reply_to=None):
+             from_email=None, from_name=None, reply_to=None, html_body=""):
         if not self.s.live:
             return f"demo-bulk-{attempt_id}"
         from botocore.exceptions import BotoCoreError, ClientError, EndpointConnectionError, NoCredentialsError
@@ -293,8 +293,11 @@ class SesBulk:
         clean_name = re.sub(r"[\r\n<>\"\\]", "", (from_name or "").strip())[:80]
         from_header = f"{clean_name} <{sender_email}>" if clean_name else sender_email
         reply_addr = (reply_to or self.s.ses_reply_to).strip()
+        content = {"Text": {"Data": body, "Charset": "UTF-8"}}
+        if html_body:
+            content["Html"] = {"Data": html_body, "Charset": "UTF-8"}
         copy = {"Subject": {"Data": subject, "Charset": "UTF-8"},
-                "Body": {"Text": {"Data": body, "Charset": "UTF-8"}},
+                "Body": content,
                 "Headers": [{"Name": "List-Unsubscribe", "Value": f"<{unsubscribe_url}>"},
                             {"Name": "List-Unsubscribe-Post", "Value": "List-Unsubscribe=One-Click"}]}
         reply = {"ReplyToAddresses": [reply_addr]} if reply_addr else {}

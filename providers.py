@@ -123,8 +123,10 @@ class Providers:
             payload = {
                 "From": s.email_from, "To": row["address"], "ReplyTo": s.email_reply_to,
                 "Subject": row["subject"], "TextBody": row["body"] + "\nUnsubscribe: {{{ pm:unsubscribe }}}",
-                "HtmlBody": row["html_body"], "TrackOpens": bool(row.get("id") and s.track_opens),
-                "TrackLinks": "HtmlAndText" if row.get("id") and s.track_clicks else "None",
+                "HtmlBody": row["html_body"],
+                # Our own engine (tracking.py) instruments the HTML before it gets here, so Postmark's
+                # native tracking stays off for every message; otherwise opens and clicks count twice.
+                "TrackOpens": False, "TrackLinks": "None",
                 "MessageStream": s.email_stream,
                 "Headers": [{"Name": "Auto-Submitted", "Value": "auto-generated"}],
             }
