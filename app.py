@@ -599,6 +599,9 @@ class Handler(BaseHTTPRequestHandler):
                     except LookupError:
                         raise Rejected(404, "Campaign was not found.") from None
                     self.output(200, payload)
+                elif path == "/api/tracking/settings":
+                    import tracking_settings
+                    self.output(200, tracking_settings.current(self.desk))
                 elif path == "/api/campaigns/bulk/assistant":
                     self.output(200, self.server.bulk_campaigns.assistant_catalog())
                 elif path == "/api/campaigns/bulk/domains":
@@ -976,6 +979,15 @@ class Handler(BaseHTTPRequestHandler):
             result = desk.compose_email(data)
         elif path == "/api/inbox/lookup":
             result = desk.lookup_email_recipient(data.get("email") or data.get("to") or "")
+        elif path == "/api/tracking/settings":
+            import tracking_settings
+            result = tracking_settings.save(desk, data, Invalid)
+        elif path == "/api/tracking/check-domain":
+            import tracking_settings
+            result = tracking_settings.check_domain(desk, field(data, "domain", 300))
+        elif path == "/api/tracking/campaign":
+            import tracking_settings
+            result = tracking_settings.set_campaign(desk, data.get("kind"), data.get("id"), data, Invalid)
         elif path == "/api/inbox/config":
             result = desk.mailbox.save_config(data, address_for, field, number, Invalid)
         elif path == "/api/inbox/disconnect":
@@ -1306,6 +1318,7 @@ def worker(desk, stop):
                 desk.recover_stale()
                 recovered = now_mono + 30
             classified = desk.process_inbound()
+            desk.tracking_nightly()
             if now_mono >= next_ai_tag:
                 if classify_pending_contacts(desk, limit=3):
                     classified = True

@@ -393,8 +393,15 @@ class Desk:
         self.voice = VoiceManager(self)
         from tracking import Tracker
         self.tracking = Tracker(self)
+        import tracking_settings
+        tracking_settings.apply(self)  # DB-saved tracking settings override the environment defaults
         if hasattr(self.providers, "attach_mailbox"):
             self.providers.attach_mailbox(self.mailbox)
+
+    def tracking_nightly(self):
+        """Nightly upkeep hook: purge old email events and refresh hot-lead status."""
+        import tracking_settings
+        return tracking_settings.nightly(self)
 
     def bump_event(self, kind="update"):
         with self._event_lock:

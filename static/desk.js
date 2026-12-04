@@ -1165,3 +1165,45 @@ window.addEventListener("hashchange", navigate);
 navigate();
 void run(null, refresh);
 schedulePulse();
+
+// ---- Email tracking settings (Settings -> Email Tracking) ----
+(() => {
+  const form = $("#settings-tracking-form");
+  if (!form) return;
+  const note = $("#settings-tracking-domain-note");
+
+  async function load() {
+    const t = await api("/api/tracking/settings");
+    const e = form.elements;
+    e.track_opens.checked = t.track_opens;
+    e.track_clicks.checked = t.track_clicks;
+    e.track_personal_emails.checked = t.track_personal_emails;
+    e.tracking_base_url.value = t.tracking_base_url === t.public_url.replace(/\/+$/, "") ? "" : t.tracking_base_url;
+    e.tracking_retention_days.value = t.tracking_retention_days;
+    note.textContent = "";
+  }
+
+  for (const tab of $$('[data-settings-tab="tracking"]')) {
+    tab.addEventListener("click", () => void load().catch(error => flash(error.message, true)));
+  }
+  listen(form, async e => {
+    await api("/api/tracking/settings", {
+      track_opens: e.track_opens.checked,
+      track_clicks: e.track_clicks.checked,
+      track_personal_emails: e.track_personal_emails.checked,
+      tracking_base_url: e.tracking_base_url.value.trim(),
+      tracking_retention_days: Number(e.tracking_retention_days.value || 395),
+    });
+    await load();
+    flash("Tracking settings saved.");
+  });
+  $("#settings-tracking-check")?.addEventListener("click", event => void run(event.currentTarget, async () => {
+    const domain = form.elements.tracking_base_url.value.trim();
+    if (!domain) {
+      note.textContent = "Using the app URL, so no CNAME is needed.";
+      return;
+    }
+    const result = await api("/api/tracking/check-domain", {domain});
+    note.textContent = (result.ok ? "OK: " : "Problem: ") + result.detail;
+  }));
+})();

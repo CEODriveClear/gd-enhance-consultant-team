@@ -10,6 +10,7 @@
 - T5 · Campaign analytics UI: engagement KPIs, opens/clicks chart (hour/day + table view), per-step, A vs B, top links, recent feed with bot toggle on both report pages; Click rate column in the campaigns list. 
 
 - Wave 2 integrated: T2–T5 merged; T5 fixture removed (UI now calls the real `/engagement` API); T4 report indexes moved into `schema.sql`. 231 tests pass.
+- T6 · Settings, contact timeline, lead signals: `tracking_settings.py` (DB-persisted tracking settings over env defaults, per-campaign `tracking_json` writer, CNAME check, hot-lead marking via `lead_status='interested'`, nightly purge hook `Desk.tracking_nightly`); Settings → Email Tracking tab, Studio launch toggles, Unibox contact email-activity timeline; Opened / Clicked / Did-not-open predicates in `segments.py`; 23 tests in `test_tracking_settings.py` (254 total pass).
 
 ## Remaining
 

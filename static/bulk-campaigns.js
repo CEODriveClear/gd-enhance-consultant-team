@@ -319,6 +319,11 @@
         ...approved.copy, request_id: requestId, confirmed: true, eligible: approved.eligible,
         audience_key: approved.audience_key, daily_cap: approved.daily_cap,
       });
+      const opens = $("#bulk-track-opens")?.checked !== false, clicks = $("#bulk-track-clicks")?.checked !== false;
+      if (!opens || !clicks) {
+        try { await api("/api/tracking/campaign", {kind: "bulk", id: data.id, opens, clicks}); }
+        catch (error) { notice("Scheduled, but tracking preferences were not saved: " + error.message, true); }
+      }
       if (dialog.open) await openReport(data.id);
     } catch (error) {
       notice(error.message, true);
