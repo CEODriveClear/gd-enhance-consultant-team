@@ -46,6 +46,7 @@
   --danger-border: #f8c5c5;
 
   --overlay: rgba(24, 24, 27, .42);
+  --dot: rgba(24, 24, 27, .14);
   --shadow-color: rgba(24, 24, 27, .08);
   --shadow-sm: 0 1px 2px rgba(24, 24, 27, .05);
   --shadow-md: 0 4px 14px rgba(24, 24, 27, .08);
@@ -96,6 +97,7 @@
   --danger-border: rgba(248, 113, 113, .34);
 
   --overlay: rgba(0, 0, 0, .6);
+  --dot: rgba(255, 255, 255, .1);
   --shadow-color: rgba(0, 0, 0, .4);
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, .3);
   --shadow-md: 0 6px 18px rgba(0, 0, 0, .35);
@@ -466,3 +468,23 @@ dialog::backdrop { background: var(--overlay) !important; backdrop-filter: none 
 
 /* Campaign Studio blueprint rail: wrap long step summaries inside their card. */
 .assistant-progress small { white-space: normal; }
+
+/* Inbox: the three columns fill the window and scroll on their own, so the message
+   list runs to the bottom of its column. The space below stays clear for the Call button. */
+@media (min-width: 881px) {
+  .unibox-shell { height: calc(100vh - 245px); min-height: 480px; }
+  .workspace:has(> [data-view="inbox"]:not([hidden])) { padding-bottom: 24px !important; }
+  .unibox-filters, .unibox-detail-pane { min-height: 0; overflow-y: auto; }
+  .unibox-thread-list { max-height: none; }
+}
+
+/* Dot grid behind the workspace (dot-field.js adds data-dots and the pointer canvas). */
+html[data-dots] {
+  background-color: var(--bg);
+  background-image: radial-gradient(circle at center, var(--dot) 1.15px, transparent 1.7px);
+  background-size: 22px 22px;
+  background-position: 0 0;
+  background-attachment: fixed;
+}
+html[data-dots] body { background: transparent; }
+.dot-field { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: -1; pointer-events: none; }

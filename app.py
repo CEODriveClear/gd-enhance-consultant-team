@@ -81,6 +81,7 @@ STATIC = {
     "/gd-enhance-banner.jpg": ("gd-enhance-banner.jpg", "image/jpeg"),
     "/unibox.css": ("unibox.css", "text/css; charset=utf-8"),
     "/unibox.js": ("unibox.js", "text/javascript; charset=utf-8"),
+    "/dot-field.js": ("dot-field.js", "text/javascript; charset=utf-8"),
     "/studio": ("studio.html", "text/html; charset=utf-8"),
     "/studio.css": ("studio.css", "text/css; charset=utf-8"),
     "/studio-player.css": ("studio-player.css", "text/css; charset=utf-8"),
