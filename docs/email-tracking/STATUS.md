@@ -15,11 +15,15 @@
 
 - Wave 3 integrated: T6 + T7 merged. Bulk per-run tracking choice now saved atomically with the run (was a follow-up call that could race the first sends). 259 tests pass.
 
+- Follow-ups (T8):
+  - Report KPIs consolidated: sequence and Studio report pages no longer repeat Open rate / Reply rate or the Recipients opened / clicked / replied cards; the engagement row (denominator `sent`) owns them. Send, Fail, Close, Queued, Opted out, Delivery issues stay. Overview summary unchanged.
+  - Chart axis, table and tooltips use `campaignDate` (same timezone as the activity feed, `state.timezone`). Day buckets are UTC-aligned and labelled at midday.
+  - Engagement audience filter (Opened / Clicked / Did not open): `criteria.engagement` via `desk.prospect_criteria` → `audience_source` (sequence campaigns, Studio, saved segments); selector in the segment builder and the sequence builder's inline filters; scale roll-ups are bypassed when it is set.
+  - Sequence builder "Track opens" / "Track link clicks": sent in the draft payload and written to `campaigns.tracking_json` inside the launch transaction (`queue_campaign`), no follow-up call.
+  - `Desk.demo_open(message_id, click=True)` / `POST /api/demo/open {click: true}` simulates a human click on the first tracked link; "Simulate click" button in the demo thread view.
+  - Inline `style=""` removed from `index.html` (classes in `style.css`); workspace bar wraps at narrow widths (no overflow at 375px).
+  - Tests: `test_tracking_followups.py` (9); `tools/check_engagement_browser.js` covers items 1, 2, 4, 6.
+
 ## Remaining (follow-ups)
 
-- Report page shows old and new KPI rows side by side (Open rate appears twice) — consolidate.
-- Chart axis uses browser time; activity feed uses campaign timezone — align them.
-- Wire `segments.engagement_predicate` (Opened / Clicked / Did not open) into the campaign and Studio audience builders.
-- Per-campaign tracking toggle in the sequence-campaign builder (backend `tracking_settings.set_campaign` is ready).
-- `demo_open` should also simulate a click.
-- Pre-existing: inline `style=""` in `static/index.html` (lines ~308, 1852, 2189) blocked by CSP; workspace bar overflows at 375px.
+- None.

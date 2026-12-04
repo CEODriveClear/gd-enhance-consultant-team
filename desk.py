@@ -891,6 +891,12 @@ class Desk:
         with self.db(True) as db:
             return self.queue_campaign(db, data)
 
+    @staticmethod
+    def tracking_choice(data):
+        """Per-campaign ``{"opens": bool, "clicks": bool}`` override saved atomically with the campaign."""
+        tracking = data.get("tracking") if isinstance(data.get("tracking"), dict) else {}
+        return {key: tracking[key] for key in ("opens", "clicks") if isinstance(tracking.get(key), bool)}
+
     def queue_campaign(self, db, data):
         if data.get("confirm_send") is not True:
             raise Invalid("Confirm the campaign send.")
@@ -921,11 +927,13 @@ class Desk:
         next_batch = contacts[-1]["id"] if has_more else None
         campaign = db.execute(
             """INSERT INTO campaigns(request_id,name,channel,subject,body,followup,delay_hours,auto_reply,auto_payment,
-                      created,offer_json,sequence_json,starts,next_batch,window_json,audience_json,variant_b_json)
-               VALUES (?,?,?,?,?,'',0,?,?,?,?,?,?,?,?,?,?)""",
+                      created,offer_json,sequence_json,starts,next_batch,window_json,audience_json,variant_b_json,
+                      tracking_json)
+               VALUES (?,?,?,?,?,'',0,?,?,?,?,?,?,?,?,?,?,?)""",
             (request_id, name, channel, subject, body, data.get("auto_reply") is True,
              data.get("auto_payment") is True, now(), json.dumps(offer), json.dumps(sequence), starts,
-             next_batch, json.dumps(window), json.dumps(audience), json.dumps(variant or {})),
+             next_batch, json.dumps(window), json.dumps(audience), json.dumps(variant or {}),
+             json.dumps(self.tracking_choice(data))),
         ).lastrowid
         db.executemany("INSERT INTO campaign_niche_sequences VALUES (?,?,?,?,?)", (
             (campaign, slug, copy["subject"], copy["body"], json.dumps(copy["steps"])) for slug, copy in overrides.items()
@@ -966,6 +974,10 @@ class Desk:
             facets, facet_values = segments.predicates(criteria["filters"])
             clauses += ["p.id IS NOT NULL", *selected, *facets]
             params += values + facet_values
+            if criteria.get("engagement"):
+                engaged, engaged_values = segments.engagement_predicate(criteria["engagement"])
+                clauses.append(engaged)
+                params += engaged_values
             if stage and stage != criteria["stage"]:
                 clauses.append(f"{prospects.STAGE_SQL}=?")
                 params.append(stage)
@@ -1477,8 +1489,11 @@ class Desk:
             raise Invalid("Choose a valid prospect stage.")
         if called not in ("", "called", "uncalled"):
             raise Invalid("Choose a valid call filter.")
-        return {"list_id": number({"list_id": 0, **data}, "list_id", 0), "q": field(data, "q", 120, False),
-                "stage": stage, "called": called, "filters": segments.clean_filters(data.get("filters", {}), Invalid)}
+        criteria = {"list_id": number({"list_id": 0, **data}, "list_id", 0), "q": field(data, "q", 120, False),
+                    "stage": stage, "called": called, "filters": segments.clean_filters(data.get("filters", {}), Invalid)}
+        if engagement := segments.clean_engagement(data.get("engagement"), Invalid):
+            criteria["engagement"] = engagement
+        return criteria
 
     def directory_settings(self, data):
         criteria = self.prospect_criteria(data)
@@ -2794,15 +2809,33 @@ class Desk:
                                   WHERE campaign_id=? AND contact_id=? AND kind='followup' AND status='queued'""",
                                (stamp, row["campaign_id"], row["contact_id"]))
 
-    def demo_open(self, message_id):
+    DEMO_BROWSER = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) "
+                    "Version/17.0 Safari/605.1.15")
+
+    def demo_open(self, message_id, click=False):
+        """Demo mode: simulate a person opening the email, or (``click``) clicking its first tracked link."""
+        from tracking import HONEYPOT_IDX, TOO_FAST_SECONDS
         with self.db() as db:
             row = db.execute(
-                """SELECT m.provider_id FROM messages m JOIN contacts c ON c.id=m.contact_id
+                """SELECT m.provider_id,m.track_ref,m.send_attempted FROM messages m JOIN contacts c ON c.id=m.contact_id
                    WHERE m.id=? AND m.status='accepted' AND c.channel='email'""", (message_id,),
             ).fetchone()
-        if not row:
-            raise Invalid("Select an email accepted by the demo sender.")
+            if not row:
+                raise Invalid("Select an email accepted by the demo sender.")
+            link = None
+            if click:
+                link = db.execute(
+                    "SELECT idx FROM email_links WHERE ref=? AND idx<? ORDER BY idx LIMIT 1",
+                    (row["track_ref"] or "", HONEYPOT_IDX)).fetchone() if row["track_ref"] else None
+                if link is None:
+                    raise Invalid("This email has no tracked link to click.")
         self.record_open(row["provider_id"])
+        if link is not None:
+            ref = row["track_ref"]
+            token = self.tracking.click_url(ref, link["idx"]).rsplit("/t/c/", 1)[1]
+            # A real person needs a moment; clicks inside TOO_FAST_SECONDS of the send are classed as scanners.
+            at = max(int(time.time()), (row["send_attempted"] or 0) + TOO_FAST_SECONDS)
+            self.tracking.record("click", token, method="GET", user_agent=self.DEMO_BROWSER, ip="203.0.113.7", at=at)
 
 
     def known_emails(self, addresses):

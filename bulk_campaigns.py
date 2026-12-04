@@ -112,7 +112,7 @@ def _normalize_domain(value):
 def _criteria_active(criteria):
     return bool(
         criteria.get("list_id") or criteria.get("q") or criteria.get("stage")
-        or criteria.get("called") or criteria.get("filters")
+        or criteria.get("called") or criteria.get("filters") or criteria.get("engagement")
     )
 
 
@@ -130,6 +130,8 @@ def _describe_criteria(criteria, list_name=""):
             if len(values) > 3:
                 labels.append(f"+{len(values) - 3} more")
             parts.append(", ".join(labels))
+    if criteria.get("engagement"):
+        parts.append(segments.ENGAGEMENT_FILTERS.get(criteria["engagement"], ""))
     if criteria.get("stage"):
         parts.append(f"Stage: {criteria['stage'].title()}")
     if criteria.get("called"):
@@ -556,7 +558,7 @@ class BulkCampaigns:
             return None
         if "criteria" in scope:
             criteria = scope["criteria"]
-            if criteria.get("q"):
+            if criteria.get("q") or criteria.get("engagement"):
                 return None
             return (
                 {"list_id": criteria["list_id"], "called": criteria["called"],

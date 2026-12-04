@@ -107,16 +107,19 @@ function listen(form, action) {
 }
 
 const dateFormatCache = new Map();
-function campaignDate(stamp, timezone = state.timezone) {
+const DATE_PARTS = {
+  full: {month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short"},
+  hour: {month: "short", day: "numeric", hour: "numeric"},
+  day: {month: "short", day: "numeric"},
+};
+// Every campaign timestamp (feed rows, chart axis, tooltips) goes through this formatter, so they share a timezone.
+function campaignDate(stamp, timezone = state.timezone, style = "full") {
   if (!stamp) return "—";
-  const key = timezone || "UTC";
+  const key = (timezone || "UTC") + "|" + style;
   let fmt = dateFormatCache.get(key);
   if (!fmt) {
-    if (dateFormatCache.size >= 8) dateFormatCache.clear();
-    fmt = new Intl.DateTimeFormat("en-US", {
-      timeZone: key, month: "short", day: "numeric", hour: "numeric",
-      minute: "2-digit", timeZoneName: "short",
-    });
+    if (dateFormatCache.size >= 16) dateFormatCache.clear();
+    fmt = new Intl.DateTimeFormat("en-US", {timeZone: timezone || "UTC", ...DATE_PARTS[style]});
     dateFormatCache.set(key, fmt);
   }
   return fmt.format(new Date(stamp * 1000));
@@ -584,6 +587,13 @@ async function openThread(id) {
     if (contact.channel === "email" && entry.status === "accepted" && state.mode === "demo" && !entry.opened) {
       box.append(control("Simulate open", async () => {
         await api("/api/demo/open", {message_id: entry.id});
+        await refresh();
+        await openThread(id);
+      }));
+    }
+    if (contact.channel === "email" && entry.status === "accepted" && state.mode === "demo") {
+      box.append(control("Simulate click", async () => {
+        await api("/api/demo/open", {message_id: entry.id, click: true});
         await refresh();
         await openThread(id);
       }));

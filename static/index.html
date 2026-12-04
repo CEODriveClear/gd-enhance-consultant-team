@@ -305,7 +305,7 @@
                   <option value="new">New</option><option value="attempted">Attempted</option><option value="engaged">Engaged</option>
                   <option value="qualified">Qualified</option><option value="booked">Booked</option><option value="won">Won</option><option value="lost">Closed</option>
                 </select>
-                <input id="prospect-bulk-owner" maxlength="80" placeholder="Assign owner…" aria-label="Bulk assign owner" style="max-width:150px;min-height:34px;">
+                <input id="prospect-bulk-owner" maxlength="80" placeholder="Assign owner…" aria-label="Bulk assign owner" class="bulk-owner-input">
                 <button type="button" id="prospect-bulk-apply-owner" class="secondary unibox-btn-xs">Assign</button>
                 <select id="prospect-bulk-list" aria-label="Add selected to list"><option value="">Add to list…</option></select>
                 <button type="button" id="prospect-bulk-dial" class="secondary unibox-btn-xs">☎ Power Dial</button>
@@ -1045,6 +1045,7 @@
                   <div id="campaign-inline-segment">
                     <div id="campaign-primary-filters" class="facet-grid"></div>
                     <details class="campaign-options"><summary>More filters</summary><div id="campaign-more-filters" class="facet-grid"></div></details>
+                    <label class="engagement-filter">Email engagement<select id="campaign-audience-engagement"><option value="">Anyone</option><option value="opened">Opened</option><option value="clicked">Clicked</option><option value="not_opened">Did not open</option></select></label>
                     <p class="campaign-hint" id="campaign-inline-scope" hidden></p>
                   </div>
                 </div>
@@ -1137,6 +1138,8 @@
                 <div class="campaign-rules">
                   <div><strong>Stop on reply</strong><p>Replies, delivery failures, and opt-outs stop the remaining follow-ups for the contact on this channel.</p></div>
                   <label class="check"><input name="auto_reply" type="checkbox"> Use AI to route and answer eligible replies.</label>
+                  <label class="check" data-email><input name="track_opens" type="checkbox" checked> Track opens</label>
+                  <label class="check" data-email><input name="track_clicks" type="checkbox" checked> Track link clicks</label>
                   <label class="check" id="pay-switch" hidden><input name="auto_payment" type="checkbox"> Include the configured payment link when requested.</label>
                 </div>
                 <p class="campaign-hint" id="campaign-window-hint"></p>
@@ -1853,7 +1856,7 @@
             <textarea name="notes" rows="3" maxlength="4000" placeholder="Quick call notes…"></textarea>
             <label class="quick-task-row">
               <small class="hint">Follow-up reminder:</small>
-              <select name="followup_days" style="min-height:30px;padding:3px 8px;font-size:0.78rem;">
+              <select name="followup_days" class="followup-days-select">
                 <option value="0">None</option>
                 <option value="1">Tomorrow</option>
                 <option value="2">In 2 days</option>
@@ -1996,6 +1999,7 @@
         <label>Segment name<input name="name" maxlength="100" placeholder="Dentists in Texas" required></label>
         <div id="segment-primary-filters" class="facet-grid"></div>
         <details class="campaign-options"><summary>More filters</summary><div id="segment-more-filters" class="facet-grid"></div></details>
+        <label class="engagement-filter">Email engagement<select id="segment-engagement"><option value="">Anyone</option><option value="opened">Opened</option><option value="clicked">Clicked</option><option value="not_opened">Did not open</option></select></label>
         <p class="campaign-hint" id="segment-inherited" hidden></p>
         <div id="segment-preview-roster" hidden></div>
         <p class="campaign-hint" id="segment-status" role="status"></p>
@@ -2195,7 +2199,7 @@
     <div class="pd-header">
       <div>
         <strong id="pd-title">Power Dialer</strong>
-        <small id="pd-progress" class="hint" style="margin-left:10px;"></small>
+        <small id="pd-progress" class="hint pd-progress-note"></small>
       </div>
       <div class="pd-stats">
         <span>Dialed: <strong id="pd-stat-dialed">0</strong></span>

@@ -164,6 +164,14 @@
     plannerRoster.show(hasAudience(selection) && (!inline || selection.channel === "sms") ? selection : null);
   }
 
+  const campaignEngagement = $("#campaign-audience-engagement");
+  campaignEngagement.addEventListener("change", () => {
+    inlineCriteria = SegmentUI.withEngagement(inlineCriteria, campaignEngagement.value);
+    fields.after_contact_id.value = 0;
+    showPlannerRoster();
+    changed();
+  });
+
   function changeInlineFilter(key, values) {
     inlineCriteria = SegmentUI.withFilter(inlineCriteria, key, values);
     fields.after_contact_id.value = 0;
@@ -175,6 +183,7 @@
     if (!selection) return;
     fields.audience_mode.value = "segment";
     inlineCriteria = selection.criteria || {filters: {}};
+    campaignEngagement.value = inlineCriteria.engagement || "";
     setSegmentChoices(selection.segment_id || 0);
     fields.after_contact_id.value = 0;
     showPlannerRoster();
@@ -200,15 +209,17 @@
     ["close_rate", "Close rate", "closed", "reached", "recipients closed (won)", "calendar-check"],
   ];
 
-  function rateCards(container, metrics, {openTracking = true} = {}) {
+  // Report pages show open/reply rates in the engagement row, so they pass ``skip`` to avoid repeating them.
+  const REPORT_SKIP = ["open_rate", "reply_rate"];
+  function rateCards(container, metrics, {skip = []} = {}) {
     const target = $(container);
     if (!target) return;
     if (!metrics) { target.replaceChildren(); return; }
-    target.replaceChildren(...RATE_INFO.map(([key, label, part, whole, caption, glyph]) => {
+    target.replaceChildren(...RATE_INFO.filter(([key]) => !skip.includes(key)).map(([key, label, part, whole, caption, glyph]) => {
       const card = node("div", undefined, "campaign-rate campaign-rate-" + key.replace("_rate", ""));
       const top = node("div", undefined, "campaign-metric-label");
       top.append(node("span", label), icon(glyph));
-      const value = node("strong", key === "open_rate" && !openTracking && !metrics.opened ? "Off" : percent(metrics[key]));
+      const value = node("strong", percent(metrics[key]));
       const bar = node("div", undefined, "campaign-rate-bar");
       const fill = node("span");
       fill.style.width = Math.min(100, Number(metrics[key]) || 0) + "%";
@@ -308,8 +319,10 @@
     return [wrap, note];
   }
 
-  const shortDate = (t, bucket) => new Date(t * 1000).toLocaleString([], bucket === "hour" ?
-    {month: "short", day: "numeric", hour: "numeric"} : {month: "short", day: "numeric"});
+  // Same timezone as the activity feed (campaignDate). Day buckets start at UTC midnight, so label them at midday
+  // to keep the calendar date stable in any US/EU timezone.
+  const shortDate = (t, bucket) => bucket === "hour" ? campaignDate(t, state.timezone, "hour") :
+    campaignDate(t + 12 * 3600, state.timezone, "day");
 
   function engagementChart(data, view) {
     const {points, bucket} = data.timeline;
@@ -657,13 +670,11 @@
     $("#campaign-report-pause").hidden = !active;
     $("#campaign-report-pause").textContent = data.paused ? "Resume" : "Pause";
     $("#campaign-report-cancel").hidden = !active;
-    rateCards("#campaign-report-rates", data.metrics, {openTracking: payload.channel === "email" && state.open_tracking});
+    rateCards("#campaign-report-rates", data.metrics, {skip: REPORT_SKIP});
     metricCards("#campaign-report-metrics", [
       ["Accepted", totals("accepted"), "send"], ["Delivered", totals("delivered"), "calendar-check"],
-      ["Recipients replied", totals("replied"), "message-square"], ["Queued", totals("queued"), "calendar-check"],
+      ["Queued", totals("queued"), "calendar-check"],
       ["Opted out", totals("opted_out"), "mail"], ["Delivery issues", totals("issues"), "triangle-alert"],
-      ...(payload.channel === "email" && state.open_tracking ? [["Recipients opened", totals("opened"), "mail"]] : []),
-      ...(payload.channel === "email" && state.click_tracking ? [["Recipients clicked", totals("clicked"), "mail-search"]] : []),
     ]);
     $("#campaign-report-variants").hidden = !payload.variant_b;
     if (payload.variant_b) rows("campaign-variant-rows", data.stats.map(row => [
@@ -768,11 +779,11 @@
     $("#bulk-report-pause").hidden = !live;
     $("#bulk-report-pause").textContent = data.status === "paused" ? "Resume" : "Pause";
     $("#bulk-report-cancel").hidden = !live;
-    rateCards("#bulk-report-rates", m, {openTracking: data.open_tracking});
+    rateCards("#bulk-report-rates", m, {skip: REPORT_SKIP});
     metricCards("#bulk-report-metrics", [
       ["Audience", m.audience, "send"], ["Sent", m.sent, "mail"], ["Delivered", m.delivered, "calendar-check"],
-      ["Failed / bounced", m.failed, "triangle-alert"], ["Opened", m.opened, "mail-search"],
-      ["Replied", m.replied, "message-square"], ["Meetings booked", m.booked, "calendar-check"],
+      ["Failed / bounced", m.failed, "triangle-alert"],
+      ["Meetings booked", m.booked, "calendar-check"],
       ["Closed (won)", m.closed, "calendar-check"], ["Skipped", data.skipped, "mail"], ["Still queued", m.queued, "send"],
     ]);
     const sender = [data.from_name, data.from_email ? "<" + data.from_email + ">" : ""].filter(Boolean).join(" ");
@@ -887,6 +898,7 @@
         timezone: fields.send_timezone.value, daily_limit: fields.daily_limit.valueAsNumber},
       auto_reply: fields.auto_reply.checked && !fields.auto_reply.disabled,
       auto_payment: fields.auto_payment.checked && state.payments_ready,
+      tracking: {opens: fields.track_opens.checked, clicks: fields.track_clicks.checked},
       brief: fields.brief.value, tone: fields.tone.value, ai_followups: Number(fields.ai_followups.value),
     };
   }
@@ -939,6 +951,9 @@
     copyTarget = null;
     nicheCopy = new Map(Object.entries(data.niche_sequences || {}));
     inlineCriteria = data.criteria || {filters: {}};
+    campaignEngagement.value = inlineCriteria.engagement || "";
+    fields.track_opens.checked = data.tracking?.opens !== false;
+    fields.track_clicks.checked = data.tracking?.clicks !== false;
     primaryFilters.render({}, inlineCriteria.filters);
     moreFilters.render({}, inlineCriteria.filters);
     fields.audience_mode.value = data.list_id && !data.criteria && !data.segment_id ? "list" : "segment";

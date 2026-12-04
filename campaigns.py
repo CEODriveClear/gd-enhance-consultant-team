@@ -128,6 +128,11 @@ class Campaigns:
                 raise Invalid("Use a valid variant B.")
             clean["variant_b"] = {"body": field(variant, "body", limit, False),
                                   "subject": field(variant, "subject", 130, False)}
+        tracking = payload.get("tracking")
+        if tracking is not None:
+            if not isinstance(tracking, dict):
+                raise Invalid("Use valid tracking settings.")
+            clean["tracking"] = {key: tracking[key] for key in ("opens", "clicks") if isinstance(tracking.get(key), bool)}
         clean["segment_id"] = number({"segment_id": 0, **payload}, "segment_id", 0)
         if payload.get("criteria") is not None or "filters" in payload:
             clean["criteria"] = self.desk.prospect_criteria(payload.get("criteria", payload))
@@ -314,7 +319,7 @@ class Campaigns:
         if not scale.ready(db):
             return None
         if criteria := scope.get("criteria"):
-            if criteria["q"]:
+            if criteria["q"] or criteria.get("engagement"):
                 return None
             return {key: criteria[key] for key in ("list_id", "filters", "called")} | {
                 "stage": criteria["stage"] or scope["stage"],

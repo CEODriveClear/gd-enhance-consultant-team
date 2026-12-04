@@ -1035,7 +1035,7 @@ class Handler(BaseHTTPRequestHandler):
             desk.receive(contact["channel"], contact["address"], field(data, "body", 4000),
                          "demo:" + uuid.uuid4().hex)
         elif path == "/api/demo/open" and not self.settings.live:
-            desk.demo_open(number(data, "message_id"))
+            desk.demo_open(number(data, "message_id"), click=data.get("click") is True)
         else:
             raise Rejected(404, "Action not found.")
         self.output(200, result)
