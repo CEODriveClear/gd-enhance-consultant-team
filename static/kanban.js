@@ -95,7 +95,7 @@
 
         const acts = node("div", undefined, "kanban-card-actions");
         if (card.phone) {
-          const callBtn = node("button", "☎", "kanban-mini-btn");
+          const callBtn = node("button", "Call", "kanban-mini-btn");
           callBtn.type = "button";
           callBtn.title = "Call " + card.phone;
           callBtn.addEventListener("click", ev => {

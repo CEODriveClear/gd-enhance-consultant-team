@@ -55,15 +55,35 @@
     return geography;
   }
 
+  // Globe colors for each color mode. The page's light/dark toggle swaps these.
+  const PALETTES = {
+    light: {
+      glow: ["rgba(37,99,235,.55)", "rgba(37,99,235,.3)", "rgba(37,99,235,.08)", "rgba(37,99,235,0)"],
+      halo: ["rgba(37,99,235,0)", "rgba(37,99,235,.10)", "rgba(37,99,235,.03)", "rgba(37,99,235,0)"],
+      ocean: ["#ffffff", "#f4f6fa", "#e9edf4", "#dfe5ee"],
+      rim: ["rgba(37,99,235,.55)", "rgba(37,99,235,.35)", "rgba(37,99,235,.3)", "rgba(37,99,235,.5)"],
+      land: ["rgba(82,82,91,.42)", "rgba(82,82,91,.36)", "rgba(82,82,91,.3)"],
+      graticule: "rgba(24,24,27,.07)", boundaries: "rgba(82,82,91,.18)", coast: "rgba(82,82,91,.45)",
+      dot: "#2563eb", highlight: "#1d4ed8", ring: "#2563eb",
+    },
+    dark: {
+      glow: ["rgba(96,165,250,.7)", "rgba(96,165,250,.38)", "rgba(96,165,250,.1)", "rgba(96,165,250,0)"],
+      halo: ["rgba(96,165,250,0)", "rgba(96,165,250,.12)", "rgba(96,165,250,.04)", "rgba(96,165,250,0)"],
+      ocean: ["#2a2a30", "#202024", "#1a1a1e", "#151518"],
+      rim: ["rgba(147,197,253,.7)", "rgba(96,165,250,.5)", "rgba(96,165,250,.4)", "rgba(147,197,253,.6)"],
+      land: ["rgba(212,212,216,.5)", "rgba(161,161,170,.42)", "rgba(161,161,170,.32)"],
+      graticule: "rgba(255,255,255,.06)", boundaries: "rgba(161,161,170,.2)", coast: "rgba(212,212,216,.45)",
+      dot: "#60a5fa", highlight: "#bfdbfe", ring: "#93c5fd",
+    },
+  };
+  let colors = PALETTES[document.documentElement.dataset.theme === "dark" ? "dark" : "light"];
+
   function pointGlow() {
     const sprite = document.createElement("canvas");
     sprite.width = sprite.height = 48;
     const context = sprite.getContext("2d");
     const gradient = context.createRadialGradient(24, 24, 1, 24, 24, 24);
-    gradient.addColorStop(0, "rgba(156,234,220,.76)");
-    gradient.addColorStop(.27, "rgba(105,205,194,.43)");
-    gradient.addColorStop(.62, "rgba(67,171,169,.1)");
-    gradient.addColorStop(1, "rgba(67,171,169,0)");
+    [0, .27, .62, 1].forEach((stop, i) => gradient.addColorStop(stop, colors.glow[i]));
     context.fillStyle = gradient;
     context.fillRect(0, 0, 48, 48);
     return sprite;
@@ -132,6 +152,13 @@
         frame = requestAnimationFrame(paint);
       }
     }
+
+    document.addEventListener("gd:theme", event => {
+      colors = PALETTES[event.detail === "dark" ? "dark" : "light"];
+      sprite = undefined;
+      cachedBackdrop = undefined;
+      schedule();
+    });
 
     function setSpinning(value) {
       spinning = value;
@@ -245,19 +272,13 @@
 
     function drawSphere(x, y, radius) {
       const halo = context.createRadialGradient(x, y, radius * .94, x, y, radius * 1.18);
-      halo.addColorStop(0, "rgba(142,112,254,0)");
-      halo.addColorStop(.25, "rgba(139,112,255,.29)");
-      halo.addColorStop(.59, "rgba(102,86,241,.095)");
-      halo.addColorStop(1, "rgba(85,70,220,0)");
+      [0, .25, .59, 1].forEach((stop, i) => halo.addColorStop(stop, colors.halo[i]));
       context.fillStyle = halo;
       context.fillRect(x - radius * 1.18, y - radius * 1.18, radius * 2.36, radius * 2.36);
 
       const ocean = context.createRadialGradient(x - radius * .42, y - radius * .42, radius * .03,
         x + radius * .11, y + radius * .11, radius * 1.19);
-      ocean.addColorStop(0, "#282952");
-      ocean.addColorStop(.48, "#161c3f");
-      ocean.addColorStop(.87, "#10132c");
-      ocean.addColorStop(1, "#0a0d25");
+      [0, .48, .87, 1].forEach((stop, i) => ocean.addColorStop(stop, colors.ocean[i]));
       context.fillStyle = ocean;
       context.beginPath();
       context.arc(x, y, radius, 0, orbit);
@@ -266,10 +287,7 @@
 
     function drawRim(x, y, radius) {
       const atmosphere = context.createLinearGradient(x - radius * .82, y - radius * .74, x + radius * .78, y + radius * .75);
-      atmosphere.addColorStop(0, "rgba(205,191,255,.97)");
-      atmosphere.addColorStop(.36, "rgba(145,134,255,.84)");
-      atmosphere.addColorStop(.72, "rgba(95,112,236,.6)");
-      atmosphere.addColorStop(1, "rgba(152,101,251,.78)");
+      [0, .36, .72, 1].forEach((stop, i) => atmosphere.addColorStop(stop, colors.rim[i]));
       context.strokeStyle = atmosphere;
       context.lineWidth = 1.35;
       context.beginPath();
@@ -311,9 +329,7 @@
     function drawTexture(transform, x, y, radius) {
       const size = clamp(radius / 190, .7, 1.6);
       const light = context.createLinearGradient(x - radius, y - radius, x + radius, y + radius);
-      light.addColorStop(0, "rgba(188,180,247,.74)");
-      light.addColorStop(.53, "rgba(149,151,221,.58)");
-      light.addColorStop(1, "rgba(106,123,198,.39)");
+      [0, .53, 1].forEach((stop, i) => light.addColorStop(stop, colors.land[i]));
       context.fillStyle = light;
       context.beginPath();
       for (let i = 0; i < land.points.length; i += 3) {
@@ -376,11 +392,11 @@
       context.drawImage(sprite, px - glow, py - glow, glow * 2, glow * 2);
       context.globalAlpha = 1;
       context.beginPath();
-      context.fillStyle = "#c2fff4";
+      context.fillStyle = colors.highlight;
       context.arc(px, py, dot * 1.27, 0, orbit);
       context.fill();
       context.beginPath();
-      context.strokeStyle = "#9cecdf";
+      context.strokeStyle = colors.ring;
       context.lineWidth = 1;
       context.arc(px, py, dot * 2 + 3, 0, orbit);
       context.stroke();
@@ -392,7 +408,7 @@
       const phase = now * .00145;
       // Batch ambient non-glowing dots so tens of thousands of cities render smoothly.
       context.globalAlpha = .58;
-      context.fillStyle = "#86dace";
+      context.fillStyle = colors.dot;
       context.beginPath();
       for (let i = 0; i < visibleDots.length; i++) {
         const entry = visibleDots[i];
@@ -417,7 +433,7 @@
         context.drawImage(sprite, px - glow, py - glow, glow * 2, glow * 2);
         context.globalAlpha = .48 + pulse * .24;
         context.beginPath();
-        context.fillStyle = "#86dace";
+        context.fillStyle = colors.dot;
         context.arc(px, py, dot, 0, orbit);
         context.fill();
       }
@@ -439,11 +455,11 @@
         return;
       }
       drawSphere(x, y, radius);
-      drawLines(graticule, transform, x, y, radius, "rgba(135,181,230,.19)", .6);
+      drawLines(graticule, transform, x, y, radius, colors.graticule, .6);
       if (land) {
         drawTexture(transform, x, y, radius);
-        drawLines(land.boundaries, transform, x, y, radius, "rgba(153,147,225,.28)", .62);
-        drawLines(land.coast, transform, x, y, radius, "rgba(175,170,248,.68)", .8);
+        drawLines(land.boundaries, transform, x, y, radius, colors.boundaries, .62);
+        drawLines(land.coast, transform, x, y, radius, colors.coast, .8);
       }
       drawRim(x, y, radius);
       if (stationary && backdropContext) {

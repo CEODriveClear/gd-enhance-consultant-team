@@ -1,28 +1,41 @@
 "use strict";
 
 (() => {
-  const THEME_KEY = "gd_theme";
-  const THEMES = [
-    {id: "superneon", name: "Superneon Dark", desc: "Violet, magenta & mint signature workspace", swatches: ["#07060d", "#a855f7", "#e879f9", "#5eead4"]},
-    {id: "obsidian", name: "Obsidian & Champagne Gold", desc: "Executive obsidian slate with warm gold accents", swatches: ["#09090b", "#d4af37", "#f0d78c", "#6ee7b7"]},
-    {id: "espresso", name: "Warm Espresso & Copper", desc: "Rich dark espresso with terracotta copper highlights", swatches: ["#120d0a", "#d97745", "#f3b58e", "#67e8c9"]},
-    {id: "light", name: "Clean Daylight", desc: "Crisp high-contrast light surface for bright offices", swatches: ["#f5f6fb", "#ffffff", "#7c3aed", "#0d9488"]},
+  const MODE_KEY = "gd_color_mode";
+  const MODES = [
+    {id: "light", name: "Light", desc: "White surfaces with dark text. Best in bright rooms."},
+    {id: "dark", name: "Dark", desc: "Neutral grey surfaces. Easier on the eyes at night."},
   ];
 
-  function applyTheme(id) {
-    const valid = THEMES.some(t => t.id === id) ? id : "superneon";
-    document.documentElement.dataset.theme = valid;
-    try { localStorage.setItem(THEME_KEY, valid); } catch {}
-    for (const card of $$(".theme-card")) {
-      card.setAttribute("aria-pressed", String(card.dataset.themeId === valid));
-    }
+  function currentMode() {
+    return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
   }
 
-  try {
-    applyTheme(localStorage.getItem(THEME_KEY) || "superneon");
-  } catch {
-    applyTheme("superneon");
+  function syncThemeControls() {
+    const mode = currentMode();
+    for (const card of $$(".theme-card")) card.setAttribute("aria-pressed", String(card.dataset.themeId === mode));
+    const next = mode === "dark" ? "light" : "dark";
+    for (const btn of $$("[data-theme-toggle]")) {
+      btn.setAttribute("aria-label", "Switch to " + next + " mode");
+      btn.title = "Switch to " + next + " mode";
+    }
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.content = mode === "dark" ? "#111113" : "#f6f6f7";
   }
+
+  function applyTheme(id) {
+    const mode = id === "dark" ? "dark" : "light";
+    const changed = currentMode() !== mode;
+    document.documentElement.dataset.theme = mode;
+    try { localStorage.setItem(MODE_KEY, mode); } catch {}
+    syncThemeControls();
+    if (changed) document.dispatchEvent(new CustomEvent("gd:theme", {detail: mode}));
+  }
+
+  syncThemeControls();
+  document.addEventListener("click", event => {
+    if (event.target.closest("[data-theme-toggle]")) applyTheme(currentMode() === "dark" ? "light" : "dark");
+  });
 
   const dialog = $("#workspace-settings-dialog");
   if (!dialog) {
@@ -44,25 +57,18 @@
   function renderThemes() {
     const grid = $("#settings-theme-grid");
     if (!grid) return;
-    const current = document.documentElement.dataset.theme || "superneon";
-    grid.replaceChildren(...THEMES.map(t => {
+    grid.replaceChildren(...MODES.map(t => {
       const btn = node("button", undefined, "theme-card");
       btn.type = "button";
       btn.dataset.themeId = t.id;
-      btn.setAttribute("aria-pressed", String(current === t.id));
-      const sw = node("div", undefined, "theme-swatches");
-      for (const hex of t.swatches) {
-        const dot = node("span");
-        dot.style.background = hex;
-        sw.append(dot);
-      }
-      btn.append(sw, node("strong", t.name), node("small", t.desc, "hint"));
-      btn.addEventListener("click", () => {
-        applyTheme(t.id);
-        flash(`Theme switched to ${t.name}.`);
-      });
+      const preview = node("span", undefined, "theme-preview theme-preview-" + t.id);
+      preview.setAttribute("aria-hidden", "true");
+      preview.append(node("span"), node("span"), node("span"));
+      btn.append(preview, node("strong", t.name), node("small", t.desc, "hint"));
+      btn.addEventListener("click", () => applyTheme(t.id));
       return btn;
     }));
+    syncThemeControls();
   }
 
   async function loadUsers() {
@@ -154,7 +160,7 @@
         acts.append(checkBtn, delBtn);
         const capText = `${mb.sent_today}/${mb.effective_cap}` + (mb.warmup_enabled ? ` (warmup → ${mb.daily_cap})` : "");
         const nameCell = node("div");
-        nameCell.append(node("span", mb.email + (mb.is_primary ? " ★" : "")));
+        nameCell.append(node("span", mb.email + (mb.is_primary ? " (primary)" : "")));
         if (mb.healthy === false) {
           const warn = node("small", "Out of rotation: " + (mb.health_error || "sending failed") +
             " Save this mailbox again after fixing it.", "danger-text");
@@ -219,5 +225,6 @@
   }
 
   $("#global-settings-toggle")?.addEventListener("click", () => openSettings("appearance"));
+  $("#sidebar-settings")?.addEventListener("click", () => openSettings("appearance"));
   window.GDSettings = {applyTheme, open: openSettings};
 })();

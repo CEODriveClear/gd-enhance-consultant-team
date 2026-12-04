@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#07060d">
+  <meta name="theme-color" content="#f6f6f7">
+  <script src="/theme-init.js"></script>
   <title>GD Enhance Consultant Team</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="icon" href="/favicon.ico" sizes="32x32">
@@ -11,12 +12,11 @@
   <link rel="stylesheet" href="/premium.css">
   <link rel="stylesheet" href="/prospect-directory.css">
   <link rel="stylesheet" href="/workspace-brand.css">
-  <link rel="stylesheet" href="/tokens.css">
   <link rel="stylesheet" href="/upgrades.css">
-  <script defer src="/orbit.js"></script>
   <link rel="stylesheet" href="/campaigns.css">
   <link rel="stylesheet" href="/campaign-assistant.css">
   <link rel="stylesheet" href="/unibox.css">
+  <link rel="stylesheet" href="/app.css">
   <script defer src="/desk.js"></script>
   <script defer src="/kanban.js"></script>
   <script defer src="/tasks.js"></script>
@@ -29,10 +29,6 @@
   <script defer src="/campaign-assistant.js"></script>
   <script defer src="/atlas.js"></script>
   <script defer src="/prospect-map.js"></script>
-  <script defer src="/lead-finder.js"></script>
-  <script defer src="/people-finder.js"></script>
-  <link rel="stylesheet" href="/people-finder.css">
-  <script defer src="/territory.js"></script>
   <script defer src="/mission-globe.js"></script>
   <script defer src="/mission.js"></script>
 </head>
@@ -103,27 +99,22 @@
           <div class="mission-location" id="mission-location" aria-live="polite" hidden>
             <div><strong id="mission-location-name"></strong><small id="mission-location-count"></small></div>
             <div class="mission-loc-actions">
-              <button type="button" id="mission-location-dial" class="secondary unibox-btn-xs">☎ Power Dial</button>
-              <button type="button" id="mission-location-campaign" class="secondary unibox-btn-xs">✦ Campaign</button>
-              <a id="mission-location-link" href="#territory">Open territory <span class="icon i-arrow-up-right" aria-hidden="true"></span></a>
+              <button type="button" id="mission-location-dial" class="secondary unibox-btn-xs">Power dial</button>
+              <button type="button" id="mission-location-campaign" class="secondary unibox-btn-xs">Start campaign</button>
             </div>
           </div>
           <div class="mission-hotspots" id="mission-hotspots" role="group" aria-label="Top prospect cities" hidden></div>
           <p id="mission-coverage" role="status">Loading prospect locations…</p>
-          <a href="#territory">Territory <span class="icon i-arrow-up-right" aria-hidden="true"></span></a>
         </div>
       </section>
     </div>
     <nav class="mission-dock" aria-label="Workspace">
-      <a href="#mission" data-page="mission"><span class="icon i-orbit" aria-hidden="true"></span>Mission</a>
-      <a href="#territory" data-page="territory"><span class="icon i-map" aria-hidden="true"></span>Territory</a>
-      <a href="#overview" data-page="overview"><span class="icon i-layers" aria-hidden="true"></span>Pipeline</a>
-      <a href="#lists" data-page="lists" data-private hidden><span class="icon i-users-round" aria-hidden="true"></span>Lists</a>
-      <a href="#leads" data-page="leads" data-private hidden><span class="icon i-scan-search" aria-hidden="true"></span>Leads</a>
-      <a href="#discovery" data-page="discovery" data-private hidden><span class="icon i-mail-search" aria-hidden="true"></span>Email</a>
-      <a href="#inbox" data-page="inbox" data-private hidden><span class="icon i-inbox" aria-hidden="true"></span>Inbox</a>
-      <a href="#campaigns" data-page="campaigns" data-private hidden><span class="icon i-send" aria-hidden="true"></span>Campaigns</a>
-      <a href="#appointments" data-page="appointments" data-private hidden><span class="icon i-calendar-days" aria-hidden="true"></span>Appointments</a>
+      <a href="#mission" data-page="mission">Mission</a>
+      <a href="#overview" data-page="overview">Prospects</a>
+      <a href="#inbox" data-page="inbox" data-private hidden>Inbox</a>
+      <a href="#calls" data-page="calls" data-private hidden>Calls</a>
+      <a href="#campaigns" data-page="campaigns" data-private hidden>Campaigns</a>
+      <a href="#appointments" data-page="appointments" data-private hidden>Appointments</a>
     </nav>
     <div id="mission-today" class="mission-today" aria-label="Today's Focus" hidden></div>
     <dialog id="mission-settings" class="goal-dialog" aria-labelledby="goal-settings-title">
@@ -143,47 +134,35 @@
     </dialog>
   </div>
   <div id="map-tooltip" class="map-tooltip" role="tooltip" hidden></div>
-  <aside class="sidebar sidebar-rail" id="app-sidebar">
+  <aside class="sidebar" id="app-sidebar">
     <div class="sidebar-header">
-      <a class="brand" href="#overview" data-tooltip="GD Enhance"><span class="monogram" aria-hidden="true"><span class="icon i-orbit"></span></span><span class="brand-copy"><strong>GD Enhance</strong><small>Consultant Team</small></span></a>
+      <a class="brand" href="#mission"><span class="monogram" aria-hidden="true">GD</span><span class="brand-copy"><strong>GD Enhance</strong><small>Consultant Team</small></span></a>
       <button type="button" class="icon-button" id="nav-toggle" aria-label="Toggle navigation" aria-controls="workspace-nav" aria-expanded="false"><span class="icon i-menu" aria-hidden="true"></span></button>
     </div>
     <nav id="workspace-nav" aria-label="CRM workspace">
-      <div class="nav-group">
-        <p class="nav-label">Command</p>
-        <a href="#mission" data-page="mission" data-tooltip="Mission" data-private hidden><span class="icon i-orbit" aria-hidden="true"></span><span class="nav-text">Mission</span></a>
-        <a href="#territory" data-page="territory" data-tooltip="Territory" data-private hidden><span class="icon i-map" aria-hidden="true"></span><span class="nav-text">Territory</span></a>
-      </div>
-      <div class="nav-group">
-        <p class="nav-label">Pipeline</p>
-        <a href="#overview" data-page="overview" data-tooltip="Prospects"><span class="icon i-layers" aria-hidden="true"></span><span class="nav-text">Prospects</span></a>
-        <a href="#lists" data-page="lists" data-tooltip="Customer lists" data-private hidden><span class="icon i-users-round" aria-hidden="true"></span><span class="nav-text">Customer lists</span></a>
-        <a href="#leads" data-page="leads" data-tooltip="Lead Finder" data-private hidden><span class="icon i-scan-search" aria-hidden="true"></span><span class="nav-text">Lead Finder</span></a>
-        <a href="#discovery" data-page="discovery" data-tooltip="Email finder" data-private hidden><span class="icon i-mail-search" aria-hidden="true"></span><span class="nav-text">Email finder</span></a>
-      </div>
-      <div class="nav-group" data-private hidden>
-        <p class="nav-label">Outreach</p>
-        <a href="#inbox" data-page="inbox" data-tooltip="Unibox · Email & Calls"><span class="icon i-inbox" aria-hidden="true"></span><span class="nav-text">Unibox</span><span id="nav-unibox-badge" class="nav-badge" hidden>0</span></a>
-        <a href="#campaigns" data-page="campaigns" data-tooltip="Campaigns"><span class="icon i-send" aria-hidden="true"></span><span class="nav-text">Campaigns</span></a>
-        <a href="#appointments" data-page="appointments" data-tooltip="Appointments"><span class="icon i-calendar-days" aria-hidden="true"></span><span class="nav-text">Appointments</span></a>
-      </div>
+      <a href="#mission" data-page="mission" data-private hidden><span class="icon i-orbit" aria-hidden="true"></span><span class="nav-text">Mission</span></a>
+      <a href="#overview" data-page="overview"><span class="icon i-layers" aria-hidden="true"></span><span class="nav-text">Prospects</span></a>
+      <a href="#inbox" data-page="inbox" data-private hidden><span class="icon i-inbox" aria-hidden="true"></span><span class="nav-text">Inbox</span><span id="nav-unibox-badge" class="nav-badge" hidden>0</span></a>
+      <a href="#calls" data-page="calls" data-private hidden><span class="icon i-phone" aria-hidden="true"></span><span class="nav-text">Calls</span></a>
+      <a href="#campaigns" data-page="campaigns" data-private hidden><span class="icon i-send" aria-hidden="true"></span><span class="nav-text">Campaigns</span></a>
+      <a href="#appointments" data-page="appointments" data-private hidden><span class="icon i-calendar-days" aria-hidden="true"></span><span class="nav-text">Appointments</span></a>
     </nav>
-    <div class="connection">
-      <div class="connection-meta" data-tooltip="Workspace status"><strong id="mode">Connecting…</strong><small id="connection"></small></div>
-      <div class="rail-footer-actions">
-        <button type="button" id="rail-expand-toggle" class="rail-icon-btn" data-tooltip="Expand sidebar" aria-label="Expand or collapse sidebar"><span class="icon i-chevron-right" aria-hidden="true"></span><span class="nav-text">Collapse</span></button>
-        <button type="button" id="sign-out" class="rail-icon-btn" data-tooltip="Sign out" hidden><span class="icon i-log-out" aria-hidden="true"></span><span class="nav-text">Sign out</span></button>
+    <div class="sidebar-footer">
+      <button type="button" class="nav-button" id="sidebar-settings" data-private hidden><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span class="nav-text">Settings</span></button>
+      <a class="nav-button nav-minor" href="/studio" data-private hidden>Studio portal <span class="icon i-arrow-up-right" aria-hidden="true"></span></a>
+      <div class="connection">
+        <div class="connection-meta"><strong id="mode">Connecting…</strong><small id="connection"></small></div>
+        <button type="button" id="sign-out" class="nav-button" hidden><span class="icon i-log-out" aria-hidden="true"></span><span class="nav-text">Sign out</span></button>
       </div>
     </div>
   </aside>
   <div class="workspace-shell">
   <header class="workspace-bar">
-    <div class="workspace-path"><span class="icon i-panels-top-left" aria-hidden="true"></span><span>Workspace</span><span class="icon i-chevron-right" aria-hidden="true"></span><strong id="workspace-page">Prospect map</strong></div>
+    <div class="workspace-path"><strong id="workspace-page">Prospects</strong></div>
     <div class="workspace-bar-right">
-      <a class="button secondary unibox-btn-sm" href="/studio" data-private hidden title="Open Production Pipeline & Editor Portal">🎬 Studio Portal</a>
-      <button type="button" class="secondary unibox-btn-sm unibox-call-pill" id="global-dialer-toggle" data-private hidden title="Open floating call keypad">☎ Call</button>
-      <button type="button" class="secondary unibox-btn-sm" id="global-settings-toggle" data-private hidden title="Themes, Team & Mailboxes">⚙ Settings</button>
-      <button type="button" class="workspace-search" id="workspace-search" data-private hidden><span class="icon i-search" aria-hidden="true"></span><span>Search or jump</span><kbd aria-hidden="true">/</kbd></button>
+      <button type="button" class="workspace-search" id="workspace-search" data-private hidden><span class="icon i-search" aria-hidden="true"></span><span>Search or jump to…</span><kbd aria-hidden="true">/</kbd></button>
+      <button type="button" class="icon-button theme-toggle" data-theme-toggle aria-label="Switch to dark mode" title="Switch to dark mode"><svg class="ui-icon theme-icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg><svg class="ui-icon theme-icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
+      <button type="button" class="icon-button" id="global-settings-toggle" data-private hidden aria-label="Settings" title="Settings"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>
     </div>
   </header>
   <main class="workspace" id="main-content" tabindex="-1">
@@ -193,15 +172,14 @@
         <div><p class="eyebrow">Pipeline</p><h1>Prospect Map</h1><p>Track every prospect from first contact to closed deal.</p></div>
         <div class="actions" data-private hidden>
           <button type="button" id="prospect-new-open" class="primary"><span class="icon i-plus" aria-hidden="true"></span>New prospect</button>
-          <button type="button" id="prospect-power-dial" class="secondary">☎ Power Dial</button>
+          <button type="button" id="prospect-power-dial" class="secondary">Power Dial</button>
           <button type="button" id="prospect-export-csv" class="secondary">Export CSV</button>
           <a class="button secondary prospect-new-campaign" href="#campaigns/assistant" aria-label="New campaign" title="New campaign"><span class="icon i-send" aria-hidden="true"></span><span>Campaign Studio</span></a>
-          <a class="button secondary" href="#lists">Import CSV</a>
+          <button type="button" class="secondary" data-open-import>Import CSV</button>
         </div>
       </header>
       <div class="access-gate panel" id="access-gate" hidden>
-        <canvas class="access-orbit" data-orbit aria-hidden="true"></canvas>
-        <div class="access-copy">
+                <div class="access-copy">
           <span class="metric-icon" aria-hidden="true"><span class="icon i-lock-keyhole"></span></span>
           <h2>Open your CRM workspace</h2>
           <p id="access-message"></p>
@@ -297,7 +275,7 @@
               <div id="prospect-bulk-bar" class="bulk-action-bar" hidden>
                 <strong id="prospect-bulk-count">0 selected</strong>
                 <button type="button" id="prospect-bulk-select-all" class="secondary unibox-btn-xs" hidden>Select all matching</button>
-                <button type="button" id="prospect-bulk-campaign" class="primary unibox-btn-xs">✦ AI Email Campaign</button>
+                <button type="button" id="prospect-bulk-campaign" class="primary unibox-btn-xs">AI Email Campaign</button>
                 <select id="prospect-bulk-stage" aria-label="Bulk change stage">
                   <option value="">Set stage…</option>
                   <option value="new">New</option><option value="attempted">Attempted</option><option value="engaged">Engaged</option>
@@ -306,7 +284,7 @@
                 <input id="prospect-bulk-owner" maxlength="80" placeholder="Assign owner…" aria-label="Bulk assign owner" class="bulk-owner-input">
                 <button type="button" id="prospect-bulk-apply-owner" class="secondary unibox-btn-xs">Assign</button>
                 <select id="prospect-bulk-list" aria-label="Add selected to list"><option value="">Add to list…</option></select>
-                <button type="button" id="prospect-bulk-dial" class="secondary unibox-btn-xs">☎ Power Dial</button>
+                <button type="button" id="prospect-bulk-dial" class="secondary unibox-btn-xs">Power Dial</button>
                 <button type="button" id="prospect-bulk-delete" class="secondary danger-text unibox-btn-xs">Delete</button>
                 <button type="button" id="prospect-bulk-clear" class="secondary unibox-btn-xs">Clear</button>
               </div>
@@ -345,51 +323,6 @@
         </div>
       </div>
     </section>
-    <section data-view="territory" hidden>
-      <header class="page-head map-page-head">
-        <div><h1>Territory</h1><p>Find prospects by city, state, or province.</p></div>
-        <a class="button secondary" href="#mission"><span class="icon i-orbit" aria-hidden="true"></span>Mission Control</a>
-      </header>
-      <div class="territory-filters" role="group" aria-label="Territory filters">
-          <div class="territory-query">
-            <label class="territory-search"><span class="sr-only">Search territory prospects</span><span class="icon i-search" aria-hidden="true"></span><input id="territory-search" type="search" maxlength="120" placeholder="Name, business, email, or city"></label>
-            <button type="button" class="secondary" id="territory-clear" hidden>Clear filters</button>
-          </div>
-            <label><span class="sr-only">Customer list</span><select id="territory-list"><option value="0">All lists</option></select></label>
-            <label><span class="sr-only">Niche</span><select id="territory-niche"><option value="">All niches</option></select></label>
-            <label><span class="sr-only">Stage</span><select id="territory-stage"><option value="">All stages</option><option value="new">New</option><option value="attempted">Attempted</option><option value="engaged">Engaged</option><option value="qualified">Qualified</option><option value="booked">Booked</option><option value="won">Won</option><option value="lost">Closed</option></select></label>
-            <label><span class="sr-only">Call status</span><select id="territory-called"><option value="">Any call status</option><option value="called">Called</option><option value="uncalled">Not called</option></select></label>
-      </div>
-      <div class="territory-layout">
-        <section class="territory-stage" aria-labelledby="territory-map-title">
-          <header class="territory-map-head">
-            <div><h2 id="territory-map-title">United States &amp; Canada</h2><p id="territory-coverage" class="hint" role="status">Loading territory…</p></div>
-          </header>
-          <div class="atlas-frame territory-frame">
-            <svg id="territory-svg" role="img" aria-label="United States and Canada. Choose a state or province from the list, or click the map."></svg>
-          </div>
-          <div class="map-legend territory-legend" aria-hidden="true"><span>Prospect density</span><span class="legend-scale"></span><span class="territory-city-key">City with prospects</span></div>
-        </section>
-        <section class="territory-panel" aria-labelledby="territory-heading">
-          <header class="territory-panel-head">
-            <div><p class="eyebrow" id="territory-kicker">Territory directory</p><h2 id="territory-heading" tabindex="-1">All regions</h2></div>
-            <button type="button" class="secondary" id="territory-back" hidden>All regions</button>
-          </header>
-          <div id="territory-summary" class="territory-summary" role="status"></div>
-          <div id="territory-segment-actions" class="territory-segment-actions" hidden>
-            <button type="button" class="secondary" id="territory-campaign">Use in campaign</button>
-            <button type="button" class="secondary" id="territory-power-dial">☎ Power Dial</button>
-            <button type="button" class="secondary" id="territory-segment">Save as segment</button>
-          </div>
-          <div id="territory-results" class="territory-results" aria-busy="false"></div>
-          <div class="pager" id="territory-pager" hidden>
-            <button type="button" class="secondary" id="territory-previous">Previous</button>
-            <span id="territory-page"></span>
-            <button type="button" class="secondary" id="territory-next">Next</button>
-          </div>
-        </section>
-      </div>
-    </section>
     <section data-view="campaigns" hidden>
       <div id="campaign-home">
         <header class="page-head map-page-head">
@@ -397,7 +330,7 @@
           <div class="actions"><a class="button secondary" href="#campaigns/setup">Sender setup</a><a class="button primary" href="#campaigns/assistant"><span class="icon i-plus" aria-hidden="true"></span>New campaign</a></div>
         </header>
         <a class="assistant-entry" href="#campaigns/assistant">
-          <span class="assistant-spark" aria-hidden="true">✦</span>
+          
           <span><strong>Open AI Campaign Studio</strong><small>Pull prospects from any list or state, A/B test your email, add follow-ups, and launch on your domain.</small></span>
           <span class="assistant-entry-arrow" aria-hidden="true">↗</span>
         </a>
@@ -425,7 +358,7 @@
         <div class="assistant-top">
           <div class="assistant-top-left">
             <a class="campaign-back" href="#campaigns">← All campaigns</a>
-            <span class="assistant-badge"><span class="assistant-spark" aria-hidden="true">✦</span> Campaign Studio</span>
+            <span class="assistant-badge">Campaign Studio</span>
           </div>
           <div class="assistant-top-actions">
             <span id="assistant-connection" class="studio-pill" role="status">Connecting Claude…</span>
@@ -474,7 +407,7 @@
           <div class="studio-plasma-beam" aria-hidden="true"><span></span></div>
 
           <div class="assistant-hero-content">
-            <div class="assistant-identity"><span class="assistant-spark" aria-hidden="true">✦</span><span>Claude AI Campaign Studio</span></div>
+            <div class="assistant-identity"><span>Claude AI Campaign Studio</span></div>
             <h1 id="assistant-title">Pull any audience.<br>Ship campaigns at scale.</h1>
             <p class="assistant-hero-sub">Describe any prospect slice in plain English, let Claude auto-suggest personalization fields, A/B test your copy, and launch on your sending domain.</p>
 
@@ -505,7 +438,7 @@
 
         <section id="assistant-conversation" class="assistant-conversation" aria-label="Latest assistant response" hidden>
           <p id="assistant-last-request" class="assistant-user-message"></p>
-          <div class="assistant-reply" role="status"><span class="assistant-spark" aria-hidden="true">✦</span><p id="assistant-reply"></p></div>
+          <div class="assistant-reply" role="status"><p id="assistant-reply"></p></div>
         </section>
 
         <nav id="assistant-stage-nav" class="studio-stage-nav" aria-label="Campaign studio stages" hidden>
@@ -645,7 +578,7 @@
                   <h2 id="assistant-message-title" tabindex="-1">Compose, personalize &amp; A/B test</h2>
                 </div>
                 <div class="studio-head-actions">
-                  <button type="button" id="assistant-suggest-fields" class="studio-ai-btn">✦ AI suggest fields</button>
+                  <button type="button" id="assistant-suggest-fields" class="studio-ai-btn">AI suggest fields</button>
                   <label class="studio-switch">
                     <input id="assistant-ab-toggle" type="checkbox">
                     <span class="studio-switch-track" aria-hidden="true"></span>
@@ -657,7 +590,7 @@
               <div id="assistant-ai-fields-panel" class="studio-ai-panel" hidden>
                 <div class="studio-ai-panel-head">
                   <div>
-                    <strong>✦ Claude personalization suggestions</strong>
+                    <strong>Claude personalization suggestions</strong>
                     <small>Click any field to insert it, or apply Claude's personalized rewrite in one click.</small>
                   </div>
                   <div class="studio-head-actions">
@@ -673,7 +606,7 @@
               <div id="assistant-template-banner" class="studio-tpl-banner" hidden>
                 <div class="studio-tpl-banner-head">
                   <div class="studio-tpl-banner-copy">
-                    <span class="assistant-spark" aria-hidden="true">✦</span>
+                    
                     <strong id="assistant-tpl-banner-title"></strong>
                     <small id="assistant-tpl-banner-sub"></small>
                   </div>
@@ -697,7 +630,7 @@
                         <button type="button" role="tab" id="tab-var-a" data-variant-tab="A" aria-selected="true">Variant A <span class="studio-tab-pill">50%</span></button>
                         <button type="button" role="tab" id="tab-var-b" data-variant-tab="B" aria-selected="false">Variant B <span class="studio-tab-pill">50%</span></button>
                       </div>
-                      <button type="button" id="assistant-gen-b" class="studio-ai-btn">✦ Generate Variant B</button>
+                      <button type="button" id="assistant-gen-b" class="studio-ai-btn">Generate Variant B</button>
                     </div>
 
                     <div id="pane-var-a" class="studio-variant-pane">
@@ -707,7 +640,7 @@
                       </label>
                       <label>
                         <span class="studio-field-row"><span>Email body</span><small id="count-body-a">0 words</small></span>
-                        <textarea name="body" rows="8" maxlength="12000" placeholder="Hi {first_name},&#10;&#10;Write or paste your email here, or click “✦ AI suggest fields” above…" required></textarea>
+                        <textarea name="body" rows="8" maxlength="12000" placeholder="Hi {first_name},&#10;&#10;Write or paste your email here, or click “AI suggest fields” above…" required></textarea>
                       </label>
                     </div>
 
@@ -728,7 +661,7 @@
                         <span class="studio-token-label">Insert personalization fields</span>
                         <div class="studio-cat-tabs" role="group" aria-label="Filter insert fields">
                           <button type="button" class="studio-cat-btn" data-token-cat="all" aria-pressed="true">All</button>
-                          <button type="button" class="studio-cat-btn" data-token-cat="ai" aria-pressed="false">✦ AI picks</button>
+                          <button type="button" class="studio-cat-btn" data-token-cat="ai" aria-pressed="false">AI picks</button>
                           <button type="button" class="studio-cat-btn" data-token-cat="contact" aria-pressed="false">Contact</button>
                           <button type="button" class="studio-cat-btn" data-token-cat="company" aria-pressed="false">Company</button>
                           <button type="button" class="studio-cat-btn" data-token-cat="location" aria-pressed="false">Location</button>
@@ -775,7 +708,7 @@
                   <h2 id="assistant-followups-title" tabindex="-1">Optional follow-up sequence</h2>
                 </div>
                 <div class="studio-head-actions">
-                  <button id="assistant-ai-step" type="button" class="studio-ai-btn">✦ Draft follow-up</button>
+                  <button id="assistant-ai-step" type="button" class="studio-ai-btn">Draft follow-up</button>
                   <button id="assistant-add-step" type="button" class="studio-ghost-btn">+ Add follow-up</button>
                 </div>
               </div>
@@ -1045,267 +978,6 @@
         </section>
       </div>
     </section>
-    <section data-view="lists" hidden>
-      <header class="page-head"><p class="eyebrow">Pipeline</p><h1>Customer lists</h1><p>Imported records appear on the prospect map and the territory map as they’re processed. Include city, state, and country columns to place them.</p></header>
-      <form id="import" class="panel search-panel stack compact">
-        <div class="section-head"><h2>Import a list</h2><a href="/sample.csv">Download CSV template</a></div>
-        <label>List name<input name="list_name" required maxlength="80" placeholder="Past inquiries"></label>
-        <label>Customer CSV<input name="file" type="file" accept=".csv,text/csv" required><small>UTF-8 CSV up to 250 MB. Include an email or phone column. Keep this window open until the upload finishes.</small></label>
-        <label class="check"><input name="confirm_consent" type="checkbox"> Record opt-ins with a documented source and date (optional)</label>
-        <div class="actions"><button type="submit" class="primary">Import customers</button><button type="button" class="secondary" id="demo-import" hidden>Import sample list</button></div>
-      </form>
-      <section class="panel spaced">
-        <h2>Import activity</h2>
-        <div id="people-list-progress" class="stack compact" hidden></div>
-        <div class="table-wrap"><table><thead><tr><th>List</th><th>Status</th><th>Records checked</th><th>Contact channels processed</th><th>Row issues</th></tr></thead><tbody id="imports"></tbody></table></div>
-      </section>
-      <section class="panel spaced">
-        <div class="section-head">
-          <h2>Imported lists</h2>
-          <div class="actions"><button type="button" id="people-open-privacy" class="secondary">People Search settings</button>
-          <button type="button" id="people-open-enrich" class="secondary">Enrich a list</button></div>
-        </div>
-        <div class="table-wrap"><table><thead><tr><th>List</th><th>Email addresses</th><th>Eligible email</th><th>Phone numbers</th><th>Eligible SMS</th></tr></thead><tbody id="list-rows"></tbody></table></div>
-      </section>
-    </section>
-    <dialog id="people-privacy-dialog" class="people-convert-dialog" aria-labelledby="people-privacy-title">
-      <div class="section-head"><h2 id="people-privacy-title">People Search settings</h2><button type="button" id="people-privacy-close" class="secondary">Close</button></div>
-      <form id="people-privacy-form" class="stack compact">
-        <h3>Import suppression</h3>
-        <label>Email or company domain<input id="people-privacy-value" maxlength="254" required placeholder="example.com"></label>
-        <button type="submit" class="primary">Block from future imports</button>
-        <p id="people-privacy-status" role="status"></p>
-      </form>
-      <h3>Search activity</h3>
-      <dl id="people-metrics" class="people-metrics"></dl>
-    </dialog>
-    <dialog id="people-enrich-dialog" class="people-convert-dialog people-wide-dialog" aria-labelledby="people-enrich-title">
-      <div class="section-head">
-        <h2 id="people-enrich-title">List enrichment</h2>
-        <button type="button" class="secondary" id="people-enrich-close">Close</button>
-      </div>
-      <p class="hint" id="people-enrich-mode"></p>
-      <form id="people-enrich-form" class="stack compact">
-        <label>Customer list<select id="people-enrich-list" required></select></label>
-        <fieldset id="people-enrich-options" class="stack compact">
-          <legend>Add to this list</legend>
-          <label>Enrichment<select id="people-enrich-kind"></select></label>
-          <label id="people-enrich-signal-wrap" hidden>Signal<select id="people-enrich-signal"></select></label>
-          <div id="people-enrich-ai" hidden></div>
-          <label>Rows to check<input id="people-enrich-limit" type="number" min="1" max="200" value="10" required></label>
-          <label class="check"><input type="checkbox" id="people-enrich-auto"> Run this on new prospects in this list</label>
-          <p class="hint" id="people-enrich-price"></p>
-          <div class="actions"><button type="submit" class="primary">Run enrichment</button><button type="button" class="secondary" id="people-enrich-test">Test first 10</button></div>
-        </fieldset>
-      </form>
-      <p id="people-enrich-status" role="status"></p>
-      <h3>History</h3>
-      <div id="people-enrich-history" class="stack compact"></div>
-      <h3>Profile results</h3>
-      <div id="people-enrich-results" class="stack compact"></div>
-      <button type="button" class="secondary" id="people-enrich-next" hidden>More profiles</button>
-    </dialog>
-    <section data-view="leads" hidden>
-      <header class="page-head"><p class="eyebrow">Pipeline</p><h1>Lead Finder</h1></header>
-      <nav class="people-modes" aria-label="Lead Finder modes">
-        <a href="#leads" class="button secondary" id="people-mode">People</a>
-        <a href="#leads/businesses" class="button secondary" id="people-business-mode">Businesses</a>
-        <a href="#discovery" class="button secondary" id="people-discovery-mode">Website Emails</a>
-        <button type="button" id="people-credit-button" class="secondary" hidden>Credits</button>
-      </nav>
-      <section id="people-workspace" aria-label="People Search">
-        <div class="people-layout">
-          <aside class="panel people-filter-panel" aria-labelledby="people-filter-title">
-            <div class="section-head">
-              <h2 id="people-filter-title">Filters</h2>
-              <button type="button" id="people-clear" class="secondary">Clear all</button>
-            </div>
-            <form id="people-filters">
-              <div id="people-controls"></div>
-              <fieldset class="people-options"><legend>Search options</legend><div id="people-options"></div></fieldset>
-              <div class="actions">
-                <button class="primary" type="submit">Search people</button>
-                <button class="secondary" type="button" id="people-show-searches">Load</button>
-                <button class="secondary" type="button" id="people-save-search">Save</button>
-              </div>
-            </form>
-          </aside>
-          <div class="people-main">
-            <section class="panel people-landing" id="people-landing">
-              <span class="eyebrow" id="people-provider-label">People Search</span>
-              <h2>Build your next prospect list</h2>
-              <p>Find people by role, company, or location. Preview profiles for free and choose who to add to your CRM.</p>
-              <form id="people-ai-form" class="stack compact">
-                <label>Describe your audience<textarea id="people-ai-sentence" maxlength="800" rows="2" placeholder="Marketing directors at software companies in Texas with 50 to 200 employees" required></textarea></label>
-                <div><button class="primary" type="submit">Find with AI</button></div>
-              </form>
-              <p id="people-ai-status" role="status"></p>
-              <div class="people-chips" aria-label="Suggested audiences">
-                <button type="button" class="secondary people-suggestion">Dental practice owners in Dallas</button>
-                <button type="button" class="secondary people-suggestion">VP of engineering in Toronto</button>
-                <button type="button" class="secondary people-suggestion">Founders at creative agencies in Boston</button>
-              </div>
-            </section>
-            <section class="panel people-results" id="people-results" aria-labelledby="people-result-title" hidden>
-              <button type="button" class="secondary" id="people-back">Back to search</button>
-              <h2 id="people-result-title">Results</h2>
-              <p id="people-result-status" role="status"></p>
-              <div class="table-wrap" id="people-result-table">
-                <table aria-label="People Search results">
-                  <thead><tr><th scope="col"><input type="checkbox" id="people-select-all" aria-label="Select visible profiles"></th><th scope="col">Name</th><th scope="col">Title</th><th scope="col">Company</th><th scope="col">Location</th><th scope="col">LinkedIn</th></tr></thead>
-                  <tbody id="people-result-rows"></tbody>
-                </table>
-              </div>
-              <p class="hint" id="people-preview-note">The preview shows up to 50 profiles.</p>
-              <div class="people-result-bar" id="people-result-bar" hidden>
-                <strong id="people-result-count"></strong>
-                <button type="button" class="secondary" id="people-clear-selection" hidden>Clear selection</button>
-                <button type="button" class="primary" id="people-convert">Add to lists</button>
-              </div>
-            </section>
-          </div>
-        </div>
-        <dialog id="people-search-library" class="people-convert-dialog" aria-labelledby="people-library-title">
-          <div class="section-head"><h2 id="people-library-title">Search library</h2><button type="button" class="secondary" id="people-library-close">Close</button></div>
-          <div class="actions"><button type="button" class="secondary" id="people-library-saved">Saved</button><button type="button" class="secondary" id="people-library-recent">Recent</button></div>
-          <div class="stack compact" id="people-library-items"></div>
-          <p id="people-library-status" role="status"></p>
-        </dialog>
-        <dialog id="people-save-dialog" class="people-convert-dialog" aria-labelledby="people-save-title">
-          <form id="people-save-form" class="stack compact">
-            <h2 id="people-save-title">Save search</h2>
-            <label>Search name<input id="people-save-name" maxlength="100" required></label>
-            <label id="people-save-replace-wrap" class="check" hidden><input type="checkbox" id="people-save-replace"> Replace with today's filters</label>
-            <p id="people-save-status" role="status"></p>
-            <div class="actions"><button type="submit" class="primary">Save search</button><button type="button" class="secondary" id="people-save-close">Close</button></div>
-          </form>
-        </dialog>
-        <section id="people-jobs" class="panel spaced stack compact" aria-label="Profile imports" hidden></section>
-        <dialog id="people-credit-dialog" class="people-convert-dialog" aria-labelledby="people-credit-title">
-          <form id="people-credit-form" class="stack compact">
-            <h2 id="people-credit-title">Demo credits</h2>
-            <p class="hint">Demo credits are for testing this workspace.</p>
-            <label>Credits to add<input id="people-credit-amount" type="number" min="1" max="100000" value="500" required></label>
-            <div class="actions"><button type="submit" class="primary">Add demo credits</button><button type="button" class="secondary" id="people-credit-close">Close</button></div>
-          </form>
-        </dialog>
-        <dialog id="people-waterfall-dialog" class="people-convert-dialog" aria-labelledby="people-waterfall-title">
-          <form id="people-waterfall-form" class="stack compact">
-            <h2 id="people-waterfall-title">Email provider order</h2>
-            <p class="hint">Move providers into the order you want to try. Work email uses the first verified match.</p>
-            <ol id="people-waterfall-steps" class="people-waterfall-steps"></ol>
-            <label>Add a provider<select id="people-waterfall-add"></select></label>
-            <p id="people-waterfall-status" role="status"></p>
-            <div class="actions"><button class="primary" type="submit">Save order</button><button class="secondary" type="button" id="people-waterfall-close">Close</button></div>
-          </form>
-        </dialog>
-        <dialog id="people-convert-dialog" class="people-convert-dialog" aria-labelledby="people-convert-title">
-          <form id="people-convert-form" class="stack">
-            <div class="section-head">
-              <h2 id="people-convert-title">Add profiles to the CRM</h2>
-              <button type="button" class="secondary" id="people-convert-close">Close</button>
-            </div>
-            <p class="hint" id="people-convert-search"></p>
-            <label>Number of profiles
-              <select id="people-convert-count"><option value="25">25</option><option value="50">50</option><option value="100">100</option><option value="250">250</option><option value="500">500</option><option value="all">All results</option><option value="custom">Custom</option></select>
-            </label>
-            <label id="people-convert-custom-wrap" hidden>Custom count<input type="number" id="people-convert-custom" min="1"></label>
-            <details id="people-customize">
-              <summary>Customize import</summary>
-              <div class="stack compact people-customization">
-                <p class="hint">Preview fields come with each profile.</p>
-                <label class="check"><input type="checkbox" id="people-convert-email" checked> Find work email</label>
-                <button type="button" class="secondary" id="people-open-waterfall">Email provider order</button>
-                <label class="check"><input type="checkbox" id="people-convert-profile" checked> Add company and role details</label>
-                <label class="check"><input type="checkbox" id="people-convert-ai-toggle"> Add an AI column</label>
-                <div id="people-convert-ai" hidden></div>
-                <label>Destination<select id="people-convert-destination"><option value="list">Customer list</option><option value="campaign">Campaign draft</option></select></label>
-                <label>Customer list<select id="people-convert-list"><option value="0">New customer list</option></select></label>
-                <label id="people-convert-name-wrap">Name<input id="people-convert-name" maxlength="100"></label>
-              </div>
-            </details>
-            <p id="people-convert-estimate" role="status"></p>
-            <button type="submit" class="primary" id="people-convert-submit" disabled>Start import</button>
-          </form>
-        </dialog>
-      </section>
-      <div id="lead-business-workspace" hidden>
-      <p class="hint">Find businesses by niche and location, then review and save them to a list.</p>
-      <form id="lead-search" class="panel search-panel stack compact">
-        <p class="lead-setup" id="lead-setup" role="status" hidden></p>
-        <div class="lead-search-fields">
-          <label>Niche<input required name="niche" maxlength="100" placeholder="Roofing contractors"></label>
-          <label>Location<input required name="location" maxlength="120" placeholder="Dallas–Fort Worth, TX"></label>
-          <button type="submit" class="primary"><span class="icon i-scan-search" aria-hidden="true"></span>Find businesses</button>
-        </div>
-        <details id="lead-filters">
-          <summary>Search filters</summary>
-          <div class="grid spaced">
-            <label>Directory<select name="source"></select></label>
-            <label>Keywords<input name="keywords" maxlength="100" placeholder="Commercial"></label>
-            <label id="lead-radius-filter">Radius (mi)<input name="radius" type="number" min="0" max="100" placeholder="Any in selected area"><small>Measured from the installed catalog’s center for the selected area.</small></label>
-            <label id="lead-size-filter" hidden>Company size<select name="size"><option value="">Any size</option></select></label>
-          </div>
-        </details>
-      </form>
-      <section class="panel spaced" id="lead-workspace">
-        <div class="section-head">
-          <div><h2>Businesses</h2><p id="lead-progress" role="status">Start a search to see businesses here.</p></div>
-          <div class="actions">
-            <label class="lead-history">Recent searches<select id="lead-run"><option value="">Choose a search</option></select></label>
-            <button type="button" id="lead-cancel" class="secondary" hidden>Cancel</button>
-            <button type="button" id="lead-resume" class="secondary" hidden>Resume search</button>
-            <a id="lead-export" class="button secondary" hidden>Export CSV</a>
-          </div>
-        </div>
-        <div class="lead-actions" id="lead-actions" hidden>
-          <div class="actions">
-            <button type="button" class="secondary" id="lead-select-all">Select all</button>
-            <button type="button" class="secondary" id="lead-clear">Clear</button>
-            <strong id="lead-selected">0 selected</strong>
-          </div>
-          <div class="lead-action-forms">
-            <form id="lead-enrich" class="stack compact">
-              <h3>Enrich selected</h3>
-              <p class="hint">Look for publicly listed business emails on the business website.</p>
-              <label class="check" id="lead-hunter-fallback"><input name="use_hunter" type="checkbox"> Search with Hunter if needed</label>
-              <label class="check" id="lead-hunter-verify"><input name="verify" type="checkbox"> Verify emails with Hunter</label>
-              <label id="lead-department" hidden>Hunter department<select name="department"><option value="">Any business inbox</option></select></label>
-              <p id="lead-quote" class="hint" role="status" hidden></p>
-              <button type="submit" class="secondary">Enrich selected</button>
-            </form>
-            <form id="lead-save" class="stack compact">
-              <h3>Save to CRM</h3>
-              <label>Customer list<select name="list_id"><option value="0">New list</option></select></label>
-              <label id="lead-list-name">New list name<input name="list_name" maxlength="100" placeholder="DFW roofing prospects"></label>
-              <button type="submit" class="primary">Save selected</button>
-            </form>
-          </div>
-        </div>
-        <div class="table-wrap">
-          <table aria-label="Businesses found"><thead><tr><th scope="col">Select</th><th scope="col">Business</th><th scope="col">Location</th><th scope="col">Website and phone</th><th scope="col">Work email</th><th scope="col">CRM</th></tr></thead><tbody id="lead-results"></tbody></table>
-        </div>
-      </section>
-      </div>
-    </section>
-    <section data-view="discovery" hidden>
-      <header class="page-head"><p class="eyebrow">Pipeline</p><h1>Email finder</h1><p>Find public company emails and compare them with your customer lists.</p></header>
-      <form id="discover" class="panel search-panel stack compact">
-        <label>Company websites<textarea name="websites" rows="5" required maxlength="3000" placeholder="One public company website per line, up to five"></textarea></label>
-        <label class="check"><input name="include_named" type="checkbox"> Include named business email addresses published on the company site.</label>
-        <div><button type="submit" class="primary">Find business emails</button></div>
-      </form>
-      <section class="panel spaced">
-        <div class="section-head"><div><h2>Findings</h2><p>MX indicates the domain is set up for email. Individual inbox activity is unverified.</p></div><button type="button" id="download-discovery" class="secondary" hidden>Export review CSV</button></div>
-        <ul id="scan-status" class="hint" hidden></ul>
-        <div class="table-wrap"><table><thead><tr><th>Email</th><th>Domain check</th><th>List status</th><th>Source</th></tr></thead><tbody id="discovered"></tbody></table></div>
-        <form id="discovery-save-form" class="actions spaced" hidden>
-          <select name="list_id" id="discovery-save-list"><option value="0">New customer list</option></select>
-          <input name="list_name" maxlength="80" placeholder="New list name (e.g. Website finds)">
-          <button type="submit" class="primary">Save all to CRM list</button>
-        </form>
-      </section>
-    </section>
     <section data-view="inbox" class="unibox-view" hidden>
       <!-- Unibox Top Channel Bar (Instantly-inspired in Superneon Dark) -->
       <header class="unibox-topbar">
@@ -1318,9 +990,6 @@
             <button type="button" class="unibox-tab is-active" data-unibox-tab="email" role="tab" aria-selected="true">
               Email <span class="unibox-tab-count" id="unibox-count-email">0</span>
             </button>
-            <button type="button" class="unibox-tab" data-unibox-tab="calls" role="tab" aria-selected="false">
-              Calls <span class="unibox-tab-count" id="unibox-count-calls">0</span>
-            </button>
             <button type="button" class="unibox-tab" data-unibox-tab="sms" role="tab" aria-selected="false">
               SMS <span class="unibox-tab-count" id="unibox-count-sms">0</span>
             </button>
@@ -1331,7 +1000,6 @@
         </div>
         <div class="unibox-topbar-actions">
           <button type="button" id="inbox-compose-toggle" class="primary unibox-btn-sm">+ New email</button>
-          <button type="button" id="unibox-open-dialer" class="secondary unibox-btn-sm unibox-call-pill">☎ Call</button>
           <button type="button" id="inbox-sync-btn" class="secondary unibox-btn-sm">Sync</button>
           <button type="button" id="inbox-signature-open" class="secondary unibox-btn-sm">Signature</button>
           <button type="button" id="inbox-settings-toggle" class="secondary unibox-btn-sm">Settings</button>
@@ -1411,7 +1079,7 @@
         <aside class="unibox-filters" id="unibox-filters" aria-label="Status and inbox filters">
           <div class="unibox-filter-head">
             <span>Status</span>
-            <button type="button" id="unibox-ai-classify-all" class="unibox-ai-btn" title="Auto-tag all conversations with Claude AI">✦ AI tag all</button>
+            <button type="button" id="unibox-ai-classify-all" class="unibox-ai-btn" title="Auto-tag all conversations with Claude AI">AI tag all</button>
           </div>
           <div class="unibox-status-list" id="unibox-status-list" role="listbox" aria-label="Lead status filters"></div>
 
@@ -1436,7 +1104,7 @@
               <strong id="unibox-phone-mini-label">Phone line</strong>
             </div>
             <p class="unibox-ai-card-copy" id="unibox-phone-mini-copy">Set up a business number or call from your device.</p>
-            <button type="button" class="secondary unibox-btn-xs" id="unibox-setup-phone-btn">Manage phone &amp; calls</button>
+            <a class="button secondary unibox-btn-xs" href="#calls" id="unibox-setup-phone-btn">Calls &amp; phone settings</a>
           </div>
         </aside>
 
@@ -1449,7 +1117,6 @@
             </div>
           </div>
           <div id="conversations" class="unibox-thread-list" aria-label="Conversations"></div>
-          <div id="unibox-calls-list" class="unibox-thread-list" aria-label="Call log" hidden></div>
         </section>
 
         <!-- Pane 3: Reading Pane + Integrated Calling Workspace -->
@@ -1457,7 +1124,7 @@
           <!-- Email / SMS Reading View -->
           <div id="unibox-thread-view" class="unibox-thread-view">
             <div id="thread-head" class="unibox-thread-head">
-              <div class="unibox-empty-head"><h2>Choose a conversation</h2><p>Select a thread from the list, or click <strong>+ New email</strong> or <strong>☎ Call</strong>.</p></div>
+              <div class="unibox-empty-head"><h2>Choose a conversation</h2><p>Select a conversation from the list, or start a new email.</p></div>
             </div>
             <div id="unibox-context-bar" class="unibox-context-bar" hidden></div>
             <details id="unibox-engagement" class="unibox-engagement" hidden>
@@ -1485,15 +1152,15 @@
 
             <!-- Bottom Action Bar (Instantly-style) -->
             <div id="unibox-action-bar" class="unibox-action-bar" hidden>
-              <button type="button" id="unibox-reply-btn" class="primary">↩ Reply</button>
-              <button type="button" id="unibox-forward-btn" class="secondary">↪ Forward</button>
-              <button type="button" id="unibox-call-contact-btn" class="secondary unibox-call-pill">☎ Call</button>
+              <button type="button" id="unibox-reply-btn" class="primary">Reply</button>
+              <button type="button" id="unibox-forward-btn" class="secondary">Forward</button>
+              <button type="button" id="unibox-call-contact-btn" class="secondary unibox-call-pill">Call</button>
               <button type="button" id="suppress" class="secondary unibox-optout-btn">Opt-out</button>
             </div>
 
             <form id="reply" class="unibox-reply-box stack compact" hidden>
               <div class="unibox-copilot-bar" id="unibox-copilot-bar" role="group" aria-label="Claude AI Reply Copilot">
-                <small class="hint">✦ AI Draft:</small>
+                <small class="hint">AI Draft:</small>
                 <button type="button" class="unibox-copilot-pill" data-ai-intent="book">Book call</button>
                 <button type="button" class="unibox-copilot-pill" data-ai-intent="details">Send details</button>
                 <button type="button" class="unibox-copilot-pill" data-ai-intent="objection">Handle objection</button>
@@ -1519,116 +1186,127 @@
             </form>
           </div>
 
-          <!-- Clean Calls Tab & Phone Settings View (setup auto-hides once connected) -->
-          <div id="unibox-dialer-view" class="unibox-dialer-view" hidden>
-            <div class="unibox-dialer-head">
-              <div>
-                <p class="eyebrow">Voice &amp; Call Log</p>
-                <h2 id="dialer-title">Calls</h2>
-                <p id="dialer-subtitle" class="hint">Click <strong>☎ Call</strong> anywhere to open the quick keypad. Manage your CloudTalk keys in Phone settings.</p>
-              </div>
-              <div class="actions">
-                <button type="button" id="calls-open-keypad-btn" class="unibox-dial-start-btn unibox-btn-sm">☎ Open keypad</button>
-                <button type="button" id="cloudtalk-softphone-toggle" class="secondary unibox-btn-sm">CloudTalk softphone</button>
-                <button type="button" id="cloudtalk-sync-btn" class="secondary unibox-btn-sm" hidden>Sync calls</button>
-                <button type="button" id="voice-settings-toggle" class="secondary unibox-btn-sm">⚙ Phone settings</button>
-                <button type="button" id="dialer-back-btn" class="secondary unibox-btn-sm">← Back to email</button>
-              </div>
-            </div>
-
-            <!-- Compact Connected Banner (visible once CloudTalk/Twilio is connected & settings are closed) -->
-            <div id="voice-ready-banner" class="voice-ready-banner" hidden>
-              <div class="voice-ready-left">
-                <span class="unibox-phone-dot is-ready" aria-hidden="true"></span>
-                <div>
-                  <strong id="voice-ready-title">CloudTalk connected</strong>
-                  <small id="voice-ready-sub">Ready for 1-click calling from any email or keypad.</small>
-                </div>
-              </div>
-              <button type="button" id="voice-ready-dial-btn" class="unibox-dial-start-btn unibox-btn-sm">☎ Dial a number</button>
-            </div>
-
-            <!-- Collapsible CloudTalk Web Softphone (hidden by default once API is connected) -->
-            <section id="cloudtalk-widget-panel" class="panel cloudtalk-softphone-card stack compact" hidden>
-              <div class="section-head">
-                <div>
-                  <h3>CloudTalk Softphone</h3>
-                  <p class="hint">Keep this open if you want to answer calls directly in your browser.</p>
-                </div>
-                <button type="button" id="cloudtalk-softphone-close" class="secondary unibox-btn-xs">Hide</button>
-              </div>
-              <div class="cloudtalk-widget-wrap">
-                <iframe
-                  id="cloudtalk-phone-frame"
-                  class="cloudtalk-phone-frame"
-                  src="about:blank"
-                  data-src="https://phone.cloudtalk.io?partner=gdenhance"
-                  loading="lazy"
-                  allow="microphone *; autoplay *; clipboard-write"
-                  title="CloudTalk Phone">
-                </iframe>
-              </div>
-            </section>
-
-            <!-- Phone Settings Panel (auto-hidden once connected; reopened via ⚙ Phone settings) -->
-            <section id="voice-settings-panel" class="panel unibox-voice-setup stack compact">
-              <div class="section-head">
-                <div>
-                  <h3>Phone settings · CloudTalk API</h3>
-                  <p class="hint">Enter your keys from CloudTalk → <strong>Account → Settings → API Keys</strong> for 1-click keypad dialing &amp; automatic call sync.</p>
-                </div>
-                <div class="actions">
-                  <span id="voice-status-badge" class="pill">Not connected</span>
-                  <button type="button" id="voice-settings-close" class="secondary unibox-btn-xs" hidden>Done</button>
-                </div>
-              </div>
-
-              <form id="cloudtalk-config-form" class="stack compact">
-                <div class="mailbox-grid">
-                  <label>Access Key ID<input name="ct_key_id" maxlength="120" placeholder="Paste CloudTalk Access Key ID"></label>
-                  <label>Access Key Secret<input name="ct_key_secret" type="password" autocomplete="off" placeholder="Paste CloudTalk Access Key Secret"></label>
-                </div>
-                <label id="cloudtalk-agent-wrap" hidden>CloudTalk Agent
-                  <select name="ct_agent_id" id="cloudtalk-agent-select"></select>
-                </label>
-                <div class="actions">
-                  <button type="submit" id="cloudtalk-save-btn" class="primary">Connect CloudTalk API</button>
-                  <button type="button" id="voice-disconnect-btn" class="secondary" hidden>Disconnect</button>
-                </div>
-              </form>
-
-              <!-- Optional Twilio fallback tucked cleanly away -->
-              <details class="mailbox-advanced">
-                <summary>Alternative: Connect Twilio Voice instead</summary>
-                <form id="voice-config-form" class="stack compact">
-                  <div class="mailbox-grid">
-                    <label>Twilio Account SID<input name="account_sid" maxlength="60" placeholder="ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"></label>
-                    <label>Twilio Auth Token<input name="auth_token" type="password" autocomplete="off" placeholder="Enter Auth Token"></label>
-                  </div>
-                  <div class="mailbox-grid">
-                    <label>Your phone<input name="agent_phone" type="tel" maxlength="40" placeholder="+19187798971"></label>
-                    <label>Business number<input name="from_number" type="tel" maxlength="40" placeholder="Pick or buy below"></label>
-                  </div>
-                  <label class="check"><input type="checkbox" name="record_calls"> Record calls automatically</label>
-                  <div class="actions">
-                    <button type="submit" id="voice-save-btn" class="secondary">Save Twilio</button>
-                  </div>
-                </form>
-                <div id="voice-numbers-section" class="voice-numbers-box stack compact">
-                  <div class="section-head">
-                    <h4>Twilio numbers</h4>
-                    <button type="button" id="voice-load-owned-btn" class="secondary unibox-btn-xs">Load owned</button>
-                  </div>
-                  <div id="voice-owned-list" class="voice-number-list" hidden></div>
-                  <form id="voice-search-form" class="voice-search-row">
-                    <input name="area_code" maxlength="3" inputmode="numeric" placeholder="Area code (e.g. 918)">
-                    <button type="submit" id="voice-search-btn" class="secondary">Search numbers</button>
-                  </form>
-                  <div id="voice-search-results" class="voice-number-list"></div>
-                </div>
-              </details>
-            </section>
+        </section>
+      </div>
+    </section>
+    <section data-view="calls" hidden>
+      <header class="page-head">
+        <div><h1>Calls</h1><p id="dialer-subtitle">Every call you have made or received, plus the power dialer for working through a list.</p></div>
+        <div class="actions">
+          <button type="button" id="calls-open-keypad-btn" class="primary">Open keypad</button>
+          <button type="button" id="cloudtalk-sync-btn" class="secondary" hidden>Sync calls</button>
+          <button type="button" id="cloudtalk-softphone-toggle" class="secondary">CloudTalk softphone</button>
+          <button type="button" id="voice-settings-toggle" class="secondary">Phone settings</button>
+        </div>
+      </header>
+      <!-- Compact Connected Banner (visible once CloudTalk/Twilio is connected & settings are closed) -->
+      <div id="voice-ready-banner" class="voice-ready-banner" hidden>
+        <div class="voice-ready-left">
+          <span class="unibox-phone-dot is-ready" aria-hidden="true"></span>
+          <div>
+            <strong id="voice-ready-title">CloudTalk connected</strong>
+            <small id="voice-ready-sub">Ready for 1-click calling from any email or keypad.</small>
           </div>
+        </div>
+        <button type="button" id="voice-ready-dial-btn" class="secondary unibox-btn-sm">Dial a number</button>
+      </div>
+
+      <!-- Collapsible CloudTalk Web Softphone (hidden by default once API is connected) -->
+      <section id="cloudtalk-widget-panel" class="panel cloudtalk-softphone-card stack compact" hidden>
+        <div class="section-head">
+          <div>
+            <h3>CloudTalk Softphone</h3>
+            <p class="hint">Keep this open if you want to answer calls directly in your browser.</p>
+          </div>
+          <button type="button" id="cloudtalk-softphone-close" class="secondary unibox-btn-xs">Hide</button>
+        </div>
+        <div class="cloudtalk-widget-wrap">
+          <iframe
+            id="cloudtalk-phone-frame"
+            class="cloudtalk-phone-frame"
+            src="about:blank"
+            data-src="https://phone.cloudtalk.io?partner=gdenhance"
+            loading="lazy"
+            allow="microphone *; autoplay *; clipboard-write"
+            title="CloudTalk Phone">
+          </iframe>
+        </div>
+      </section>
+
+      <!-- Phone Settings Panel (auto-hidden once connected; reopened via Phone settings) -->
+      <section id="voice-settings-panel" class="panel unibox-voice-setup stack compact">
+        <div class="section-head">
+          <div>
+            <h3>Phone settings · CloudTalk API</h3>
+            <p class="hint">Enter your keys from CloudTalk → <strong>Account → Settings → API Keys</strong> for 1-click keypad dialing &amp; automatic call sync.</p>
+          </div>
+          <div class="actions">
+            <span id="voice-status-badge" class="pill">Not connected</span>
+            <button type="button" id="voice-settings-close" class="secondary unibox-btn-xs" hidden>Done</button>
+          </div>
+        </div>
+
+        <form id="cloudtalk-config-form" class="stack compact">
+          <div class="mailbox-grid">
+            <label>Access Key ID<input name="ct_key_id" maxlength="120" placeholder="Paste CloudTalk Access Key ID"></label>
+            <label>Access Key Secret<input name="ct_key_secret" type="password" autocomplete="off" placeholder="Paste CloudTalk Access Key Secret"></label>
+          </div>
+          <label id="cloudtalk-agent-wrap" hidden>CloudTalk Agent
+            <select name="ct_agent_id" id="cloudtalk-agent-select"></select>
+          </label>
+          <div class="actions">
+            <button type="submit" id="cloudtalk-save-btn" class="primary">Connect CloudTalk API</button>
+            <button type="button" id="voice-disconnect-btn" class="secondary" hidden>Disconnect</button>
+          </div>
+        </form>
+
+        <!-- Optional Twilio fallback tucked cleanly away -->
+        <details class="mailbox-advanced">
+          <summary>Alternative: Connect Twilio Voice instead</summary>
+          <form id="voice-config-form" class="stack compact">
+            <div class="mailbox-grid">
+              <label>Twilio Account SID<input name="account_sid" maxlength="60" placeholder="ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"></label>
+              <label>Twilio Auth Token<input name="auth_token" type="password" autocomplete="off" placeholder="Enter Auth Token"></label>
+            </div>
+            <div class="mailbox-grid">
+              <label>Your phone<input name="agent_phone" type="tel" maxlength="40" placeholder="+19187798971"></label>
+              <label>Business number<input name="from_number" type="tel" maxlength="40" placeholder="Pick or buy below"></label>
+            </div>
+            <label class="check"><input type="checkbox" name="record_calls"> Record calls automatically</label>
+            <div class="actions">
+              <button type="submit" id="voice-save-btn" class="secondary">Save Twilio</button>
+            </div>
+          </form>
+          <div id="voice-numbers-section" class="voice-numbers-box stack compact">
+            <div class="section-head">
+              <h4>Twilio numbers</h4>
+              <button type="button" id="voice-load-owned-btn" class="secondary unibox-btn-xs">Load owned</button>
+            </div>
+            <div id="voice-owned-list" class="voice-number-list" hidden></div>
+            <form id="voice-search-form" class="voice-search-row">
+              <input name="area_code" maxlength="3" inputmode="numeric" placeholder="Area code (e.g. 918)">
+              <button type="submit" id="voice-search-btn" class="secondary">Search numbers</button>
+            </form>
+            <div id="voice-search-results" class="voice-number-list"></div>
+          </div>
+        </details>
+      </section>
+      <div class="calls-layout">
+        <section class="panel calls-log" aria-labelledby="calls-log-title">
+          <div class="section-head">
+            <div><h2 id="calls-log-title">Call log</h2><p class="hint" id="calls-log-summary">Newest first. Select a call to dial that number again.</p></div>
+            <label class="calls-search"><span class="sr-only">Search calls</span><input type="search" id="calls-search" placeholder="Search name, number or notes" maxlength="120"></label>
+          </div>
+          <div id="unibox-calls-list" class="calls-list" aria-label="Call log"></div>
+        </section>
+        <section class="panel calls-power" aria-labelledby="calls-power-title">
+          <h2 id="calls-power-title">Power dialer</h2>
+          <p class="hint">Work through prospects one after another. Each call shows the prospect's details, and you log the outcome before moving to the next.</p>
+          <div class="calls-power-actions">
+            <button type="button" class="secondary" id="calls-power-uncalled">Dial prospects not called yet</button>
+            <a class="button secondary" href="#overview/list">Choose prospects from the list</a>
+          </div>
+          <p class="hint">Tip: on Prospects, select people and choose Power dial, or filter the list and use Power dial in the header.</p>
         </section>
       </div>
     </section>
@@ -1659,6 +1337,7 @@
     </section>
   </main>
   </div>
+  <button type="button" id="call-fab" class="call-fab" data-private hidden aria-label="Open call keypad" title="Call"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg><span>Call</span></button>
   <!-- Floating Draggable Rim-Light Keypad (stays open while switching CRM tabs) -->
   <aside id="call-modal" class="rim-floating-dialer" aria-label="Call keypad" hidden>
     <div class="rim-keypad-shell" id="rim-keypad-shell">
@@ -1670,7 +1349,7 @@
             <span id="dialer-mode-badge">CloudTalk Ready</span>
           </div>
           <div class="rim-keypad-top-actions">
-            <button type="button" id="rim-open-settings" class="rim-ghost-icon" title="Phone settings" aria-label="Phone settings">⚙</button>
+            <button type="button" id="rim-open-settings" class="rim-ghost-icon" title="Phone settings" aria-label="Phone settings"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>
             <button type="button" id="rim-minimize-modal" class="rim-ghost-icon" title="Minimize" aria-label="Minimize keypad">−</button>
             <button type="button" id="rim-close-modal" class="rim-ghost-icon" title="Close" aria-label="Close keypad">×</button>
           </div>
@@ -1702,7 +1381,7 @@
 
             <div class="rim-call-footer">
               <button type="button" id="dialer-clear" class="rim-clear-btn">Clear</button>
-              <button type="submit" id="dialer-call-btn" class="rim-call-btn">☎ Call</button>
+              <button type="submit" id="dialer-call-btn" class="rim-call-btn">Call</button>
             </div>
           </form>
 
@@ -1791,11 +1470,11 @@
       <p id="detail-feedback" class="detail-feedback" role="status" hidden></p>
       <div id="detail-status" class="detail-status"></div>
       <div class="detail-quick-actions">
-        <button type="button" id="detail-call-now" class="primary unibox-btn-sm">☎ Call</button>
-        <button type="button" id="detail-edit-toggle" class="secondary unibox-btn-sm">✎ Edit</button>
+        <button type="button" id="detail-call-now" class="primary unibox-btn-sm">Call</button>
+        <button type="button" id="detail-edit-toggle" class="secondary unibox-btn-sm">Edit</button>
         <button type="button" id="detail-task-2d" class="secondary unibox-btn-sm">+ Follow-up (2d)</button>
         <button type="button" id="detail-task-7d" class="secondary unibox-btn-sm">+ Follow-up (1w)</button>
-        <button type="button" id="detail-studio-onboard" class="secondary unibox-btn-sm" title="Create a client Brand & Shoot 1 project in Studio">🎬 Onboard to Studio</button>
+        <button type="button" id="detail-studio-onboard" class="secondary unibox-btn-sm" title="Create a client Brand & Shoot 1 project in Studio">Onboard to Studio</button>
         <button type="button" id="detail-delete-btn" class="secondary danger-text unibox-btn-sm">Delete</button>
       </div>
       <form id="detail-edit-form" class="detail-edit-form" hidden>
@@ -1896,7 +1575,7 @@
   <!-- + New Prospect Dialog -->
   <dialog id="new-prospect-dialog" class="campaign-dialog" aria-labelledby="new-prospect-title">
     <div class="campaign-dialog-head">
-      <div><h2 id="new-prospect-title">New prospect</h2><p>Add a prospect directly to your pipeline, deal board, and territory map.</p></div>
+      <div><h2 id="new-prospect-title">New prospect</h2><p>Add a prospect directly to your pipeline and board.</p></div>
       <form method="dialog"><button type="submit" class="secondary">Close</button></form>
     </div>
     <form id="new-prospect-form" class="campaign-dialog-body stack compact">
@@ -1920,6 +1599,30 @@
     </form>
   </dialog>
 
+  <dialog id="import-dialog" class="campaign-dialog import-dialog" aria-labelledby="import-dialog-title">
+    <div class="campaign-dialog-head">
+      <div><h2 id="import-dialog-title">Import prospects from CSV</h2><p>Each import becomes a customer list you can filter by and send campaigns to.</p></div>
+      <form method="dialog"><button type="submit" class="secondary">Close</button></form>
+    </div>
+    <div class="campaign-dialog-body stack compact">
+      <form id="import" class="stack compact">
+        <label>List name<input name="list_name" required maxlength="80" placeholder="Past inquiries"></label>
+        <label>CSV file<input name="file" type="file" accept=".csv,text/csv" required><small>UTF-8 CSV up to 250 MB with an email or phone column. Add city, state and country columns to place prospects on the map. <a href="/sample.csv">Download a template</a>.</small></label>
+        <label class="check"><input name="confirm_consent" type="checkbox"> Record opt-ins with a documented source and date (optional)</label>
+        <div class="actions"><button type="submit" class="primary">Import CSV</button><button type="button" class="secondary" id="demo-import" hidden>Import sample list</button></div>
+      </form>
+      <p class="notice dialog-notice" data-flash role="status" hidden></p>
+      <section aria-labelledby="import-activity-title">
+        <div class="section-head"><h3 id="import-activity-title">Import progress</h3><small class="hint">Keep this window open until the upload finishes. Processing continues if you close it.</small></div>
+        <div class="table-wrap"><table><thead><tr><th>List</th><th>Status</th><th>Records checked</th><th>Contact channels</th><th>Row issues</th></tr></thead><tbody id="imports"></tbody></table></div>
+      </section>
+      <section aria-labelledby="import-lists-title">
+        <h3 id="import-lists-title">Customer lists</h3>
+        <div class="table-wrap"><table><thead><tr><th>List</th><th>Email addresses</th><th>Eligible email</th><th>Phone numbers</th><th>Eligible SMS</th></tr></thead><tbody id="list-rows"></tbody></table></div>
+      </section>
+    </div>
+  </dialog>
+
   <!-- 1-Click Power Dialer HUD -->
   <dialog id="power-dialer-hud" class="power-dialer-dialog" aria-labelledby="pd-title">
     <div class="pd-header">
@@ -1939,8 +1642,8 @@
         <div id="pd-lead-info"></div>
         <div id="pd-brief-box" class="pd-brief-box"></div>
         <div class="actions">
-          <button type="button" id="pd-dial-btn" class="primary">☎ Dial now</button>
-          <button type="button" id="pd-brief-btn" class="secondary">✦ Refresh AI brief</button>
+          <button type="button" id="pd-dial-btn" class="primary">Dial now</button>
+          <button type="button" id="pd-brief-btn" class="secondary">Refresh AI brief</button>
           <button type="button" id="pd-skip-btn" class="secondary">Skip →</button>
         </div>
       </div>
@@ -1973,20 +1676,23 @@
   <!-- Workspace Settings, Themes, Team & Multi-Inbox Dialog -->
   <dialog id="workspace-settings-dialog" class="campaign-dialog bulk-dialog" aria-labelledby="ws-settings-title">
     <div class="campaign-dialog-head">
-      <div><h2 id="ws-settings-title">Workspace Settings &amp; Team</h2><p>Switch themes, manage consultant team accounts, and rotate sending mailboxes with real DNS checks.</p></div>
+      <div><h2 id="ws-settings-title">Settings</h2><p>Appearance, team accounts, sending mailboxes and email tracking.</p></div>
       <form method="dialog"><button type="submit" class="secondary">Close</button></form>
     </div>
     <div class="campaign-dialog-body stack compact">
       <div class="settings-tabs" role="tablist">
-        <button type="button" role="tab" data-settings-tab="appearance" aria-selected="true">Appearance &amp; Themes</button>
-        <button type="button" role="tab" data-settings-tab="team" aria-selected="false">Team Accounts</button>
-        <button type="button" role="tab" data-settings-tab="mailboxes" aria-selected="false">Multi-Inbox Rotation</button>
+        <button type="button" role="tab" data-settings-tab="appearance" aria-selected="true">Appearance</button>
+        <button type="button" role="tab" data-settings-tab="team" aria-selected="false">Team</button>
+        <button type="button" role="tab" data-settings-tab="mailboxes" aria-selected="false">Sending mailboxes</button>
         <button type="button" role="tab" data-settings-tab="tracking" aria-selected="false">Email Tracking</button>
       </div>
 
       <section data-settings-pane="appearance" class="stack compact">
-        <p class="hint">Pick your workspace palette — saved per browser and applied instantly across all views.</p>
+        <h3>Color mode</h3>
+        <p class="hint">Saved in this browser. You can also switch with the sun and moon button in the top bar.</p>
         <div id="settings-theme-grid" class="theme-grid"></div>
+        <h3>Other tools</h3>
+        <p class="hint">The Studio portal is the separate video production workspace. <a href="/studio">Open Studio portal</a></p>
       </section>
 
       <section data-settings-pane="team" class="stack compact" hidden>

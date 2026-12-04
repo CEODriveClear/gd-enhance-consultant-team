@@ -50,7 +50,7 @@
     if (lead.notes) body.append(node("p", "Notes: " + lead.notes));
 
     briefBox.hidden = false;
-    briefBox.replaceChildren(node("p", "Click “✦ AI Call Brief” for a 3-bullet cheat-sheet & opener.", "hint"));
+    briefBox.replaceChildren(node("p", "Click “AI Call Brief” for a 3-bullet cheat-sheet & opener.", "hint"));
     if (lead.id) void loadBrief(lead.id);
   }
 
@@ -60,7 +60,7 @@
     try {
       const data = await api("/api/calls/brief", {prospect_id: prospectId});
       briefBox.replaceChildren();
-      briefBox.append(node("strong", "✦ Suggested Opener"));
+      briefBox.append(node("strong", "Suggested Opener"));
       briefBox.append(node("p", data.opener));
       const ul = node("ul");
       for (const b of data.bullets || []) ul.append(node("li", b));
@@ -126,6 +126,7 @@
       to_number: lead.phone,
       contact_name: lead.display_name || lead.name || "",
       contact_id: lead.contact_id || 0,
+      prospect_id: lead.id || 0,
     });
     activeCallId = res.call.id;
     stats.dialed += 1;
@@ -147,7 +148,7 @@
     const followDays = Number($("#pd-followup-days").value || 0);
 
     if (activeCallId) {
-      await api("/api/calls/update", {call_id: activeCallId, outcome, notes});
+      await api("/api/calls/update", {call_id: activeCallId, outcome, notes, prospect_id: lead.id || 0});
     } else if (lead.id) {
       const validProspectOutcome = ["connected", "voicemail", "no_answer", "callback", "wrong_number"].includes(outcome)
         ? outcome : (outcome === "booked" ? "connected" : "connected");

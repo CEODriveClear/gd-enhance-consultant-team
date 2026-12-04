@@ -143,3 +143,6 @@ SOFTWARE.
 
 Map boundaries
 The territory atlas is derived from the US Atlas states-10m file (ISC license, Mike Bostock; geometries from the U.S. Census Bureau) and the Code for America “Click That ’Hood” Canada boundaries (MIT). City positions used to place dots come from GeoNames cities with population of 15,000 or more (Creative Commons Attribution 4.0, https://creativecommons.org/licenses/by/4.0/) and the US Cities Database by Kelvin S. do Prado (MIT). Those files are transformed into static/territory-atlas.json and data/cities.json. GeoNames should be attributed as GeoNames (https://www.geonames.org/).
+
+Inter typeface
+static/inter.woff2 is Inter (latin subset, variable weight) by The Inter Project Authors (https://github.com/rsms/inter), from the @fontsource-variable/inter 5.3.0 package. Licensed under the SIL Open Font License, Version 1.1 (https://openfontlicense.org).

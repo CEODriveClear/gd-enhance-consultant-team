@@ -533,7 +533,7 @@
     $("#assistant-ai-step").disabled = Boolean(busy) || !canAI || stepCount >= 5 || !message.elements.subject.value.trim();
     $("#assistant-gen-b").disabled = Boolean(busy) || !canAI || !message.elements.subject.value.trim();
     $("#assistant-suggest-fields").disabled = Boolean(busy) || !canAI;
-    $("#assistant-suggest-fields").textContent = busy === "suggest_fields" ? "✦ Analyzing…" : "✦ AI suggest fields";
+    $("#assistant-suggest-fields").textContent = busy === "suggest_fields" ? "Analyzing…" : "AI suggest fields";
 
     $("#assistant-ab-bar").hidden = !abOn;
     $("#pane-var-a").hidden = abOn && activeVariantTab === "B";
@@ -647,7 +647,7 @@
     $("#preview-from").textContent = fromText;
     $("#preview-to").textContent = sample.name ? `${sample.name} <${sample.email}>` : sample.email;
     $("#preview-subject").textContent = personalize(rawSub, sample) || "(No subject yet)";
-    const renderedText = personalize(rawBody, sample) || "Write your email on the left or click “✦ AI suggest fields” to see the live personalized inbox preview.";
+    const renderedText = personalize(rawBody, sample) || "Write your email on the left or click “AI suggest fields” to see the live personalized inbox preview.";
     const bodyEl = $("#preview-body");
     bodyEl.replaceChildren();
     for (const para of renderedText.split(/\n{2,}/)) {
@@ -752,7 +752,7 @@
       const btn = node("button", undefined, "studio-chip-btn" + (isPick ? " is-ai-pick" : ""));
       btn.type = "button";
       btn.title = `Insert {${item.token}} (fallback: "${item.fallback}")`;
-      btn.append(document.createTextNode((isPick ? "✦ " : "+ ") + item.label));
+      btn.append(document.createTextNode((isPick ? "" : "+ ") + item.label));
       if (item.token in cov && audiencePreview?.samples?.length) {
         btn.append(node("span", cov[item.token] + "%", "studio-chip-pct"));
       }
@@ -1701,7 +1701,7 @@
       return;
     }
     if (abToggle.checked && !message.elements.subject_b.value.trim() && !message.elements.body_b.value.trim()) {
-      showError("Enter an alternate subject or message for Variant B (or click ✦ Generate Variant B).");
+      showError("Enter an alternate subject or message for Variant B (or click Generate Variant B).");
       activeVariantTab = "B";
       sync();
       return;
