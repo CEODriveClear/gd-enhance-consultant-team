@@ -9,9 +9,9 @@
   const still = matchMedia("(prefers-reduced-motion: reduce)");
   if (!fine.matches || still.matches) return;
 
-  const GAP = 22;        // must match background-size in app.css
-  const RADIUS = 150;    // reach of the pointer, in CSS pixels
-  const DOT = 1.15;      // resting dot radius
+  const GAP = 16;        // must match background-size in app.css
+  const RADIUS = 130;    // reach of the pointer, in CSS pixels
+  const DOT = 0.8;       // resting dot radius
   const canvas = document.createElement("canvas");
   canvas.className = "dot-field";
   canvas.setAttribute("aria-hidden", "true");
@@ -29,7 +29,7 @@
   function readColors() {
     const css = getComputedStyle(root);
     colors = {
-      dot: css.getPropertyValue("--dot").trim() || "rgba(24,24,27,.13)",
+      dot: css.getPropertyValue("--dot").trim() || "rgba(24,24,27,.12)",
       bg: css.getPropertyValue("--bg").trim() || "#f6f6f7",
       accent: css.getPropertyValue("--accent").trim() || "#2563eb",
     };
@@ -63,21 +63,21 @@
         if (dist >= RADIUS) continue;
         const t = 1 - dist / RADIUS;
         const e = t * t * (3 - 2 * t) * strength;
-        const push = e * 5 / (dist || 1);
+        const push = e * 4 / (dist || 1);
         const x = cx + dx * push;
         const y = cy + dy * push;
         // Cover the resting CSS dot, then draw the moved one on top.
         ctx.globalAlpha = 1;
         ctx.fillStyle = colors.bg;
         ctx.beginPath();
-        ctx.arc(cx, cy, DOT + 0.9, 0, Math.PI * 2);
+        ctx.arc(cx, cy, DOT + 0.7, 0, Math.PI * 2);
         ctx.fill();
-        const r = DOT + e * 1.6;
+        const r = DOT + e * 1.1;
         ctx.fillStyle = colors.dot;
         ctx.beginPath();
         ctx.arc(x, y, r, 0, Math.PI * 2);
         ctx.fill();
-        ctx.globalAlpha = Math.min(1, e * 1.15);
+        ctx.globalAlpha = e * 0.7;
         ctx.fillStyle = colors.accent;
         ctx.fill();
       }
