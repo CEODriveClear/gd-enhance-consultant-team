@@ -100,7 +100,96 @@ LISTS = {"med spa": "Clinics", "dental": "Clinics", "fitness": "Clinics",
 STAGES = ["new", "new", "new", "attempted", "attempted", "engaged", "qualified", "booked", "won", "lost"]
 
 
+BOOK_URL = "https://example.test/book"
+PRICING_URL = "https://example.test/pricing"
+
+
+def seed_engagement(desk, stamp=None):
+    """One sequence campaign and one Studio run with realistic opens, clicks, Apple-proxy opens and bot hits.
+
+    Idempotent: does nothing when any campaign or bulk run already exists.
+    """
+    stamp = int(stamp or time.time())
+    with desk.db() as db:
+        if db.execute("SELECT (SELECT COUNT(*) FROM campaigns)+(SELECT COUNT(*) FROM bulk_runs)").fetchone()[0]:
+            return 0
+    sent = stamp - 30 * 3600
+    with desk.db(True) as db:
+        contacts = []
+        for n in range(1, 21):
+            cur = db.execute(
+                "INSERT INTO contacts(channel,address,name,opted_in,consent_source,consent_at) "
+                "VALUES ('email',?,?,1,'demo','2026-01-01')",
+                (f"engage.{n}@example.test", f"{FIRST[n % len(FIRST)]} {LAST[n % len(LAST)]}"))
+            contacts.append(cur.lastrowid)
+        campaign = db.execute(
+            """INSERT INTO campaigns(request_id,name,channel,subject,body,followup,delay_hours,auto_reply,
+                                     auto_payment,created)
+               VALUES ('demo-engagement','Spring outreach (demo)','email','A quick idea for {company}',
+                       'Hi {first_name}, book a call: ' || ?,'',72,0,0,?)""", (BOOK_URL, sent)).lastrowid
+        run = db.execute(
+            """INSERT INTO bulk_runs(request_id,name,audience,messages,starts,created,eligible,status,finished,
+                                     accepted,delivered)
+               VALUES ('demo-engagement-run','Studio newsletter (demo)','{}','[{"subject":"Hi","body":"x"}]',
+                       ?,?,10,'done',?,10,10)""", (sent, sent, sent)).lastrowid
+
+        def event(ref, contact, kind, offset, *, idx=None, agent="human", reason="", variant="A",
+                  campaign_id=None, run_id=None):
+            db.execute(
+                """INSERT INTO email_events(ref,contact_id,campaign_id,bulk_run_id,step,variant,kind,link_idx,at,
+                                            agent,agent_reason)
+                   VALUES (?,?,?,?,0,?,?,?,?,?,?)""",
+                (ref, contact, campaign_id, run_id, variant, kind, idx, sent + offset, agent, reason))
+
+        # Sequence: 10 sent (A/B). Behaviour per index: 0-4 opened, 0-1 clicked, 5-6 Apple proxy, 7 scanner, 8-9 silent.
+        for i, contact in enumerate(contacts[:10]):
+            variant = "A" if i % 2 == 0 else "B"
+            mid = db.execute(
+                """INSERT INTO messages(contact_id,campaign_id,kind,body,status,due,created,updated,send_attempted,
+                                        step,variant,delivery,track_ref)
+                   VALUES (?,?,'initial','Hi','accepted',?,?,?,?,0,?,'delivered','')""",
+                (contact, campaign, sent, sent, sent, sent, variant)).lastrowid
+            ref = f"m{mid}"
+            db.execute("UPDATE messages SET track_ref=? WHERE id=?", (ref, mid))
+            db.execute("INSERT INTO email_links(ref,idx,url,label) VALUES (?,0,?,'Book a call')", (ref, BOOK_URL))
+            db.execute("INSERT INTO email_links(ref,idx,url,label) VALUES (?,1,?,'See pricing')", (ref, PRICING_URL))
+            db.execute("INSERT INTO email_links(ref,idx,url,label) VALUES (?,999,?,'')", (ref, "https://example.test/"))
+            kw = {"campaign_id": campaign, "variant": variant}
+            if i < 5:
+                event(ref, contact, "open", 600 + i * 1800, **kw)
+                if i % 3 == 0:
+                    event(ref, contact, "open", 9000 + i * 600, **kw)
+            if i < 2:
+                event(ref, contact, "click", 900 + i * 1800, idx=i, **kw)
+            if i in (5, 6):
+                event(ref, contact, "open", 5, agent="proxy", reason="apple_mpp", **kw)
+            if i == 7:
+                event(ref, contact, "click", 3, idx=0, agent="bot", reason="too_fast", **kw)
+                event(ref, contact, "click", 3, idx=999, agent="bot", reason="honeypot", **kw)
+        # Studio run: 10 sent, 4 opened, 2 clicked, 1 scanner.
+        for i, contact in enumerate(contacts[10:]):
+            attempt = db.execute(
+                """INSERT INTO bulk_attempts(run_id,contact_id,step,tried,status,delivery,variant)
+                   VALUES (?,?,0,?,'accepted','delivered','A')""", (run, contact, sent)).lastrowid
+            ref = f"b{attempt}"
+            db.execute("""INSERT INTO messages(contact_id,bulk_run_id,kind,body,status,due,created,updated,source_id,
+                                               track_ref,step,variant,delivery,send_attempted)
+                          VALUES (?,?,'initial','Hi','accepted',?,?,?,?,?,0,'A','delivered',?)""",
+                       (contact, run, sent, sent, sent, f"bulk-attempt:{attempt}", ref, sent))
+            db.execute("INSERT INTO email_links(ref,idx,url,label) VALUES (?,0,?,'Read the newsletter')",
+                       (ref, "https://example.test/news"))
+            kw = {"run_id": run}
+            if i < 4:
+                event(ref, contact, "open", 1200 + i * 2400, **kw)
+            if i < 2:
+                event(ref, contact, "click", 1500 + i * 2400, idx=0, **kw)
+            if i == 4:
+                event(ref, contact, "open", 8, agent="bot", reason="scanner_ua", **kw)
+    return 2
+
+
 def seed_if_empty(desk):
+    seed_engagement(desk)
     with desk.db() as db:
         if db.execute("SELECT COUNT(*) FROM prospects").fetchone()[0]:
             return 0
