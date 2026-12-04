@@ -581,6 +581,24 @@ class Handler(BaseHTTPRequestHandler):
                     self.output(200, self.server.bulk_campaigns.runs())
                 elif path == "/api/campaigns/performance":
                     self.output(200, campaign_metrics.overview(self.desk))
+                elif (engagement_path := re.fullmatch(
+                        r"/api/campaigns/(bulk/)?([0-9]{1,16})/engagement|/api/contacts/([0-9]{1,16})/engagement", path)):
+                    query = parse_qs(urlsplit(self.path).query, max_num_fields=10)
+                    bucket = query.get("bucket", [None])[0]
+                    if bucket not in (None, "hour", "day"):
+                        raise Invalid("Choose hour or day buckets.")
+                    bots = query.get("include_bots", ["0"])[0] == "1"
+                    try:
+                        if engagement_path[3]:
+                            with self.desk.db() as db:
+                                payload = campaign_metrics.contact_engagement(db, int(engagement_path[3]), include_bots=bots)
+                        else:
+                            kind = "bulk_run_id" if engagement_path[1] else "campaign_id"
+                            payload = campaign_metrics.engagement_for(
+                                self.desk, **{kind: int(engagement_path[2])}, bucket=bucket, include_bots=bots)
+                    except LookupError:
+                        raise Rejected(404, "Campaign was not found.") from None
+                    self.output(200, payload)
                 elif path == "/api/campaigns/bulk/assistant":
                     self.output(200, self.server.bulk_campaigns.assistant_catalog())
                 elif path == "/api/campaigns/bulk/domains":

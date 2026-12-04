@@ -1621,6 +1621,7 @@ class BulkCampaigns:
                    JOIN bulk_members m ON m.run_id=a.run_id AND m.contact_id=a.contact_id
                    WHERE a.run_id=? ORDER BY a.id DESC LIMIT 20""", (run_id,),
             ).fetchall()
+            parts = campaign_metrics.breakdown(db, "bulk", run_id)
             variants = []
             if run["variant_b"]:
                 v_members = {r["variant"]: r["recipients"] for r in db.execute(
@@ -1644,6 +1645,7 @@ class BulkCampaigns:
                        WHERE bm.run_id=? GROUP BY bm.variant""",
                     (run["created"], run_id),
                 ).fetchall()}
+                v_engaged = parts["variants"]
                 for code in ("A", "B"):
                     stats = v_attempts.get(code, {})
                     acc = stats.get("accepted") or 0
@@ -1657,6 +1659,8 @@ class BulkCampaigns:
                         "replies": rep,
                         "reply_rate": round(100 * rep / acc, 1) if acc else 0.0,
                         "issues": stats.get("issues") or 0,
+                        **{key: v_engaged.get(code, {}).get(key, 0)
+                           for key in ("opened", "clicked", "open_rate", "click_rate", "ctor")},
                     })
             metrics = campaign_metrics.bulk_metrics(db, [run_id]).get(run_id) or campaign_metrics.finalize(
                 {"audience": run["eligible"]})
@@ -1670,10 +1674,8 @@ class BulkCampaigns:
                               THEN 1 ELSE 0 END) AS failed
                    FROM bulk_attempts WHERE run_id=? GROUP BY step ORDER BY step""", (run_id,),
             ).fetchall()
-            opens = {r["step"]: r["opened"] for r in db.execute(
-                """SELECT step, COUNT(*) AS opened FROM messages
-                   WHERE bulk_run_id=? AND opened IS NOT NULL GROUP BY step""", (run_id,),
-            ).fetchall()}
+            tracking = {kind: self.desk.tracking.enabled(kind, run.get("tracking_json"))
+                        for kind in ("opens", "clicks")}
             queued = {r["step"]: r["queued"] for r in db.execute(
                 """SELECT step, COUNT(*) AS queued FROM bulk_members
                    WHERE run_id=? AND state!='done' GROUP BY step""", (run_id,),
@@ -1682,13 +1684,13 @@ class BulkCampaigns:
         step_stats = []
         for index in range(len(run["messages"])):
             entry = step_rows.get(index, {"step": index, "accepted": 0, "delivered": 0, "failed": 0})
-            entry["opened"] = opens.get(index, 0)
+            engaged = parts["steps"].get(index) or campaign_metrics.finalize({})
+            entry.update({key: engaged[key] for key in ("opened", "clicked", "open_rate", "click_rate", "ctor")})
             entry["queued"] = queued.get(index, 0)
-            entry["open_rate"] = round(100 * entry["opened"] / entry["accepted"], 1) if entry["accepted"] else 0.0
             step_stats.append(entry)
         return {**run, "batches": [dict(batch) for batch in batches], "activity": [dict(item) for item in activity],
                 "variants": variants, "sender_status": self.status(), "metrics": metrics, "steps": step_stats,
-                "open_tracking": bool(getattr(self.s, "track_bulk_opens", True))}
+                "open_tracking": tracking["opens"], "tracking": tracking}
 
     def control(self, data):
         run_id = number(data, "id")
