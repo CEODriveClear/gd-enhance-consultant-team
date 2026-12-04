@@ -24,9 +24,17 @@
   - Inline `style=""` removed from `index.html` (classes in `style.css`); workspace bar wraps at narrow widths (no overflow at 375px).
   - Tests: `test_tracking_followups.py` (9); `tools/check_engagement_browser.js` covers items 1, 2, 4, 6.
 
+## Studio-only campaigns (branch `claude/studio-only-campaigns`)
+
+- Tracking in Studio: **Track opens** / **Track link clicks** (default on) on the Domain & Launch step, sent as `tracking` to `POST /api/campaigns/bulk/schedule` (`{}` when both are on), shown in the delivery review and the success summary.
+- Studio **Results** view (`#campaigns/assistant/results`, `static/campaign-results.js`): all Studio campaigns with sent, open/click/click-to-open/reply rate and status ("Off" where tracking was disabled); `#campaigns/assistant/results/{id}` shows the full engagement report via `window.CampaignEngagement.mount` (the same `mountEngagement` as the legacy report pages). The success screen's "View campaign & stats" opens it. `#campaigns/bulk/{id}` still works.
+- Removed UI: Sequence Builder (`#planner` page, nav links, command-palette entry, planner code in `campaigns.js`) and the Bulk email pop-up (`#bulk-email`, `bulk-campaigns.js`). `#planner` and `#planner/...` redirect to Studio. Territory "Use in campaign" and `SegmentUI.useInCampaign({segment_id | criteria})` open Studio with that audience selected.
+- Kept: sequence campaign backend, desk dispatch of queued follow-ups, `/api/campaigns/{id}` report and the read-only report page. No tables or rows were deleted. The sequence-builder tracking toggle noted under T8 now lives only in the backend (`tracking_json` on `campaigns`).
+- Tests: `test_studio_only_campaigns.py` (markup/script consistency); `tools/check_engagement_browser.js` now covers the Studio launch checkboxes, the `/schedule` payload, Results list and report, segment handoff and the `#planner` redirect.
+
 ## Remaining (follow-ups)
 
-- None.
+- Remove the sequence-builder backend that no UI reaches any more once no sequence campaign has queued follow-ups (list in the branch summary).
 
 ## Code review fixes
 

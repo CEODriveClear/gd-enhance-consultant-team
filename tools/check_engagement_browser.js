@@ -84,21 +84,14 @@ async function main() {
     const browserTz = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
     if (browserTz === tz) problems.push("timezone check is meaningless: browser tz equals campaign tz");
 
-    // Item 4: tracking checkboxes in the sequence builder are saved with the draft payload (and launch).
-    await page.goto(base + "/#planner");
-    await page.locator("#campaign-schedule-tab").click();
-    const opens = page.locator("#campaign-planner-form [name=track_opens]"), clicks = page.locator("#campaign-planner-form [name=track_clicks]");
-    if (!(await opens.isVisible()) || !(await clicks.isVisible())) problems.push("tracking checkboxes are not visible in the builder");
-    else if (!(await opens.isChecked()) || !(await clicks.isChecked())) problems.push("tracking checkboxes should default to checked");
-    else {
-      await opens.uncheck();
-      const saved = page.waitForRequest((r) => r.method() === "POST" && /\/api\/campaigns\/draft$/.test(r.url()), { timeout: 4000 }).catch(() => null);
-      await page.locator("#campaign-save").click();
-      const request = await saved;
-      const tracking = request && JSON.parse(request.postData() || "{}").payload?.tracking;
-      if (!tracking || tracking.opens !== false || tracking.clicks !== true) problems.push("draft payload tracking is " + JSON.stringify(tracking));
+    // The Sequence Builder is gone: #planner (and #planner/123) land in AI Campaign Studio, and no UI links to it.
+    for (const old of ["#planner", "#planner/123"]) {
+      await page.goto(base + "/" + old);
+      await page.waitForFunction(() => location.hash === "#campaigns/assistant");
+      if (!(await page.locator("#campaign-assistant").isVisible())) problems.push(old + " did not open Studio");
     }
-    await page.screenshot({ path: path.join(SHOTS, "builder-tracking-toggle.png"), fullPage: true });
+    if (await page.locator("#campaign-planner-form, [data-view=planner], #bulk-email, #bulk-email-open, a[href^='#planner']").count())
+      problems.push("Sequence Builder / Bulk email markup is still in the page");
 
     await page.goto(base + "/#campaigns/bulk/1");
     await waitFor("#bulk-engagement", "Open rate");
@@ -110,6 +103,62 @@ async function main() {
     if ((await countIn(bulkKpi, /open rate/gi)) !== 1) problems.push("bulk report: Open rate should appear exactly once");
     if (/\bOpened\b/.test(await text("#bulk-report-metrics"))) problems.push("bulk report: old Opened card remains");
     for (const needle of ["Send rate", "Fail rate"]) if (!(await text("#bulk-report-rates")).includes(needle)) problems.push("bulk report lost " + needle);
+
+    // Studio launch step: tracking checkboxes (default on) are sent to /schedule, shown in the review and the success summary.
+    await page.goto(base + "/#campaigns/assistant");
+    await page.locator("#assistant-manual").click();
+    await page.selectOption("#af-list", { index: 1 });
+    await page.locator("[data-stage-tab=message]").click();
+    await page.locator("#assistant-draft [name=name]").fill("Browser check · tracking off");
+    await page.locator("#assistant-draft [name=subject]").fill("Quick question");
+    await page.locator("#assistant-draft [name=body]").fill("Hi {first_name}, can I send you a short idea? https://example.com/idea");
+    await page.locator("[data-stage-tab=delivery]").click();
+    await page.locator("#assistant-timing-form [name=track_opens]").waitFor();
+    const studioOpens = page.locator("#assistant-timing-form [name=track_opens]"), studioClicks = page.locator("#assistant-timing-form [name=track_clicks]");
+    if (!(await studioOpens.isChecked()) || !(await studioClicks.isChecked())) problems.push("Studio tracking checkboxes should default to checked");
+    await waitFor("#assistant-facts", "Tracking");
+    if (!(await text("#assistant-facts")).includes("Opens and link clicks")) problems.push("Studio review does not show the tracking choice");
+    await studioOpens.uncheck();
+    if (!(await text("#assistant-facts")).includes("Link clicks only")) problems.push("Studio review did not update after unchecking opens");
+    await page.screenshot({ path: path.join(SHOTS, "studio-launch-tracking.png"), fullPage: true });
+    const scheduled = page.waitForRequest((r) => r.method() === "POST" && /\/api\/campaigns\/bulk\/schedule$/.test(r.url()), { timeout: 8000 }).catch(() => null);
+    await page.locator("#assistant-send").click();
+    const scheduleRequest = await scheduled;
+    const sentTracking = scheduleRequest && JSON.parse(scheduleRequest.postData() || "{}").tracking;
+    if (!sentTracking || sentTracking.opens !== false || sentTracking.clicks !== true) problems.push("/schedule tracking is " + JSON.stringify(sentTracking));
+    await waitFor("#assistant-success-summary", "Tracking");
+    if (!(await text("#assistant-success-summary")).toLowerCase().includes("link clicks only")) problems.push("success summary does not show the tracking choice");
+
+    // The success screen opens the Studio Results report, not the old bulk page.
+    await page.locator("#assistant-report").click();
+    await page.waitForFunction(() => /^#campaigns\/assistant\/results\/\d+$/.test(location.hash));
+    await waitFor("#assistant-report-engagement", "Open rate");
+    if (!(await text("#assistant-report-engagement")).includes("Off")) problems.push("Studio report should show Off for the campaign sent without open tracking");
+    await page.screenshot({ path: path.join(SHOTS, "studio-results-report.png"), fullPage: true });
+
+    // Studio Results list: every Studio campaign, rates, "Off" where tracking was disabled.
+    await page.locator("#assistant-view-tabs [data-studio-view=results]").click();
+    await page.waitForFunction(() => location.hash === "#campaigns/assistant/results");
+    await waitFor("#assistant-results-rows", "tracking off");
+    const resultsText = await text("#assistant-results-rows");
+    for (const needle of ["Browser check", "Off", "%"]) if (!resultsText.includes(needle)) problems.push("Studio results list missing " + needle);
+    for (const head of ["Sent", "Open rate", "Click rate", "Click-to-open", "Reply rate", "Status"])
+      if (!(await text(".studio-results-table thead")).toLowerCase().includes(head.toLowerCase())) problems.push("Studio results list lacks column " + head);
+    if ((await page.locator("#assistant-results-rows tr").count()) < 2) problems.push("Studio results list should list the seeded and new campaigns");
+    await page.screenshot({ path: path.join(SHOTS, "studio-results-list.png"), fullPage: true });
+    // Open the seeded campaign from the list and see its full report inside Studio; the bulk URL keeps working.
+    await page.locator("#assistant-results-rows a", { hasText: /^(?!Browser check)/ }).first().click();
+    await waitFor("#assistant-report-engagement", "Top links");
+    if (!(await page.locator("#assistant-report-full").getAttribute("href")).startsWith("#campaigns/bulk/")) problems.push("report is missing the delivery-details link");
+
+    // A saved segment sent to Studio ("use in campaign") arrives selected as the audience.
+    const segment = await page.evaluate(() => api("/api/segments", { name: "Browser check segment", criteria: { filters: { region: ["US-OK"] } } }));
+    await page.goto(base + "/#overview");
+    await page.waitForFunction(() => typeof SegmentUI !== "undefined" && state);
+    await page.evaluate((id) => SegmentUI.useInCampaign({ segment_id: id }), segment.id);
+    await page.waitForFunction(() => location.hash === "#campaigns/assistant");
+    await page.waitForFunction(() => document.querySelector("[data-aud-mode=segment]")?.getAttribute("aria-pressed") === "true");
+    await page.waitForFunction((id) => document.querySelector("#assistant-segment-select")?.value === String(id), segment.id);
 
     await page.setViewportSize({ width: 375, height: 820 });
     await page.goto(base + "/#campaigns/1");

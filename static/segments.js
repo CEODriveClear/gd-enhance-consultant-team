@@ -16,7 +16,7 @@ const SegmentUI = (() => {
   const save = $("#segment-save");
   const remove = $("#segment-delete");
   const rosterPanel = roster($("#segment-preview-roster"), {endpoint: "/api/segments/preview"});
-  let editing, criteria, done, request, timer, named, pendingAudience;
+  let editing, criteria, done, request, timer, named;
   let options = {};
 
   function badge(label, tone) {
@@ -210,16 +210,14 @@ const SegmentUI = (() => {
     return {...scope, filters};
   }
 
-  function audienceToPlanner(selection) {
-    pendingAudience = selection;
-    if (location.hash === "#planner") document.dispatchEvent(new CustomEvent("gd:segment-audience"));
-    else location.hash = "planner";
-  }
-
-  function takeAudience() {
-    const entry = pendingAudience;
-    pendingAudience = null;
-    return entry;
+  // Opens AI Campaign Studio with this audience: a saved segment ({segment_id}) or filters ({criteria}).
+  function audienceToStudio(selection) {
+    const handoff = selection.segment_id
+      ? {mode: "segment", segmentId: Number(selection.segment_id), label: selection.label || ""}
+      : {mode: "criteria", criteria: selection.criteria || {filters: {}}};
+    window.__gdPendingStudioAudience = handoff;
+    if (location.hash === "#campaigns/assistant") document.dispatchEvent(new CustomEvent("gd:studio-prospects", {detail: handoff}));
+    else location.hash = "campaigns/assistant";
   }
 
   function defaultName() {
@@ -348,5 +346,5 @@ const SegmentUI = (() => {
     }
   });
 
-  return {filterMenus, roster, open, useInCampaign: audienceToPlanner, takeAudience, withFilter, withEngagement, valid, primaryFields, otherFields};
+  return {filterMenus, roster, open, useInCampaign: audienceToStudio, withFilter, withEngagement, valid, primaryFields, otherFields};
 })();
