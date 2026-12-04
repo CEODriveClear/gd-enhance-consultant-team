@@ -11,7 +11,8 @@
 
 - Wave 2 integrated: T2–T5 merged; T5 fixture removed (UI now calls the real `/engagement` API); T4 report indexes moved into `schema.sql`. 231 tests pass.
 - T6 · Settings, contact timeline, lead signals: `tracking_settings.py` (DB-persisted tracking settings over env defaults, per-campaign `tracking_json` writer, CNAME check, hot-lead marking via `lead_status='interested'`, nightly purge hook `Desk.tracking_nightly`); Settings → Email Tracking tab, Studio launch toggles, Unibox contact email-activity timeline; Opened / Clicked / Did-not-open predicates in `segments.py`; 23 tests in `test_tracking_settings.py` (254 total pass).
+- T7 · Integration QA + docs: `test_tracking_e2e.py` (4 tests: bulk and sequence sends → pixel/click over HTTP as human, scanner and Apple MPP → exact `/engagement` numbers), `demo_data.seed_engagement` (sample campaign + Studio run with opens/clicks/proxy/bot traffic), `tools/check_engagement_browser.js` (Playwright: both report pages render, no console errors, no overflow at 375px; screenshots in `docs/email-tracking/screenshots/`), README tracking section. No UI bugs found in `campaigns.js`/`campaigns.css`.
 
 ## Remaining
 
-- Wave 3: T6, T7
+- Wave 3: T6

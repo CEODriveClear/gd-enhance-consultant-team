@@ -122,6 +122,27 @@ The estimate uses $0.10 per 1,000 outbound emails before add-ons. Each follow-up
 
 Add `ANTHROPIC_API_KEY` as a Railway secret to enable **Draft with Claude**. `ANTHROPIC_MODEL` defaults to `claude-haiku-4-5`. Provide the offer, call to action, audience description, tone, and optional follow-up count. Choose which suggested fields to apply and edit them before review. Claude receives the brief and audience description you enter. The CRM keeps recipient records, scheduling, and permission checks out of the Claude request. [Claude API keys](https://platform.claude.com/settings/keys)
 
+## Email engagement tracking
+
+Every campaign email (Campaign Studio via SMTP or SES, and sequence campaigns via the workspace mailbox or Postmark) is instrumented by the app itself right before it is sent, so all paths report the same way. Each campaign report shows opens, clicks, click-to-open, replies, unsubscribes, bounces and complaints per campaign, step, A/B variant and link, plus an opens-and-clicks timeline and a recent-activity feed. Demo mode loads a sample sequence campaign and Studio run so the report pages are populated.
+
+**How it works.** A 1x1 pixel (`/t/o/...gif`) is added to the HTML and each `http(s)` link is rewritten to `/t/c/...`, which records the click and redirects to the original URL. Tokens are HMAC-signed, so a tampered link returns 404 and the redirect only ever goes to the URL stored for that link (no open redirect). Unsubscribe links, `mailto:` and `tel:` links are never rewritten. The copy stored in the CRM is the clean, un-instrumented HTML, so previewing a message never counts as an open. Old `/o/...gif` pixels in earlier emails keep working.
+
+**What counts.**
+- **Open**: a human fetched the pixel. A human **click** also counts as an open, because many clients block images.
+- **Click**: a human followed a tracked link. Unique counts are distinct contacts; totals are events.
+- **Rates** use *sent* (accepted, minus bounced or failed) as the denominator. Click-to-open is clicked / opened.
+- **Not counted**: `HEAD` requests, security scanners (Barracuda, Mimecast, Proofpoint, Defender Safe Links and similar, plus empty or script user agents), clicks within 10 seconds of sending, three or more different links within 2 seconds, and a hidden honeypot link in every email. They are stored as `bot` and shown only with **Show bot traffic**.
+- **Apple Mail Privacy Protection** downloads images for every message whether or not it was read, so those fetches are stored as `proxy` and shown as a separate "machine opens" note, never in the open rate. Because of this, open rate is a lower bound for Apple Mail readers; click rate is the more reliable signal.
+
+**Custom tracking domain.** Set `TRACKING_BASE_URL` (default `PUBLIC_URL`) to a hostname such as `https://t.example.com`: add a CNAME from that hostname to the app's host, make sure it serves HTTPS, and restart. A branded domain matching your sending domain usually helps deliverability. Links already sent keep their original domain.
+
+**Privacy and retention.** Raw IP addresses are never stored, only a short daily-salted hash used for 60-second de-duplication. Events older than `TRACKING_RETENTION_DAYS` (default 395) are purged nightly; the first-open and first-click times kept on each message remain. One-to-one Unibox replies are not tracked unless `TRACK_PERSONAL_EMAILS=true`.
+
+**Turn it off.** Set `TRACK_EMAIL_OPENS=false` and/or `TRACK_EMAIL_CLICKS=false` for everything, or turn tracking off for a single campaign or Studio run (stored as `tracking_json` such as `{"opens": false, "clicks": false}`). Reports then show "Off". Postmark's own tracking is switched off whenever ours is on, so nothing is double counted.
+
+Checks: `python -m unittest test_tracking_e2e` (sends, hits the URLs as a person, a scanner and Apple's proxy, asserts the exact `/engagement` numbers) and `node tools/check_engagement_browser.js` (Chromium against the seeded demo).
+
 ## Source and usage
 
 This package contains the editable app, templates, data schema, and setup instructions. It uses an original interface and original campaign copy. The messaging approach is informed by [Alex Hormozi’s Value Equation](https://www.acquisition.com/training/offers4). The campaign workflow was informed by [LukeProof’s video](https://www.youtube.com/watch?v=aZOxxhUlnYY).
