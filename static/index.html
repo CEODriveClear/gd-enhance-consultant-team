@@ -420,7 +420,7 @@
               <button id="refresh" class="secondary" type="button">Refresh</button>
             </div>
           </div>
-          <div class="table-wrap campaign-table"><table><thead><tr><th scope="col">Campaign</th><th scope="col">Channel</th><th scope="col">Status</th><th scope="col">Sent</th><th scope="col" title="Recipients reached ÷ audience">Send rate</th><th scope="col" title="Failed or bounced ÷ send attempts">Fail rate</th><th scope="col" title="Recipients who opened ÷ recipients reached">Open rate</th><th scope="col" title="Recipients who replied ÷ recipients reached">Reply rate</th><th scope="col" title="Recipients marked Won ÷ recipients reached">Close rate</th></tr></thead><tbody id="campaign-rows"></tbody></table></div>
+          <div class="table-wrap campaign-table"><table><thead><tr><th scope="col">Campaign</th><th scope="col">Channel</th><th scope="col">Status</th><th scope="col">Sent</th><th scope="col" title="Recipients reached ÷ audience">Send rate</th><th scope="col" title="Failed or bounced ÷ send attempts">Fail rate</th><th scope="col" title="Recipients who opened ÷ emails sent">Open rate</th><th scope="col" title="Recipients who clicked ÷ emails sent">Click rate</th><th scope="col" title="Recipients who replied ÷ recipients reached">Reply rate</th><th scope="col" title="Recipients marked Won ÷ recipients reached">Close rate</th></tr></thead><tbody id="campaign-rows"></tbody></table></div>
           <div id="campaign-empty" class="campaign-empty" hidden><h2>No campaigns yet</h2><p>Create an email or SMS sequence to get started.</p><a class="button secondary" href="#planner">Create a campaign</a></div>
         </section>
       </div>
@@ -963,6 +963,7 @@
         <div class="campaign-progress-wrap" aria-label="Send progress"><div class="campaign-progress-label"><span>Send progress</span><strong id="bulk-report-progress-text"></strong></div><div class="campaign-progress"><span id="bulk-report-progress"></span></div></div>
         <div id="bulk-report-rates" class="campaign-rates" aria-label="Campaign rates"></div>
         <div id="bulk-report-metrics" class="campaign-metrics" aria-label="Campaign counts"></div>
+        <div id="bulk-engagement" aria-label="Email engagement"></div>
         <section class="panel campaign-table-panel">
           <div class="section-head"><div><h2>Campaign details</h2><p>Everything this campaign was launched with.</p></div></div>
           <dl id="bulk-report-details" class="campaign-details"></dl>
@@ -996,6 +997,7 @@
         </header>
         <div id="campaign-report-rates" class="campaign-rates" aria-label="Campaign rates"></div>
         <div id="campaign-report-metrics" class="campaign-metrics" aria-label="Campaign results"></div>
+        <div id="campaign-engagement" aria-label="Email engagement"></div>
         <section class="panel campaign-table-panel" id="campaign-report-variants" hidden>
           <div class="section-head"><div><h2>A/B comparison</h2><p>Reply rates use unique recipients and accepted first messages.</p></div></div>
           <div class="table-wrap campaign-table"><table><thead><tr><th scope="col">Variant</th><th scope="col">Recipients</th><th scope="col">Accepted</th><th scope="col">Delivered</th><th scope="col">Replied</th><th scope="col">Reply rate</th><th scope="col">Opted out</th></tr></thead><tbody id="campaign-variant-rows"></tbody></table></div>

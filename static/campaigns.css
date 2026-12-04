@@ -402,3 +402,43 @@
 .campaign-message > summary strong { color: #e9d5ff; font-size: .82rem; }
 .campaign-message > summary span { color: #f6f2ff; font-weight: 600; }
 .campaign-message > pre { margin: 0; padding: 0 14px 14px; white-space: pre-wrap; font: inherit; color: #d6d0ea; font-size: .88rem; line-height: 1.55; }
+
+/* Engagement analytics (opens / clicks). Series colours validated with the dataviz palette checker. */
+:root { --eng-opens: #338ced; --eng-clicks: #e76624; }
+:root[data-theme="light"] { --eng-opens: #257de0; --eng-clicks: #f47230; }
+#campaign-engagement:empty, #bulk-engagement:empty { display: none; }
+.eng-kpi > small { min-height: 1.1em; }
+.eng-note { margin: -4px 0 14px; color: var(--sn-muted); }
+.eng-controls { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.eng-toggle { display: inline-flex; gap: 4px; }
+.eng-toggle-btn { padding: 4px 11px; font-size: .78rem; }
+.eng-toggle-btn[aria-pressed="true"] { border-color: var(--sn-line-strong); color: var(--sn-ink); font-weight: 650; }
+.eng-chart { position: relative; }
+.eng-svg { display: block; width: 100%; height: auto; overflow: visible; }
+.eng-grid { stroke: var(--sn-line); stroke-width: 1; }
+.eng-axis { fill: var(--sn-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.eng-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.eng-line-opens { stroke: var(--eng-opens); }
+.eng-line-clicks { stroke: var(--eng-clicks); }
+.eng-hair { stroke: var(--sn-muted); stroke-width: 1; }
+.eng-dot { stroke: var(--sn-inset); stroke-width: 2; }
+.eng-dot-opens { fill: var(--eng-opens); }
+.eng-dot-clicks { fill: var(--eng-clicks); }
+.eng-hit { outline: none; }
+.eng-hit:focus-visible { stroke: var(--sn-line-strong); stroke-width: 2; }
+.eng-tip { position: absolute; top: 4px; transform: translateX(-50%); pointer-events: none; display: grid; gap: 3px; padding: 8px 10px;
+  border: 1px solid var(--sn-line-strong); border-radius: 10px; background: var(--sn-inset); color: var(--sn-ink); font-size: .8rem; white-space: nowrap; }
+.eng-tip[hidden] { display: none; }
+.eng-tip small { color: var(--sn-muted); }
+.eng-tip-row { display: flex; align-items: center; gap: 7px; }
+.eng-tip-row span { color: var(--sn-muted); }
+.eng-key { display: inline-block; width: 14px; height: 3px; border-radius: 2px; }
+.eng-key-opens { background: var(--eng-opens); }
+.eng-key-clicks { background: var(--eng-clicks); }
+.eng-legend { display: flex; gap: 16px; margin-top: 8px; color: var(--sn-muted); font-size: .8rem; }
+.eng-legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.eng-share { display: flex; align-items: center; gap: 8px; min-width: 120px; }
+.eng-share .campaign-rate-bar { flex: 1; --rate: var(--eng-clicks); }
+.eng-share > span { font-variant-numeric: tabular-nums; font-size: .8rem; }
+.eng-bots { display: inline-flex; align-items: center; gap: 6px; color: var(--sn-muted); font-size: .8rem; cursor: pointer; }
+@media (max-width: 640px) { .eng-controls { flex-direction: column; } }
