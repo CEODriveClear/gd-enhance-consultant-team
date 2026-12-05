@@ -67,6 +67,27 @@ class SmsCenterTest(unittest.TestCase):
             sms_center.compose(self.desk, {"to": "+19185550001", "body": "Again", "request_id": "d",
                                            "confirm_consent": True})
 
+    def test_every_list_is_offered_and_odd_phone_headers_import(self):
+        self.desk.import_csv({"list_name": "Emails only", "csv": "email\nsolo@example.test\n"})
+        self.desk.import_csv({"list_name": "Direct dials", "csv":
+                              "first_name,email,Company Phone,Direct Dial\nRay,ray@example.test,4055550100,918-555-0999 ext 4\n"})
+        while self.desk.process_import(lambda: False):
+            pass
+        lists = {row["name"]: row["phones"] for row in sms_center.summary(self.desk)["lists"]}
+        self.assertEqual((lists["Emails only"], lists["Direct dials"]), (0, 1))
+        self.assertEqual(sms_center.lookup(self.desk, {"phone": "9185550999"})["status"], "needs_consent")
+
+    def test_numbers_saved_on_email_contacts_become_textable(self):
+        with self.desk.db(True) as db:
+            contact = db.execute("SELECT id FROM contacts WHERE channel='email' AND address='p5@example.test'").fetchone()["id"]
+            db.execute("DELETE FROM list_members WHERE contact_id IN (SELECT id FROM contacts WHERE channel='sms')")
+            db.execute("DELETE FROM prospect_channels WHERE contact_id IN (SELECT id FROM contacts WHERE channel='sms')")
+            db.execute("DELETE FROM contacts WHERE channel='sms'")
+        self.desk.set_contact_phone({"contact_id": contact, "phone": "(405) 555-0123"})
+        page = sms_center.directory(self.desk, {"list_id": 1})
+        self.assertEqual([row["phone"] for row in page["phones"]], ["+14055550123"])
+        self.assertTrue(page["phones"][0]["prospect_id"])
+
 
 if __name__ == "__main__":
     unittest.main()

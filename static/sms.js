@@ -98,7 +98,7 @@
   function fillListSelect(select, lists, placeholder, keep) {
     const current = keep ?? select.value;
     select.replaceChildren(new Option(placeholder, "0"),
-      ...lists.map(l => new Option(`${l.name} — ${fmt(l.phones)} numbers (${fmt(l.ready)} ready)`, l.id)));
+      ...lists.map(l => new Option(l.phones ? `${l.name} — ${fmt(l.phones)} numbers (${fmt(l.ready)} ready)` : `${l.name} — no phone numbers`, l.id)));
     if ([...select.options].some(o => o.value === String(current))) select.value = String(current);
   }
 
@@ -441,7 +441,17 @@
       card.append(node("strong", fmt(value)), node("span", label));
       return card;
     }));
-    $("#sms-audience-help").hidden = !s.needs_consent;
+    const help = $("#sms-audience-help");
+    help.hidden = Boolean(s.total) && !s.needs_consent;
+    help.replaceChildren();
+    if (!s.total) {
+      help.append("This list has no phone numbers saved. Re-import its CSV under the same list name (Import CSV) — " +
+        "any column like Phone, Mobile, Cell or Direct Dial is picked up, and existing contacts keep their history.");
+    } else if (s.needs_consent) {
+      const link = node("a", "Open Phone numbers");
+      link.href = "#overview/phones";
+      help.append(`${fmt(s.needs_consent)} number${s.needs_consent === 1 ? "" : "s"} need permission first. `, link, " to record it.");
+    }
   }
 
   async function loadAudience() {

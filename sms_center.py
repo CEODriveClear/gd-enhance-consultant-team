@@ -21,6 +21,37 @@ SOURCE = """FROM contacts c
     LEFT JOIN prospects p ON p.id=pc.prospect_id"""
 
 
+def promote_stored_phones(db):
+    """Turn numbers saved on email contacts into textable numbers on the same prospect and lists.
+
+    Numbers typed into a prospect or the Inbox are stored on the email contact's ``phone``
+    column; campaigns and the Phone numbers tab read ``sms`` contacts. This links the two.
+    """
+    valid = "c.phone GLOB '+[1-9]*' AND length(c.phone) BETWEEN 9 AND 16 AND substr(c.phone,2) NOT GLOB '*[^0-9]*'"
+    created = db.execute(
+        f"""INSERT INTO contacts(channel,address,name,opted_in,consent_source,consent_at)
+            SELECT 'sms',c.phone,MIN(c.name),0,'','' FROM contacts c
+            WHERE c.channel='email' AND {valid}
+              AND NOT EXISTS(SELECT 1 FROM contacts s WHERE s.channel='sms' AND s.address=c.phone)
+            GROUP BY c.phone""",
+    ).rowcount
+    db.execute(
+        f"""INSERT OR IGNORE INTO prospect_channels(contact_id,prospect_id)
+            SELECT s.id,MIN(pc.prospect_id) FROM contacts c
+            JOIN prospect_channels pc ON pc.contact_id=c.id
+            JOIN contacts s ON s.channel='sms' AND s.address=c.phone
+            WHERE c.channel='email' AND {valid} GROUP BY s.id""",
+    )
+    db.execute(
+        f"""INSERT OR IGNORE INTO list_members(list_id,contact_id)
+            SELECT DISTINCT lm.list_id,s.id FROM contacts c
+            JOIN list_members lm ON lm.contact_id=c.id
+            JOIN contacts s ON s.channel='sms' AND s.address=c.phone
+            WHERE c.channel='email' AND {valid}""",
+    )
+    return created
+
+
 def _scope(data):
     clauses, params = ["c.channel='sms'"], []
     list_id = number({"list_id": 0, **data}, "list_id", 0)
@@ -63,11 +94,12 @@ def summary(desk, data=None):
                 FROM messages m JOIN contacts c ON c.id=m.contact_id{where}""", params,
         ).fetchone()
         lists = db.execute(
-            """SELECT l.id,l.name,COUNT(c.id) AS phones,
-                      COUNT(c.id) FILTER (WHERE c.opted_in=1 AND c.suppressed=0) AS ready
-               FROM lists l JOIN list_members lm ON lm.list_id=l.id
-               JOIN contacts c ON c.id=lm.contact_id AND c.channel='sms'
-               GROUP BY l.id ORDER BY l.name COLLATE NOCASE""",
+            """SELECT l.id,l.name,
+                      (SELECT COUNT(*) FROM list_members lm JOIN contacts c ON c.id=lm.contact_id
+                       WHERE lm.list_id=l.id AND c.channel='sms') AS phones,
+                      (SELECT COUNT(*) FROM list_members lm JOIN contacts c ON c.id=lm.contact_id
+                       WHERE lm.list_id=l.id AND c.channel='sms' AND c.opted_in=1 AND c.suppressed=0) AS ready
+               FROM lists l ORDER BY l.name COLLATE NOCASE""",
         ).fetchall()
     s = desk.s
     return {
