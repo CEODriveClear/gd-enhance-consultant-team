@@ -17,6 +17,7 @@
   <link rel="stylesheet" href="/campaign-assistant.css">
   <link rel="stylesheet" href="/unibox.css">
   <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/sms.css">
   <script defer src="/desk.js"></script>
   <script defer src="/kanban.js"></script>
   <script defer src="/tasks.js"></script>
@@ -32,6 +33,7 @@
   <script defer src="/mission-globe.js"></script>
   <script defer src="/mission.js"></script>
   <script defer src="/dot-field.js"></script>
+  <script defer src="/sms.js"></script>
   <script defer src="/update-notice.js"></script>
 </head>
 <body>
@@ -180,6 +182,61 @@
           <button type="button" class="secondary" data-open-import>Import CSV</button>
         </div>
       </header>
+      <nav class="prospect-tabs" role="tablist" aria-label="Prospect views" data-private hidden>
+        <button type="button" role="tab" data-prospect-tab="all" aria-selected="true">All prospects</button>
+        <button type="button" role="tab" data-prospect-tab="phones" aria-selected="false">Phone numbers <span class="prospect-tab-count" id="phone-tab-count">—</span></button>
+      </nav>
+      <section id="phone-directory" class="phone-directory" aria-labelledby="phone-directory-title" hidden>
+        <div class="phone-stats" id="phone-stats" aria-label="Phone number totals"></div>
+        <div class="phone-callout" id="phone-consent-callout" hidden>
+          <div><strong id="phone-consent-title">Numbers waiting on permission</strong>
+          <p>Texts only go to people who agreed to hear from you (US carriers and the TCPA require it). If these contacts opted in — a signup form, a past customer relationship with consent, a text-in keyword — record it once and they become textable.</p></div>
+          <button type="button" class="primary" id="phone-consent-open">Record permission…</button>
+        </div>
+        <section class="panel phone-panel">
+          <header class="phone-panel-head">
+            <div><h2 id="phone-directory-title">Phone numbers</h2><p id="phone-summary" role="status">Loading numbers…</p></div>
+            <div class="phone-actions">
+              <a class="button primary" href="#campaigns/sms" id="phone-start-campaign"><span class="icon i-send" aria-hidden="true"></span>New SMS campaign</a>
+            </div>
+          </header>
+          <div class="phone-filters">
+            <label class="prospect-search"><span class="sr-only">Search phone numbers</span><span class="icon i-search search-mark" aria-hidden="true"></span><input id="phone-search" type="search" placeholder="Search name, company, or number" maxlength="120"></label>
+            <label><span class="sr-only">Customer list</span><select id="phone-list"><option value="0">All lists</option></select></label>
+            <div class="phone-status-tabs" role="group" aria-label="Texting status" id="phone-status">
+              <button type="button" data-phone-status="" aria-pressed="true">All</button>
+              <button type="button" data-phone-status="ready" aria-pressed="false">Ready to text</button>
+              <button type="button" data-phone-status="needs_consent" aria-pressed="false">Needs permission</button>
+              <button type="button" data-phone-status="opted_out" aria-pressed="false">Opted out</button>
+            </div>
+          </div>
+          <div class="bulk-action-bar" id="phone-bulk" hidden>
+            <strong id="phone-bulk-count">0 selected</strong>
+            <button type="button" class="secondary unibox-btn-xs" id="phone-bulk-consent">Record permission</button>
+            <button type="button" class="secondary unibox-btn-xs" id="phone-bulk-clear">Clear</button>
+          </div>
+          <div class="table-wrap phone-table"><table>
+            <thead><tr><th scope="col" class="phone-check"><input type="checkbox" id="phone-check-all" aria-label="Select all on this page"></th><th scope="col">Name</th><th scope="col">Company</th><th scope="col">Phone</th><th scope="col">Texting</th><th scope="col">List</th><th scope="col">Last text</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+            <tbody id="phone-rows"></tbody>
+          </table></div>
+          <div class="pager" id="phone-pager" hidden>
+            <button type="button" class="secondary" id="phone-prev">Previous</button>
+            <span id="phone-page"></span>
+            <button type="button" class="secondary" id="phone-next">Next</button>
+          </div>
+        </section>
+      </section>
+      <dialog id="phone-consent-dialog" class="sms-dialog" aria-labelledby="phone-consent-heading">
+        <form method="dialog" id="phone-consent-form" class="stack compact">
+          <h2 id="phone-consent-heading">Record texting permission</h2>
+          <p id="phone-consent-scope"></p>
+          <label>How did they opt in?<input name="source" maxlength="240" required placeholder="e.g. Website signup form, 2024 customer intake sheet"></label>
+          <label>Date permission was given<input name="consent_at" type="date" required></label>
+          <label class="check"><input type="checkbox" name="confirm" required> I confirm these people gave us permission to text them, and we keep a record of it.</label>
+          <p class="notice" data-flash hidden></p>
+          <div class="actions"><button type="button" class="secondary" value="cancel" id="phone-consent-cancel">Cancel</button><button type="submit" class="primary" value="save">Record permission</button></div>
+        </form>
+      </dialog>
       <div class="access-gate panel" id="access-gate" hidden>
                 <div class="access-copy">
           <span class="metric-icon" aria-hidden="true"><span class="icon i-lock-keyhole"></span></span>
@@ -329,7 +386,7 @@
       <div id="campaign-home">
         <header class="page-head map-page-head">
           <div><h1>Campaigns</h1><p>Every campaign you have launched, with live opens, clicks and replies.</p></div>
-          <div class="actions"><a class="button secondary" href="#campaigns/setup">Sender setup</a><a class="button primary" href="#campaigns/assistant"><span class="icon i-plus" aria-hidden="true"></span>New campaign</a></div>
+          <div class="actions"><a class="button secondary" href="#campaigns/setup">Sender setup</a><a class="button secondary" href="#campaigns/sms"><span class="icon i-message-square" aria-hidden="true"></span>New SMS campaign</a><a class="button primary" href="#campaigns/assistant"><span class="icon i-plus" aria-hidden="true"></span>New email campaign</a></div>
         </header>
         <a class="assistant-entry" href="#campaigns/assistant">
           
@@ -355,6 +412,106 @@
           <div class="table-wrap campaign-table"><table><thead><tr><th scope="col">Campaign</th><th scope="col">Channel</th><th scope="col">Status</th><th scope="col">Sent</th><th scope="col" title="Recipients reached ÷ audience">Send rate</th><th scope="col" title="Failed or bounced ÷ send attempts">Fail rate</th><th scope="col" title="Recipients who opened ÷ recipients sent to">Open rate</th><th scope="col" title="Recipients who clicked ÷ recipients sent to">Click rate</th><th scope="col" title="Recipients who replied ÷ recipients sent to">Reply rate</th><th scope="col" title="Recipients marked Won ÷ recipients reached">Close rate</th></tr></thead><tbody id="campaign-rows"></tbody></table></div>
           <div id="campaign-empty" class="campaign-empty" hidden><h2>No campaigns yet</h2><p>Build your first email campaign in AI Campaign Studio.</p><a class="button secondary" href="#campaigns/assistant">Create a campaign</a></div>
         </section>
+      </div>
+      <div id="sms-builder" class="sms-builder" hidden>
+        <div class="sms-top">
+          <a class="campaign-back" href="#campaigns">← All campaigns</a>
+          <span class="assistant-badge">SMS campaign</span>
+          <span id="sms-connection" class="studio-pill" role="status">Checking texting…</span>
+        </div>
+        <ol class="sms-steps" id="sms-steps" aria-label="Campaign steps">
+          <li><button type="button" data-sms-step="0" aria-current="step"><b>1</b>Audience</button></li>
+          <li><button type="button" data-sms-step="1"><b>2</b>Message</button></li>
+          <li><button type="button" data-sms-step="2"><b>3</b>Follow-ups</button></li>
+          <li><button type="button" data-sms-step="3"><b>4</b>Schedule</button></li>
+          <li><button type="button" data-sms-step="4"><b>5</b>Review &amp; send</button></li>
+        </ol>
+        <div class="sms-layout">
+          <div class="sms-main">
+            <section class="panel sms-card" data-sms-panel="0">
+              <h2>Who are you texting?</h2>
+              <p class="hint">Pick a list. Only people who gave permission and haven’t replied STOP will get the text.</p>
+              <label>Campaign name<input id="sms-name" maxlength="100" placeholder="e.g. December check-in" required></label>
+              <label>Customer list<select id="sms-list"><option value="0">Choose a list…</option></select></label>
+              <div class="sms-audience" id="sms-audience" aria-live="polite"></div>
+              <p class="hint" id="sms-audience-help" hidden>Some numbers need permission first. <a href="#overview/phones">Open Phone numbers</a> to record it.</p>
+            </section>
+            <section class="panel sms-card" data-sms-panel="1" hidden>
+              <h2>Write your text</h2>
+              <details class="sms-ai" id="sms-ai">
+                <summary>✨ Write it for me</summary>
+                <div class="stack compact">
+                  <label>What’s the text about?<textarea id="sms-brief" rows="2" maxlength="1600" placeholder="Invite past clients to book a free 15-minute strategy call this month"></textarea></label>
+                  <div class="sms-inline">
+                    <label>Tone<select id="sms-tone"><option value="friendly">Friendly</option><option value="direct">Direct</option><option value="professional">Professional</option></select></label>
+                    <button type="button" class="secondary" id="sms-ai-write">Generate text + follow-ups</button>
+                  </div>
+                </div>
+              </details>
+              <div class="unibox-copilot-bar" role="group" aria-label="Insert merge field">
+                <small class="hint">Insert:</small>
+                <button type="button" class="unibox-copilot-pill" data-sms-insert="{first_name}">First name</button>
+                <button type="button" class="unibox-copilot-pill" data-sms-insert="{company}">Company</button>
+                <button type="button" class="unibox-copilot-pill" data-sms-insert="{city}">City</button>
+                <button type="button" class="unibox-copilot-pill" data-sms-insert="{booking_link}">Booking link</button>
+              </div>
+              <label>Message<textarea id="sms-body" rows="5" maxlength="1000" placeholder="Hi {first_name}, quick question — are you still looking for help with marketing this quarter?"></textarea></label>
+              <p class="hint sms-meter" id="sms-meter">0 characters · 1 segment</p>
+              <p class="hint">Every text starts with your business name and ends with “Reply STOP to unsubscribe.” Keep it short — 1 segment (160 characters) costs the least.</p>
+            </section>
+            <section class="panel sms-card" data-sms-panel="2" hidden>
+              <h2>Follow-ups <small class="hint">(optional, up to 3)</small></h2>
+              <p class="hint">Follow-ups go only to people who haven’t replied. Anyone who replies or texts STOP is removed automatically.</p>
+              <div id="sms-followups" class="stack compact"></div>
+              <button type="button" class="secondary" id="sms-add-followup">+ Add follow-up</button>
+            </section>
+            <section class="panel sms-card" data-sms-panel="3" hidden>
+              <h2>When should it send?</h2>
+              <div class="sms-choice" role="radiogroup" aria-label="Send time">
+                <label><input type="radio" name="sms-when" value="now" checked> <span><strong>As soon as possible</strong><small>Starts within the sending hours below.</small></span></label>
+                <label><input type="radio" name="sms-when" value="later"> <span><strong>Schedule for later</strong><small>Pick a date and time.</small></span></label>
+              </div>
+              <label id="sms-starts-wrap" hidden>Send on<input id="sms-starts" type="datetime-local"></label>
+              <fieldset class="sms-window">
+                <legend>Sending hours (recipient-friendly, keeps you compliant)</legend>
+                <div class="sms-days" id="sms-days"></div>
+                <div class="sms-inline">
+                  <label>From<select id="sms-start-hour"></select></label>
+                  <label>Until<select id="sms-end-hour"></select></label>
+                  <label>Daily cap<input id="sms-daily" type="number" min="0" max="10000" value="0" title="0 means no limit"></label>
+                </div>
+                <p class="hint" id="sms-tz"></p>
+              </fieldset>
+            </section>
+            <section class="panel sms-card" data-sms-panel="4" hidden>
+              <h2>Review &amp; send</h2>
+              <dl class="sms-review" id="sms-review"></dl>
+              <div class="sms-test">
+                <label>Send a test to your phone<input id="sms-test-to" type="tel" maxlength="40" placeholder="(918) 555-0101"></label>
+                <button type="button" class="secondary" id="sms-test-send">Send test</button>
+              </div>
+              <label class="check"><input type="checkbox" id="sms-confirm"> Everyone in this audience agreed to receive texts from us, and I’m ready to send.</label>
+              <div class="actions"><button type="button" class="primary" id="sms-launch">Launch campaign</button></div>
+            </section>
+            <section class="panel sms-card sms-done" id="sms-done" hidden>
+              <h2>Campaign launched 🎉</h2>
+              <p id="sms-done-copy"></p>
+              <div class="actions"><a class="button primary" id="sms-done-report" href="#campaigns">View results</a><a class="button secondary" href="#inbox" id="sms-done-inbox">Open SMS inbox</a><button type="button" class="secondary" id="sms-new">Start another</button></div>
+            </section>
+            <div class="sms-nav" id="sms-nav">
+              <button type="button" class="secondary" id="sms-back">Back</button>
+              <span class="sms-saved hint" id="sms-saved" role="status"></span>
+              <button type="button" class="primary" id="sms-next">Next</button>
+            </div>
+          </div>
+          <aside class="sms-preview" aria-label="Phone preview">
+            <div class="sms-phone">
+              <div class="sms-phone-head"><span id="sms-preview-name">Preview</span></div>
+              <div class="sms-phone-body" id="sms-preview-body"><p class="sms-bubble sms-bubble-empty">Your text will appear here.</p></div>
+            </div>
+            <p class="hint" id="sms-preview-meta"></p>
+          </aside>
+        </div>
       </div>
       <div id="campaign-assistant" hidden>
         <div class="assistant-top">
@@ -990,14 +1147,12 @@
           </div>
           <nav class="unibox-channel-tabs" role="tablist" aria-label="Unibox channels">
             <button type="button" class="unibox-tab is-active" data-unibox-tab="email" role="tab" aria-selected="true">
-              Email <span class="unibox-tab-count" id="unibox-count-email">0</span>
+              Emails <span class="unibox-tab-count" id="unibox-count-email">0</span>
             </button>
             <button type="button" class="unibox-tab" data-unibox-tab="sms" role="tab" aria-selected="false">
               SMS <span class="unibox-tab-count" id="unibox-count-sms">0</span>
             </button>
-            <button type="button" class="unibox-tab" data-unibox-tab="all" role="tab" aria-selected="false">
-              All <span class="unibox-tab-count" id="unibox-count-all">0</span>
-            </button>
+            <span id="unibox-count-all" hidden>0</span>
           </nav>
         </div>
         <div class="unibox-topbar-actions">
@@ -1072,6 +1227,33 @@
           <div class="actions">
             <button type="submit" id="compose-send-btn" class="primary">Send email</button>
           </div>
+        </form>
+      </section>
+
+      <section id="compose-sms-panel" class="panel mailbox-card stack compact" hidden>
+        <div class="section-head">
+          <div>
+            <h2>New text</h2>
+            <p id="compose-sms-hint">Send a one-to-one text. Your business name and “Reply STOP to unsubscribe” are added automatically.</p>
+          </div>
+          <button type="button" id="compose-sms-cancel" class="secondary">Cancel</button>
+        </div>
+        <form id="compose-sms-form" class="stack compact">
+          <div class="mailbox-grid">
+            <label>To (mobile number)<input name="to" type="tel" maxlength="40" placeholder="(918) 555-0101" required autocomplete="off"></label>
+            <label>Name (optional)<input name="name" maxlength="120" placeholder="Alex Rivera"></label>
+          </div>
+          <p id="compose-sms-status" class="hint" role="status" hidden></p>
+          <label class="check" id="compose-sms-consent-wrap" hidden><input type="checkbox" name="confirm_consent"> This person gave me permission to text them (recorded with today’s date).</label>
+          <div class="unibox-copilot-bar" role="group" aria-label="Insert merge field">
+            <small class="hint">Insert:</small>
+            <button type="button" class="unibox-copilot-pill" data-sms-token="{first_name}">+ First name</button>
+            <button type="button" class="unibox-copilot-pill" data-sms-token="{company}">+ Company</button>
+            <button type="button" class="unibox-copilot-pill" data-sms-token="{booking_link}">+ Booking link</button>
+          </div>
+          <label>Message<textarea name="body" rows="4" maxlength="1000" placeholder="Hi {first_name}, it’s Josh — do you have 5 minutes this week?" required></textarea></label>
+          <p class="hint sms-meter" id="compose-sms-meter">0 characters · 1 segment</p>
+          <div class="actions"><button type="submit" class="primary">Send text</button></div>
         </form>
       </section>
 
@@ -1473,6 +1655,7 @@
       <div id="detail-status" class="detail-status"></div>
       <div class="detail-quick-actions">
         <button type="button" id="detail-call-now" class="primary unibox-btn-sm">Call</button>
+        <button type="button" id="detail-text-now" class="secondary unibox-btn-sm">Text</button>
         <button type="button" id="detail-edit-toggle" class="secondary unibox-btn-sm">Edit</button>
         <button type="button" id="detail-task-2d" class="secondary unibox-btn-sm">+ Follow-up (2d)</button>
         <button type="button" id="detail-task-7d" class="secondary unibox-btn-sm">+ Follow-up (1w)</button>

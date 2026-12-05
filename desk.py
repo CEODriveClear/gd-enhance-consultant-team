@@ -34,6 +34,7 @@ SUBJECT_TOKENS = {
 }
 TOKEN_FIELDS = SUBJECT_TOKENS | {"booking_link", "payment_link"}
 STEP_LIMIT = {"email": 5, "sms": 3}
+AUDIENCE_LIMIT = {"email": 1000, "sms": 10000}
 IMPORT_BATCH_ROWS = 4000
 AUDIENCE_CONTACTS = """FROM contacts c LEFT JOIN prospect_channels pc ON pc.contact_id=c.id
     LEFT JOIN prospects p ON p.id=pc.prospect_id LEFT JOIN prospect_profiles pp ON pp.prospect_id=p.id"""
@@ -919,7 +920,7 @@ class Desk:
         window = self.campaign_window(data)
         starts = self.first_send(data, window)
         audience, contacts, has_more, fingerprint = self.audience(db, data)
-        if len(contacts) != number(data, "expected_recipients", 0, 1000) or (
+        if len(contacts) != number(data, "expected_recipients", 0, AUDIENCE_LIMIT[channel]) or (
             ("criteria" in audience or "audience_key" in data) and data.get("audience_key") != fingerprint
         ):
             raise Invalid("The audience changed. Review the recipient batch again.")
@@ -1007,9 +1008,10 @@ class Desk:
         return scope, clauses, params
 
     def audience(self, db, data):
-        limit = number({"recipient_limit": 1000, **data}, "recipient_limit", 1, 1000)
-        after = number({"after_contact_id": 0, **data}, "after_contact_id", 0)
         channel = channel_of(data)
+        cap = AUDIENCE_LIMIT[channel]
+        limit = number({"recipient_limit": cap, **data}, "recipient_limit", 1, cap)
+        after = number({"after_contact_id": 0, **data}, "after_contact_id", 0)
         scope, clauses, params = self.audience_source(db, data, for_send=True)
         clauses.append("c.suppressed=0")
         source = AUDIENCE_CONTACTS

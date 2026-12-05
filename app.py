@@ -22,6 +22,7 @@ import uuid
 import appointments
 import campaign_metrics
 import prospect_scale
+import sms_center
 import users
 
 from bulk_campaigns import BulkCampaigns
@@ -52,6 +53,8 @@ STATIC = {
     "/geist.woff2": ("geist.woff2", "font/woff2"),
     "/inter.woff2": ("inter.woff2", "font/woff2"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
+    "/sms.css": ("sms.css", "text/css; charset=utf-8"),
+    "/sms.js": ("sms.js", "text/javascript; charset=utf-8"),
     "/theme-init.js": ("theme-init.js", "text/javascript; charset=utf-8"),
     "/workspace-icons.woff2": ("workspace-icons.woff2", "font/woff2"),
     "/orbit.js": ("orbit.js", "text/javascript; charset=utf-8"),
@@ -1001,6 +1004,16 @@ class Handler(BaseHTTPRequestHandler):
             desk.pause_campaign(data)
         elif path == "/api/reply":
             desk.manual(data)
+        elif path == "/api/phones":
+            result = sms_center.directory(desk, data)
+        elif path == "/api/phones/summary":
+            result = sms_center.summary(desk, data)
+        elif path == "/api/phones/consent":
+            result = sms_center.record_consent(desk, data)
+        elif path == "/api/inbox/lookup-phone":
+            result = sms_center.lookup(desk, data)
+        elif path == "/api/inbox/compose-sms":
+            result = sms_center.compose(desk, data)
         elif path == "/api/inbox/compose":
             result = desk.compose_email(data)
         elif path == "/api/inbox/lookup":

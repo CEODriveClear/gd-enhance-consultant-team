@@ -1,0 +1,146 @@
+/* Texting: Prospects "Phone numbers" tab, Unibox text compose, SMS campaign builder. */
+
+/* ---- Prospect tabs ---- */
+.prospect-tabs { display: flex; gap: 4px; margin: 0 0 16px; border-bottom: 1px solid var(--border); }
+.prospect-tabs [role="tab"] {
+  background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; margin-bottom: -1px;
+  padding: 10px 14px; font-weight: 600; color: var(--text-muted); cursor: pointer; display: inline-flex; gap: 8px; align-items: center;
+}
+.prospect-tabs [role="tab"]:hover { color: var(--text); }
+.prospect-tabs [role="tab"][aria-selected="true"] { color: var(--accent-text); border-bottom-color: var(--accent); }
+.prospect-tab-count {
+  font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px;
+  background: var(--surface-3); color: var(--text-muted);
+}
+[aria-selected="true"] > .prospect-tab-count { background: var(--accent-soft); color: var(--accent-text); }
+.phones-mode #map-stats, .phones-mode #atlas-surface { display: none !important; }
+
+/* ---- Phone directory ---- */
+.phone-directory { display: grid; gap: 16px; }
+.phone-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+.phone-stat strong { font-size: 26px; }
+.phone-callout {
+  display: flex; gap: 16px; align-items: center; justify-content: space-between; padding: 14px 18px;
+  border: 1px solid var(--warning-border); background: var(--warning-soft); border-radius: var(--radius-lg);
+}
+.phone-callout p { margin: 4px 0 0; color: var(--text-muted); max-width: 78ch; font-size: 13.5px; }
+.phone-callout .primary { flex: none; }
+.phone-panel { padding: 0; overflow: hidden; }
+.phone-panel-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 16px 18px 8px; }
+.phone-panel-head h2 { margin: 0; }
+.phone-panel-head p { margin: 2px 0 0; color: var(--text-subtle); font-size: 13px; }
+.phone-filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 8px 18px 14px; }
+.phone-filters .prospect-search { flex: 1 1 260px; }
+.phone-status-tabs { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.phone-status-tabs button { border: 0; border-radius: 0; background: var(--surface); color: var(--text-muted); padding: 7px 12px; font-weight: 500; cursor: pointer; }
+.phone-status-tabs button + button { border-left: 1px solid var(--border); }
+.phone-status-tabs button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-text); }
+#phone-bulk { margin: 0 18px 10px; }
+.phone-table { border-top: 1px solid var(--border); }
+.phone-table table { width: 100%; }
+.phone-table td, .phone-table th { white-space: nowrap; }
+.phone-table td:nth-child(6) { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.phone-check { width: 34px; }
+.phone-row-actions { display: flex; gap: 6px; justify-content: flex-end; }
+#phone-pager { padding: 12px 18px; }
+
+.sms-badge { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; border: 1px solid; }
+.sms-badge-ok { color: var(--success); background: var(--success-soft); border-color: var(--success-border); }
+.sms-badge-warn { color: var(--warning); background: var(--warning-soft); border-color: var(--warning-border); }
+.sms-badge-muted { color: var(--text-subtle); background: var(--surface-3); border-color: var(--border); }
+
+.sms-dialog { max-width: 520px; width: calc(100vw - 32px); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 22px; background: var(--surface); color: var(--text); }
+.sms-dialog::backdrop { background: var(--overlay); }
+.sms-dialog h2 { margin: 0; }
+.sms-dialog p { margin: 0; color: var(--text-muted); }
+
+/* ---- Text meters ---- */
+.sms-meter { margin: -4px 0 0; }
+.sms-meter.warn { color: var(--warning); }
+
+/* ---- Campaign builder ---- */
+.sms-builder { display: grid; gap: 16px; }
+.sms-top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.sms-top .studio-pill { margin-left: auto; }
+.sms-top .studio-pill.warn { color: var(--warning); border-color: var(--warning-border); background: var(--warning-soft); }
+.sms-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+.sms-steps button {
+  width: 100%; display: flex; gap: 10px; align-items: center; padding: 10px 12px; cursor: pointer; text-align: left;
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text-muted); font-weight: 600;
+}
+.sms-steps b {
+  display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; flex: none;
+  background: var(--surface-3); color: var(--text-muted); font-size: 12px;
+}
+.sms-steps button[aria-current="step"] { border-color: var(--accent); color: var(--text); box-shadow: 0 0 0 3px var(--focus-ring); }
+.sms-steps button[aria-current="step"] b { background: var(--accent); color: var(--on-accent); }
+.sms-steps button.done b { background: var(--success); color: #fff; }
+.sms-layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 18px; align-items: start; }
+.sms-main { display: grid; gap: 14px; }
+.sms-card { display: grid; gap: 14px; padding: 20px; }
+.sms-card h2 { margin: 0; }
+.sms-card .hint { margin: 0; }
+.sms-card label { display: grid; gap: 6px; font-weight: 500; }
+.sms-card label.check { display: flex; gap: 8px; align-items: flex-start; font-weight: 500; }
+.sms-inline { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+.sms-inline label { display: grid; gap: 6px; }
+.sms-audience { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.sms-aud-item { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; display: grid; gap: 2px; background: var(--surface-2); }
+.sms-aud-item strong { font-size: 22px; }
+.sms-aud-item span { color: var(--text-muted); font-size: 13px; }
+.sms-aud-ok { border-color: var(--success-border); background: var(--success-soft); }
+.sms-aud-ok strong { color: var(--success); }
+.sms-aud-warn strong { color: var(--warning); }
+.sms-ai { border: 1px dashed var(--accent-border); border-radius: var(--radius); padding: 10px 14px; background: var(--accent-soft); }
+.sms-ai summary { cursor: pointer; font-weight: 600; color: var(--accent-text); }
+.sms-ai[open] summary { margin-bottom: 10px; }
+.sms-followup { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; display: grid; gap: 8px; background: var(--surface-2); }
+.sms-followup .sms-inline { align-items: center; justify-content: space-between; }
+.sms-followup .sms-inline label { display: flex; align-items: center; gap: 6px; font-weight: 400; color: var(--text-muted); }
+.sms-followup input[type="number"] { width: 64px; }
+.sms-choice { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.sms-choice label { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; cursor: pointer; }
+.sms-choice label:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.sms-choice span { display: grid; gap: 2px; }
+.sms-choice small { color: var(--text-subtle); font-weight: 400; }
+.sms-window { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; display: grid; gap: 12px; margin: 0; }
+.sms-window legend { font-weight: 600; padding: 0 6px; }
+.sms-days { display: flex; flex-wrap: wrap; gap: 6px; }
+.sms-card label.sms-day { display: inline-flex; gap: 6px; align-items: center; border: 1px solid var(--border); border-radius: 999px; padding: 5px 12px; font-weight: 500; cursor: pointer; }
+.sms-day:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); }
+#sms-daily { width: 110px; }
+.sms-review { display: grid; grid-template-columns: 170px 1fr; gap: 8px 16px; margin: 0; }
+.sms-review dt { color: var(--text-subtle); font-weight: 500; }
+.sms-review dd { margin: 0; }
+.sms-test { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; padding: 12px 14px; border-radius: var(--radius); background: var(--surface-2); border: 1px solid var(--border); }
+.sms-nav { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sms-nav #sms-next { margin-left: auto; }
+.sms-done { border-color: var(--success-border); background: var(--success-soft); }
+
+/* ---- Phone preview ---- */
+.sms-preview { position: sticky; top: 16px; display: grid; gap: 8px; }
+.sms-phone {
+  border: 10px solid #1f1f23; border-radius: 34px; background: var(--surface); min-height: 460px;
+  box-shadow: var(--shadow-lg); overflow: hidden; display: flex; flex-direction: column;
+}
+.sms-phone-head { padding: 14px; text-align: center; font-weight: 600; border-bottom: 1px solid var(--border); background: var(--surface-2); font-size: 13px; }
+.sms-phone-body { padding: 14px; display: grid; gap: 10px; align-content: start; overflow-y: auto; max-height: 560px; }
+.sms-bubble-wrap { display: grid; gap: 3px; }
+.sms-bubble {
+  margin: 0; padding: 9px 12px; border-radius: 16px 16px 16px 4px; background: var(--surface-3); color: var(--text);
+  white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.4; max-width: 92%;
+}
+.sms-bubble-empty { color: var(--text-subtle); font-style: italic; }
+.sms-bubble-meta { color: var(--text-subtle); font-size: 11.5px; padding-left: 4px; }
+
+@media (max-width: 1080px) {
+  .sms-layout { grid-template-columns: 1fr; }
+  .sms-preview { position: static; }
+  .sms-steps { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .sms-steps button { justify-content: center; font-size: 0; }
+  .sms-steps b { font-size: 12px; }
+}
+@media (max-width: 640px) {
+  .sms-choice, .sms-review { grid-template-columns: 1fr; }
+  .phone-callout { flex-direction: column; align-items: flex-start; }
+}

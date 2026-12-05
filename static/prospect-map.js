@@ -141,6 +141,7 @@
 
   function readView() {
     const view = location.hash.split("/")[1];
+    if (view === "phones") { setView("list"); return; }
     if (view === "board") setView("board");
     else if (!unavailable && view === "map") setView("map");
     else setView("list");
@@ -1254,6 +1255,12 @@
     document.dispatchEvent(new CustomEvent("gd:open-dialer", {
       detail: {phone, name: detail.display_name || "", contactId: emailContact?.id || 0, prospectId: detail.id},
     }));
+  });
+  $("#detail-text-now")?.addEventListener("click", () => {
+    if (!detail) return;
+    const phone = detail.channels?.find(c => c.channel === "sms")?.address || detail.phone || "";
+    modal.close();
+    window.GDSms?.textNumber(phone, detail.display_name || "");
   });
   $("#detail-edit-toggle")?.addEventListener("click", () => {
     const f = $("#detail-edit-form");

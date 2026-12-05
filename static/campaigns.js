@@ -418,7 +418,7 @@
     const setup = [
       emailSetup,
       ["sms", "SMS", "message-square", [
-        "Use a registered, two-way number in a Twilio Messaging Service.",
+        "Use a registered, two-way number in a Twilio Messaging Service (US numbers need A2P 10DLC brand + campaign registration before carriers deliver marketing texts).",
         "Enable Advanced Opt-Out and use the URL below for inbound messages. The CRM supplies a status callback for each send.",
       ], ["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_MESSAGING_SERVICE_SID"], ["/webhooks/twilio"],
       "https://www.twilio.com/docs/messaging/tutorials/advanced-opt-out"],
@@ -700,6 +700,14 @@
     $("#campaign-home").hidden = route !== "campaigns";
     $("#campaign-setup").hidden = route !== "campaigns/setup";
     $("#campaign-assistant").hidden = route !== "campaigns/assistant";
+    $("#sms-builder").hidden = route !== "campaigns/sms";
+    if (route === "campaigns/sms") {
+      $("#campaign-report").hidden = true;
+      $("#campaign-bulk-report").hidden = true;
+      window.scrollTo(0, 0);
+      window.GDSms?.openBuilder();
+      return;
+    }
     const reportPane = $("#campaign-report");
     reportPane.hidden = !/^\d+$/.test(id || "");
     const bulkPane = $("#campaign-bulk-report");

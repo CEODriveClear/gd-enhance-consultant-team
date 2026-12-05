@@ -850,6 +850,10 @@ listen($("#compose-email-form"), async e => {
 })();
 
 $("#inbox-compose-toggle")?.addEventListener("click", () => {
+  if (window.GDUnibox?.channel() === "sms") {
+    window.GDSms?.toggleCompose();
+    return;
+  }
   const panel = $("#compose-email-panel");
   panel.hidden = !panel.hidden;
   if (!panel.hidden) {
