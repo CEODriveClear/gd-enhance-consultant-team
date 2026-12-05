@@ -76,6 +76,7 @@ def address_for(channel, raw):
         if len(address) <= 254 and re.fullmatch(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+", address):
             return address
     else:
+        address = re.sub(r"\s*(?:x|ext\.?|extension|#)\s*\d{1,6}$", "", address, flags=re.I)
         address = re.sub(r"[ .()\-]", "", address)
         if re.fullmatch(r"[2-9][0-9]{9}", address):
             address = "+1" + address
@@ -603,6 +604,8 @@ class Desk:
                 )
             if {"city", "region", "country"} - profiles:
                 backfill_places(db)
+            import sms_center
+            sms_center.promote_stored_phones(db)
         import appointments
         appointments.backfill_booked_meetings(self)
 
@@ -2486,6 +2489,9 @@ class Desk:
         with self.db(True) as db:
             if not db.execute("UPDATE contacts SET phone=? WHERE id=?", (phone, contact_id)).rowcount:
                 raise Invalid("Contact was not found.")
+            if phone:
+                import sms_center
+                sms_center.promote_stored_phones(db)
         return {"contact_id": contact_id, "phone": phone}
 
     def forward_email(self, data):

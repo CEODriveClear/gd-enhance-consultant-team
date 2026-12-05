@@ -36,6 +36,29 @@ COLUMN_ALIASES = {
     "linked_in": "linkedin", "verification_status": "email_verification",
 }
 
+PHONE_SKIP = ("fax", "ext", "extension", "count", "employees", "zip", "postal", "id", "license", "npi")
+
+
+def pick_phone_column(keys):
+    """Use the best phone-like column (e.g. "Phone 1", "Direct Dial", "Company Phone") when none is named phone."""
+    def score(key):
+        words = [w for w in key.replace("-", "_").split("_") if w]
+        if any(w in PHONE_SKIP for w in words) or key in COLUMN_ALIASES.values():
+            return 0
+        joined = "_".join(words)
+        if "mobile" in joined or "cell" in joined:
+            return 4
+        if "direct" in joined and ("dial" in joined or "phone" in joined or "line" in joined):
+            return 3
+        if "phone" in joined or "telephone" in joined or words[:1] == ["tel"]:
+            return 2 if not any(w in ("company", "office", "main", "hq", "corporate") for w in words) else 1
+        return 0
+    best = max(range(len(keys)), key=lambda i: score(keys[i]), default=None)
+    if best is None or not score(keys[best]):
+        return keys
+    return [*keys[:best], "phone", *keys[best + 1:]]
+
+
 PROFILE_UPSERT = f"""
     INSERT INTO prospect_profiles(prospect_id,niche,location,city,region,country,{','.join(PROFILE_FIELDS)})
     VALUES (?,?,?,?,?,?,{','.join('?' for _ in PROFILE_FIELDS)})
@@ -58,6 +81,8 @@ def contact_rows(stream, field, read_date, address_for, invalid, yes, *, consent
         raise invalid("The CSV header could not be read.") from exc
     keys = [key.strip().lower().replace("/", " ").replace("-", " ").replace(" ", "_") for key in header]
     keys = [COLUMN_ALIASES.get(key, key) for key in keys]
+    if "phone" not in keys:
+        keys = pick_phone_column(keys)
     if len(set(keys)) != len(keys) or not set(keys) & {"phone", "email"}:
         raise invalid("Include an email or phone column and use a different header for each column.")
     reader.fieldnames = keys
