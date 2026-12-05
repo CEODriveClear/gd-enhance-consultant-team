@@ -46,7 +46,7 @@
   --danger-border: #f8c5c5;
 
   --overlay: rgba(24, 24, 27, .42);
-  --dot: rgba(24, 24, 27, .14);
+  --dot: rgba(24, 24, 27, .12);
   --shadow-color: rgba(24, 24, 27, .08);
   --shadow-sm: 0 1px 2px rgba(24, 24, 27, .05);
   --shadow-md: 0 4px 14px rgba(24, 24, 27, .08);
@@ -97,7 +97,7 @@
   --danger-border: rgba(248, 113, 113, .34);
 
   --overlay: rgba(0, 0, 0, .6);
-  --dot: rgba(255, 255, 255, .1);
+  --dot: rgba(255, 255, 255, .075);
   --shadow-color: rgba(0, 0, 0, .4);
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, .3);
   --shadow-md: 0 6px 18px rgba(0, 0, 0, .35);
@@ -472,7 +472,9 @@ dialog::backdrop { background: var(--overlay) !important; backdrop-filter: none 
 /* Inbox: the three columns fill the window and scroll on their own, so the message
    list runs to the bottom of its column. The space below stays clear for the Call button. */
 @media (min-width: 881px) {
-  .unibox-shell { height: calc(100vh - 245px); min-height: 480px; }
+  .unibox-shell { height: calc(100vh - 185px); min-height: 480px; }
+  /* The Call button floats over the bottom-right corner; let the conversation scroll clear of it. */
+  .unibox-detail-pane { padding-bottom: 72px; }
   .workspace:has(> [data-view="inbox"]:not([hidden])) { padding-bottom: 24px !important; }
   .unibox-filters, .unibox-detail-pane { min-height: 0; overflow-y: auto; }
   .unibox-thread-list { max-height: none; }
@@ -481,10 +483,39 @@ dialog::backdrop { background: var(--overlay) !important; backdrop-filter: none 
 /* Dot grid behind the workspace (dot-field.js adds data-dots and the pointer canvas). */
 html[data-dots] {
   background-color: var(--bg);
-  background-image: radial-gradient(circle at center, var(--dot) 1.15px, transparent 1.7px);
-  background-size: 22px 22px;
+  background-image: radial-gradient(circle at center, var(--dot) .8px, transparent 1.25px);
+  background-size: 16px 16px;
   background-position: 0 0;
   background-attachment: fixed;
 }
 html[data-dots] body { background: transparent; }
 .dot-field { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: -1; pointer-events: none; }
+
+/* Keep the dots out from behind text that sits on the page background: a soft clearing
+   in the page color around headings, and a card behind the pipeline strip. */
+html[data-dots] .workspace [data-view] .page-head,
+html[data-dots] .page-head,
+html[data-dots] .assistant-top-left {
+  background: var(--bg) !important;
+  box-shadow: 0 0 14px 10px var(--bg) !important;
+  border-radius: 12px;
+}
+html[data-dots] .prospect-stage-strip { background: var(--surface); }
+
+/* New version notice (update-notice.js). */
+.update-notice {
+  position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 60;
+  display: flex; align-items: center; gap: 12px;
+  padding: 8px 8px 8px 16px; border-radius: 999px;
+  background: var(--surface); border: 1px solid var(--accent-border); box-shadow: var(--shadow-lg);
+  color: var(--text); font-size: .86rem; font-weight: 550;
+  animation: update-notice-in .25s var(--ease);
+}
+.update-notice button.primary { border-radius: 999px; padding: 6px 14px; min-height: 32px; }
+.update-notice-close {
+  width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; color: var(--text-muted); font-size: 1.1rem; line-height: 1; cursor: pointer;
+}
+.update-notice-close:hover { background: var(--surface-2); color: var(--text); }
+@keyframes update-notice-in { from { opacity: 0; transform: translate(-50%, -8px); } }
+@media (prefers-reduced-motion: reduce) { .update-notice { animation: none; } }

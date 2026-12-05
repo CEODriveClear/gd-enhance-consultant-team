@@ -82,6 +82,7 @@ STATIC = {
     "/unibox.css": ("unibox.css", "text/css; charset=utf-8"),
     "/unibox.js": ("unibox.js", "text/javascript; charset=utf-8"),
     "/dot-field.js": ("dot-field.js", "text/javascript; charset=utf-8"),
+    "/update-notice.js": ("update-notice.js", "text/javascript; charset=utf-8"),
     "/studio": ("studio.html", "text/html; charset=utf-8"),
     "/studio.css": ("studio.css", "text/css; charset=utf-8"),
     "/studio-player.css": ("studio-player.css", "text/css; charset=utf-8"),
@@ -166,6 +167,22 @@ class StaticAssetCache:
 
 
 STATIC_CACHE = StaticAssetCache()
+
+
+def frontend_version():
+    """Fingerprint of the files the browser loads. Open pages compare it to offer a refresh after a deploy."""
+    digest = hashlib.sha256()
+    for path in sorted(STATIC):
+        try:
+            content = (ROOT / "static" / STATIC[path][0]).read_bytes()
+        except OSError:
+            continue
+        digest.update(path.encode())
+        digest.update(hashlib.sha256(content).digest())
+    return digest.hexdigest()[:16]
+
+
+APP_VERSION = frontend_version()
 
 
 class Rejected(Exception):
@@ -491,6 +508,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path == "/health" and not post:
                 self.output(200, {"service": "ok", "prospect_map": True, "studio": True})
+                return
+            if path == "/version" and not post:
+                self.output(200, {"version": APP_VERSION})
                 return
             if not post and path in STATIC and path != "/studio" and (path != "/" or not s.require_admin):
                 self.asset(path)
