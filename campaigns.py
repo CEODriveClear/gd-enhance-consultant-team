@@ -5,7 +5,7 @@ import json
 
 import campaign_metrics
 
-from desk import AUDIENCE_CONTACTS, STEP_LIMIT, Invalid, address_for, channel_of, field, now, number
+from desk import AUDIENCE_CONTACTS, AUDIENCE_LIMIT, STEP_LIMIT, Invalid, address_for, channel_of, field, now, number
 from offers import OFFER_FIELDS, write_sequence
 from prospects import STAGE_SQL, criteria_scope, known_name
 from providers import ProviderError
@@ -107,7 +107,7 @@ class Campaigns:
             raise Invalid("Enter valid offer facts.")
         clean.update({
             "channel": channel, "list_id": number(payload, "list_id", 0),
-            "recipient_limit": number(payload, "recipient_limit", 1, 1000),
+            "recipient_limit": number(payload, "recipient_limit", 1, AUDIENCE_LIMIT[channel]),
             "after_contact_id": number(payload, "after_contact_id", 0),
             "window": self.desk.campaign_window(payload),
             "auto_reply": payload.get("auto_reply") is True, "auto_payment": payload.get("auto_payment") is True,
@@ -213,7 +213,7 @@ class Campaigns:
                 raise Invalid("This draft changed. Reopen and review the latest version.")
             result = self.desk.queue_campaign(db, {
                 **json.loads(row["payload"]), "request_id": f"campaign-draft:{row['request_id']}",
-                "expected_recipients": number(data, "expected_recipients", 0, 1000),
+                "expected_recipients": number(data, "expected_recipients", 0, 10000),
                 "audience_key": field(data, "audience_key", 64), "confirm_send": data.get("confirm_send"),
             })
             db.execute("UPDATE campaign_drafts SET campaign_id=? WHERE id=?", (result["campaign_id"], draft_id))

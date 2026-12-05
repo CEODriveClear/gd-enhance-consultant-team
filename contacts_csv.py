@@ -28,7 +28,9 @@ class ContactRecord:
 COLUMN_ALIASES = {
     "name": "full_name", "contact_name": "full_name", "contact_full_name": "full_name",
     "email_address": "email", "e_mail": "email",
-    "phone_number": "phone", "mobile": "phone", "mobile_phone": "phone",
+    "phone_number": "phone", "mobile": "phone", "mobile_phone": "phone", "mobile_number": "phone",
+    "cell": "phone", "cell_phone": "phone", "cellphone": "phone", "telephone": "phone", "phone_1": "phone",
+    "direct_phone": "phone", "work_phone": "phone", "sms": "phone", "text_number": "phone",
     "company_name": "company", "business": "company", "business_name": "company",
     "job_title": "title", "jobtitle": "title", "company_website": "website", "company_url": "website",
     "linked_in": "linkedin", "verification_status": "email_verification",

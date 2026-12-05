@@ -444,7 +444,7 @@
     stSelect.setAttribute("aria-label", "Lead status");
     for (const m of STATUS_META) {
       if (m.key === "all") continue;
-      stSelect.append(new Option(`${m.icon} ${m.label}`, m.key));
+      stSelect.append(new Option(m.label, m.key));
     }
     stSelect.value = curStatus;
     stSelect.addEventListener("change", () => run(stSelect, async () => {
@@ -582,7 +582,14 @@
     syncDetailView();
     renderStatusRail();
     renderUniboxList();
+    const compose = $("#inbox-compose-toggle");
+    if (compose) compose.textContent = tab === "sms" ? "+ New text" : "+ New email";
+    const emailPanel = $("#compose-email-panel");
+    const smsPanel = $("#compose-sms-panel");
+    if (tab === "sms" && emailPanel) emailPanel.hidden = true;
+    if (tab !== "sms" && smsPanel) smsPanel.hidden = true;
   }
+  window.GDUnibox = {setChannel, channel: () => activeChannel};
 
   const phoneDigits = value => String(value || "").replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
 

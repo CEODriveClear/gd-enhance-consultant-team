@@ -26,6 +26,14 @@ All new campaigns are built in **AI Campaign Studio** (**Campaigns → New campa
 
 Valid email addresses in the selected audience are eligible unless suppressed. SMS requires documented opt-in. To import documented opt-ins, include the dated consent source and check the optional consent box, or use **Record permission** on a prospect’s contact method. The app deduplicates normalized addresses by channel and preserves suppressions through re-import. The live database is separate from the demo database.
 
+## Texting (SMS)
+
+- **Prospects → Phone numbers** lists every imported phone number with totals: on file, ready to text, needs permission, opted out, texted and replied. Search, filter by list or status, and text or call any row. Phone columns named `phone`, `mobile`, `cell`, `cell phone`, `telephone`, `phone number` and similar are all recognized.
+- **Record permission** marks numbers as opted in, for selected rows or a whole list, with the opt-in source and date. Numbers that replied STOP stay blocked.
+- **Inbox** switches between **Emails** and **SMS** at the top. On SMS, **+ New text** sends a one-to-one text to any number.
+- **Campaigns → New SMS campaign** walks through Audience → Message (with AI writing and a live phone preview) → Follow-ups (up to 3, sent only if no reply) → Schedule (days, hours, daily cap) → Review, test and launch. One campaign can reach up to 10,000 numbers.
+- Every text starts with the business name and ends with "Reply STOP to unsubscribe." Live sending needs `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and `TWILIO_MESSAGING_SERVICE_SID`, plus A2P 10DLC registration for US numbers.
+
 ## Run and edit on a Mac
 
 From the GitHub repository, select **Code**, copy the HTTPS clone URL, and run
